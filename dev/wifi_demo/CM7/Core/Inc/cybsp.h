@@ -98,7 +98,7 @@
 #define CYBSP_BT_UART_RTS      NC
 
 /*----------   -----------*/
-#define _CYHAL_SDIO_DMA_BUFFER_SIZE      0
+#define _CYHAL_SDIO_DMA_BUFFER_SIZE      (1600 / 4)
 
 #if COUNTRY_CUSTOM_ENABLE == 1
 #if defined(CY_WIFI_COUNTRY)

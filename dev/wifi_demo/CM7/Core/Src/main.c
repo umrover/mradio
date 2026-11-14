@@ -28,6 +28,7 @@
 #include "cyabs_rtos.h"
 #include <stdio.h>
 #include "lwip/sockets.h"
+#include "lwip/apps/lwiperf.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -478,9 +479,9 @@ void StartDefaultTask(void *argument)
 
   cy_wcm_connect_params_t connect_param;
   cy_wcm_ip_address_t ip_address;
-  cy_wcm_security_t security = CY_WCM_SECURITY_WPA2_AES_PSK;
-  const char WIFI_SSID[] = "Average android user";
-  const char WIFI_PASSWORD[] = "swkm1259";
+  cy_wcm_security_t security = CY_WCM_SECURITY_OPEN;
+  const char WIFI_SSID[] = "mradio";
+  const char WIFI_PASSWORD[] = "skibidi123";
 
   memset(&connect_param, 0, sizeof(connect_param));
   memset(&ip_address, 0, sizeof(ip_address));
@@ -513,23 +514,32 @@ void StartDefaultTask(void *argument)
 	  while (1) {};
   }
 
-  int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  struct sockaddr_in server_addr;
-  memset(&server_addr, 0, sizeof(server_addr));
-  server_addr.sin_family = AF_INET;
-  server_addr.sin_port = htons(6767);
-  server_addr.sin_addr.s_addr = inet_addr("10.195.59.208");
+//  int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+//  struct sockaddr_in server_addr;
+//  memset(&server_addr, 0, sizeof(server_addr));
+//  server_addr.sin_family = AF_INET;
+//  server_addr.sin_port = htons(6767);
+//  server_addr.sin_addr.s_addr = inet_addr("10.195.59.208");
+//
+//  struct args arg;
+//  arg.sock = sock;
+//  arg.other_addr = server_addr;
+//
+//  char buf[] = "hello world!\n";
+//int bytes_sent = sendto(sock, buf, sizeof(buf), 0, (struct sockaddr*)&server_addr, sizeof(server_addr));
+//
+//  const osThreadAttr_t sender_attributes = {
+//    .name = "sender",
+//    .stack_size = 2048 * 4,
+//    .priority = (osPriority_t) osPriorityNormal,
+//  };
+//
+//  osThreadNew(senderTask, &arg, &sender_attributes);
 
-  struct args arg;
-  arg.sock = sock;
-  arg.other_addr = server_addr;
-  const osThreadAttr_t sender_attributes = {
-    .name = "sender",
-    .stack_size = 2048 * 4,
-    .priority = (osPriority_t) osPriorityNormal,
-  };
-
-  osThreadNew(senderTask, &arg, &sender_attributes);
+  lwiperf_start_tcp_server_default(NULL, NULL);
+//  ip4_addr_t remote_addr;
+//  IP4_ADDR(&remote_addr, 10, 42, 0, 1);
+//  lwiperf_start_tcp_client_default(&remote_addr, NULL, NULL);
   /* Infinite loop */
   for(;;)
   {
