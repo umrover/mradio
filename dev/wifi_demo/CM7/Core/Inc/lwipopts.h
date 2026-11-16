@@ -64,6 +64,7 @@
  */
 #pragma once
 
+#include <stdint.h>
 #include <whd_types.h>
 #include "cyabs_rtos.h"
 
@@ -106,7 +107,7 @@
 // Use malloc to allocate any memory blocks instead of the
 // malloc that is part of LWIP
 //
-#define MEM_LIBC_MALLOC                 (1)
+#define MEM_LIBC_MALLOC                 (0)
 
 //
 // The standard library does not provide errno, use the one
@@ -180,14 +181,14 @@
  * TCP_WND: The size of a TCP window.  This must be at least
  * (2 * TCP_MSS) for things to work well
  */
-#define TCP_WND                         (20 * TCP_MSS)
+#define TCP_WND                         (40 * TCP_MSS)
 
 
 /**
  * TCP_SND_BUF: TCP sender buffer space (bytes).
  * To achieve good performance, this should be at least 2 * TCP_MSS.
  */
-#define TCP_SND_BUF                     (20 * TCP_MSS)
+#define TCP_SND_BUF                     (40 * TCP_MSS)
 
 /**
  * TCP_SND_QUEUELEN: TCP sender buffer space (pbufs). This must be at least
@@ -212,7 +213,7 @@
 #define ARP_MAXAGE                      30000
 
 /* The MEM_SIZE should be multiple of 1024 to avoid SDMA errors */
-#define MEM_SIZE                        (400 * 1024)
+#define MEM_SIZE                        (128 * 1024)
 
 #define LWIP_SOCKET                     (1)
 #define LWIP_NETCONN                    (1)
@@ -247,7 +248,7 @@
  * MEMP_NUM_TCP_SEG: the number of simultaneously queued TCP segments.
  * (requires the LWIP_TCP option)
  */
-#define MEMP_NUM_TCP_SEG                127
+#define MEMP_NUM_TCP_SEG                255
 
 /**
  * MEMP_NUM_SYS_TIMEOUT: the number of simultaneously active timeouts.
@@ -333,3 +334,8 @@
 #define LWIP_CHKSUM_ALGORITHM         (3)
 
 extern void sys_check_core_locking();
+
+extern uint32_t int_entered;
+extern uint32_t icmp_entered;
+extern uint32_t output_entered;
+extern uint32_t sdio_done;

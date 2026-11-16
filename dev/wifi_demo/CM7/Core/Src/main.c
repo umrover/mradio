@@ -29,6 +29,11 @@
 #include <stdio.h>
 #include "lwip/sockets.h"
 #include "lwip/apps/lwiperf.h"
+#include "whd.h"
+#include "whd_int.h"
+#include "cybsp_wifi.h"
+#include "udp_iperf.h"
+#include "lwip/etharp.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -84,12 +89,32 @@ static void MX_USART1_UART_Init(void);
 void StartDefaultTask(void *argument);
 
 /* USER CODE BEGIN PFP */
-
+extern uint32_t int_entered = 0;
+extern uint32_t icmp_entered = 0;
+extern uint32_t output_entered = 0;
+//extern uint32_t sdio_done = 0;
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+void __malloc_lock(struct _reent *r)
+{
+    (void)r;
 
+    /* Allocation from interrupt context is unsupported. */
+    configASSERT(__get_IPSR() == 0U);
+
+    vTaskSuspendAll();
+}
+
+void __malloc_unlock(struct _reent *r)
+{
+    (void)r;
+
+    configASSERT(__get_IPSR() == 0U);
+
+    (void)xTaskResumeAll();
+}
 /* USER CODE END 0 */
 
 /**
@@ -110,6 +135,14 @@ int main(void)
 
   /* MPU Configuration--------------------------------------------------------*/
   MPU_Config();
+
+  /* Enable the CPU Cache */
+
+  /* Enable I-Cache---------------------------------------------------------*/
+  SCB_EnableICache();
+
+  /* Enable D-Cache---------------------------------------------------------*/
+  SCB_EnableDCache();
 
 /* USER CODE BEGIN Boot_Mode_Sequence_1 */
 #if defined(DUAL_CORE_BOOT_SYNC_SEQUENCE)
@@ -226,7 +259,7 @@ void SystemClock_Config(void)
 
   /** Configure the main internal regulator output voltage
   */
-  __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE3);
+  __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
 
   while(!__HAL_PWR_GET_FLAG(PWR_FLAG_VOSRDY)) {}
 
@@ -239,12 +272,12 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
   RCC_OscInitStruct.PLL.PLLM = 4;
-  RCC_OscInitStruct.PLL.PLLN = 10;
+  RCC_OscInitStruct.PLL.PLLN = 50;
   RCC_OscInitStruct.PLL.PLLP = 2;
-  RCC_OscInitStruct.PLL.PLLQ = 2;
+  RCC_OscInitStruct.PLL.PLLQ = 10;
   RCC_OscInitStruct.PLL.PLLR = 2;
   RCC_OscInitStruct.PLL.PLLRGE = RCC_PLL1VCIRANGE_3;
-  RCC_OscInitStruct.PLL.PLLVCOSEL = RCC_PLL1VCOMEDIUM;
+  RCC_OscInitStruct.PLL.PLLVCOSEL = RCC_PLL1VCOWIDE;
   RCC_OscInitStruct.PLL.PLLFRACN = 0;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
@@ -256,13 +289,13 @@ void SystemClock_Config(void)
   RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
                               |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2
                               |RCC_CLOCKTYPE_D3PCLK1|RCC_CLOCKTYPE_D1PCLK1;
-  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
+  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
   RCC_ClkInitStruct.SYSCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.AHBCLKDivider = RCC_HCLK_DIV1;
-  RCC_ClkInitStruct.APB3CLKDivider = RCC_APB3_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_APB1_DIV1;
+  RCC_ClkInitStruct.AHBCLKDivider = RCC_HCLK_DIV4;
+  RCC_ClkInitStruct.APB3CLKDivider = RCC_APB3_DIV2;
+  RCC_ClkInitStruct.APB1CLKDivider = RCC_APB1_DIV2;
   RCC_ClkInitStruct.APB2CLKDivider = RCC_APB2_DIV2;
-  RCC_ClkInitStruct.APB4CLKDivider = RCC_APB4_DIV1;
+  RCC_ClkInitStruct.APB4CLKDivider = RCC_APB4_DIV2;
 
   if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_1) != HAL_OK)
   {
@@ -409,6 +442,7 @@ static void MX_GPIO_Init(void)
  **************************************************************************************************/
 void SDMMC1_IRQHandler(void)
 {
+	int_entered = DWT->CYCCNT;
     stm32_cyhal_sdio_irq_handler();
 }
 
@@ -433,9 +467,9 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef* huart) {
 
 void senderTask(void* arg) {
 	// read from uart
-	struct args* args = (struct args*)arg;
-	int sock = args->sock;
-	struct sockaddr_in other_addr = args->other_addr;
+//	struct args* args = (struct args*)arg;
+//	int sock = args->sock;
+//	struct sockaddr_in other_addr = args->other_addr;
 	uint8_t byte;
 	uint8_t buf[1024];
 	size_t head = 0;
@@ -445,12 +479,13 @@ void senderTask(void* arg) {
 
 	for (;;) {
 		if (xQueueReceive(uart_queue, &byte, portMAX_DELAY) == pdPASS) {
-			buf[head] = byte;
-			head++;
-			if (byte == '\n' || byte == '\r') {
-				int bytes_sent = sendto(sock, buf, head, 0, (struct sockaddr*)&other_addr, sizeof(other_addr));
-			    printf("sent %d bytes\n\r", bytes_sent);
-			}
+			udp_iperf_client();
+//			buf[head] = byte;
+//			head++;
+//			if (byte == '\n' || byte == '\r') {
+//				int bytes_sent = sendto(sock, buf, head, 0, (struct sockaddr*)&other_addr, sizeof(other_addr));
+//			    printf("sent %d bytes\n\r", bytes_sent);
+//			}
 		}
 	}
 }
@@ -469,6 +504,10 @@ void StartDefaultTask(void *argument)
   cy_wcm_config_t wcm_config;
   wcm_config.interface = CY_WCM_INTERFACE_TYPE_STA;
 
+  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+  DWT->CYCCNT = 0;
+  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+
   SD_HandleTypeDef SDHandle = { .Instance = SDMMC1 };
   printf("hello\n\r");
   cy_rslt_t result = stm32_cypal_wifi_sdio_init(&SDHandle);
@@ -477,11 +516,19 @@ void StartDefaultTask(void *argument)
   result = cy_wcm_init(&wcm_config);
   if (result != CY_RSLT_SUCCESS) while (1) {}
 
+  whd_driver_t driver = cybsp_get_wifi_driver();
+  whd_interface_t ifp = whd_get_primary_interface(driver);
+  whd_result_t rslt = whd_wifi_disable_powersave(ifp);
+  if (rslt != WHD_SUCCESS) while(1) {}
+
+//  result = cy_wcm_allow_low_power_mode(CY_WCM_NO_POWERSAVE_MODE);
+//  if (result != CY_RSLT_SUCCESS) while (1) {}
+
   cy_wcm_connect_params_t connect_param;
   cy_wcm_ip_address_t ip_address;
-  cy_wcm_security_t security = CY_WCM_SECURITY_OPEN;
-  const char WIFI_SSID[] = "mradio";
-  const char WIFI_PASSWORD[] = "skibidi123";
+  cy_wcm_security_t security = CY_WCM_SECURITY_WPA2_AES_PSK;
+  const char WIFI_SSID[] = "PalpysPalace";
+  const char WIFI_PASSWORD[] = "CareoneSucks123!";
 
   memset(&connect_param, 0, sizeof(connect_param));
   memset(&ip_address, 0, sizeof(ip_address));
@@ -519,7 +566,7 @@ void StartDefaultTask(void *argument)
 //  memset(&server_addr, 0, sizeof(server_addr));
 //  server_addr.sin_family = AF_INET;
 //  server_addr.sin_port = htons(6767);
-//  server_addr.sin_addr.s_addr = inet_addr("10.195.59.208");
+//  server_addr.sin_addr.s_addr = inet_addr("192.168.0.158");
 //
 //  struct args arg;
 //  arg.sock = sock;
@@ -533,18 +580,33 @@ void StartDefaultTask(void *argument)
 //    .stack_size = 2048 * 4,
 //    .priority = (osPriority_t) osPriorityNormal,
 //  };
-//
+
 //  osThreadNew(senderTask, &arg, &sender_attributes);
 
-  lwiperf_start_tcp_server_default(NULL, NULL);
+//  lwiperf_start_tcp_server_default(NULL, NULL);
 //  ip4_addr_t remote_addr;
-//  IP4_ADDR(&remote_addr, 10, 42, 0, 1);
+//  IP4_ADDR(&remote_addr, 192, 168, 0, 158);
 //  lwiperf_start_tcp_client_default(&remote_addr, NULL, NULL);
+//  senderTask(NULL);
+
+  // static entry for my laptop
+  ip4_addr_t static_ip;
+  struct eth_addr static_mac;
+  IP4_ADDR(&static_ip, 192, 168, 0, 158);
+  static_mac.addr[0] = 0xc4;
+  static_mac.addr[1] = 0xd0;
+  static_mac.addr[2] = 0xe3;
+  static_mac.addr[3] = 0x95;
+  static_mac.addr[4] = 0x75;
+  static_mac.addr[5] = 0x4f;
+  etharp_add_static_entry(&static_ip, &static_mac);
+
   /* Infinite loop */
   for(;;)
   {
-
-	osDelay(1000);
+    udp_iperf_client();
+//	sendto(sock, buf, sizeof(buf), 0, (struct sockaddr*)&server_addr, sizeof(server_addr));
+	osDelay(100);
   }
   /* USER CODE END 5 */
 }

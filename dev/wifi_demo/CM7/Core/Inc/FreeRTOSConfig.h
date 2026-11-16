@@ -172,4 +172,6 @@ standard names. */
 /* Section where parameter definitions can be added (for instance, to override default ones in FreeRTOS.h) */
 /* USER CODE END Defines */
 
+#define configCHECK_FOR_STACK_OVERFLOW 2
+
 #endif /* FREERTOS_CONFIG_H */
