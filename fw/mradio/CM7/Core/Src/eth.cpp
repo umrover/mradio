@@ -10,6 +10,7 @@
 #include "lwip/etharp.h"
 #include "lwip/pbuf.h"
 #include "lwip/tcpip.h"
+#include "main.h"
 #include "stm32h7xx_hal.h"
 
 extern "C" {
@@ -25,6 +26,8 @@ namespace {
 constexpr size_t FRAME_BUFFER_BYTES = 1536;
 constexpr uint32_t TX_TIMEOUT_MS = 20;
 constexpr uint32_t LINK_POLL_MS = 500;
+constexpr uint32_t PHY_RESET_HOLD_MS = 10;
+constexpr uint32_t PHY_RESET_SETTLE_MS = 50;
 
 constexpr uint32_t PHY_BMSR = 0x01;
 constexpr uint32_t PHY_ID1 = 0x02;
@@ -56,6 +59,14 @@ osSemaphoreId_t rx_ready = nullptr;
 
 bool read_phy(uint32_t reg, uint32_t &value) {
     return HAL_ETH_ReadPHYRegister(&heth, phy_address, reg, &value) == HAL_OK;
+}
+
+// no power sequencing, so re-reset the PHY once rails are up, PA4 high pulls ~RST low via Q301
+void reset_phy() {
+    LL_GPIO_SetOutputPin(ETH_RESET_GPIO_Port, ETH_RESET_Pin);
+    osDelay(PHY_RESET_HOLD_MS);
+    LL_GPIO_ResetOutputPin(ETH_RESET_GPIO_Port, ETH_RESET_Pin);
+    osDelay(PHY_RESET_SETTLE_MS);
 }
 
 bool find_phy() {
@@ -184,6 +195,7 @@ bool start(const ip4_addr_t &ip, const ip4_addr_t &mask) {
                    static_cast<uint8_t>(uid >> 8),
                    static_cast<uint8_t>(uid)};
 
+    reset_phy();
     __HAL_RCC_D2SRAM3_CLK_ENABLE();
     heth.Instance = ETH;
     heth.Init.MACAddr = mac_address.data();
