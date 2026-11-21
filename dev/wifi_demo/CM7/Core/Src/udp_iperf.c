@@ -122,11 +122,11 @@ static void udp_iperf_client_netconn_impl() {
   ip_addr_t dest_ip;
   conn = netconn_new(NETCONN_UDP);
   netconn_bind(conn, IP_ADDR_ANY, 0);
-  IP4_ADDR(&dest_ip, 192, 168, 0, 158);
+  IP4_ADDR(&dest_ip, 10, 42, 0, 1);
 
   TickType_t last_wake = xTaskGetTickCount();
   const TickType_t freq = pdMS_TO_TICKS(1);
-  int packets_per_loop = 10;
+  int packets_per_loop = 15;
 
   uint32_t start_tick = HAL_GetTick();
   

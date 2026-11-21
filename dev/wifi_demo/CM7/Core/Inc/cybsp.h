@@ -71,7 +71,7 @@
 #define CYHAL_ISR_PRIORITY_DEFAULT      7
 
 /*----------   -----------*/
-#define SDMMC_CLK_FREQ_OVERRIDE      0
+#define SDMMC_CLK_FREQ_OVERRIDE      80000000
 
 /*----------   -----------*/
 #define CYBSP_WIFI_WL_REG_ON      PD6
