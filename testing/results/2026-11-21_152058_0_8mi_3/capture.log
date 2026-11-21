@@ -1,0 +1,13 @@
+1795292459.481 0 #harness: console /dev/serial/by-id/usb-STMicroelectronics_STLINK-V3_0033002D3335510C35383531-if01
+1795292460.784 0 link test sta: t=1024s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -100 rate na att 0 ok 0 stall 0 err 0
+1795292465.829 0 link test sta: t=1029s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -100 rate na att 0 ok 0 stall 0 err 0
+1795292470.874 0 link test sta: t=1034s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -100 rate na att 0 ok 0 stall 0 err 0
+1795292475.919 0 link test sta: t=1039s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -100 rate na att 0 ok 0 stall 0 err 0
+1795292480.964 0 link test sta: t=1044s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -100 rate na att 0 ok 0 stall 0 err 0
+1795292486.008 0 link test sta: t=1049s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -100 rate na att 0 ok 0 stall 0 err 0
+1795292491.052 0 link test sta: t=1054s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -100 rate na att 0 ok 0 stall 0 err 0
+1795292496.097 0 link test sta: t=1059s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -100 rate na att 0 ok 0 stall 0 err 0
+1795292501.141 0 link test sta: t=1064s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -100 rate na att 0 ok 0 stall 0 err 0
+1795292506.186 0 link test sta: t=1069s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -100 rate na att 0 ok 0 stall 0 err 0
+1795292511.230 0 link test sta: t=1074s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -100 rate na att 0 ok 0 stall 0 err 0
+1795292516.275 0 link test sta: t=1079s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -100 rate na att 0 ok 0 stall 0 err 0

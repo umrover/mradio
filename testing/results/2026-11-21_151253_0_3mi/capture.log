@@ -1,0 +1,70 @@
+1795291974.355 0 #harness: console /dev/serial/by-id/usb-STMicroelectronics_STLINK-V3_0033002D3335510C35383531-if01
+1795291974.356 0 halow: reply 2/2 avg 101 ms rssi -81 dBm
+1795291975.386 0 halow: reply 3/3 avg 109 ms rssi -81 dBm
+1795291976.534 0 halow: reply 4/4 avg 115 ms rssi -81 dBm
+1795291977.683 0 halow: reply 5/5 avg 120 ms rssi -81 dBm
+1795291978.056 0 link test sta: t=541s tx 0 kbps rx 5496 kbps pkts 2353 lost 5 ooo 0 ping 5/5 avg 120 ms rssi -81 rate mcs1 8MHz lgi att 20 ok 12 stall 0 err 0
+1795291978.332 0 halow: reply 1/1 avg 280 ms rssi -81 dBm
+1795291979.531 0 halow: reply 2/2 avg 228 ms rssi -81 dBm
+1795291980.679 0 halow: reply 3/3 avg 200 ms rssi -81 dBm
+1795291981.778 0 halow: reply 4/4 avg 179 ms rssi -81 dBm
+1795291982.877 0 halow: reply 5/5 avg 165 ms rssi -81 dBm
+1795291983.050 0 link test sta: t=546s tx 0 kbps rx 3838 kbps pkts 1643 lost 1 ooo 0 ping 5/5 avg 165 ms rssi -81 rate mcs0 8MHz lgi att 31 ok 16 stall 0 err 0
+1795291983.177 0 halow: reply 1/1 avg 117 ms rssi -81 dBm
+1795291984.325 0 halow: reply 2/2 avg 120 ms rssi -81 dBm
+1795291985.424 0 halow: reply 3/3 avg 119 ms rssi -81 dBm
+1795291986.572 0 halow: reply 4/4 avg 122 ms rssi -81 dBm
+1795291987.721 0 halow: reply 5/5 avg 131 ms rssi -89 dBm
+1795291988.044 0 link test sta: t=551s tx 0 kbps rx 4316 kbps pkts 1848 lost 0 ooo 0 ping 5/5 avg 131 ms rssi -89 rate mcs0 4MHz lgi att 13 ok 10 stall 0 err 0
+1795291988.121 0 halow: reply 1/1 avg 68 ms rssi -89 dBm
+1795291989.269 0 halow: reply 2/2 avg 93 ms rssi -89 dBm
+1795291990.318 0 halow: reply 3/3 avg 94 ms rssi -89 dBm
+1795291991.367 0 halow: reply 4/4 avg 83 ms rssi -89 dBm
+1795291992.466 0 halow: reply 5/5 avg 84 ms rssi -89 dBm
+1795291993.038 0 link test sta: t=556s tx 0 kbps rx 6501 kbps pkts 2783 lost 10 ooo 0 ping 5/5 avg 84 ms rssi -89 rate mcs0 2MHz lgi att 29 ok 16 stall 0 err 0
+1795291993.115 0 halow: reply 1/1 avg 52 ms rssi -89 dBm
+1795291994.214 0 halow: reply 2/2 avg 92 ms rssi -81 dBm
+1795291995.313 0 halow: reply 3/3 avg 87 ms rssi -81 dBm
+1795291996.412 0 halow: reply 4/4 avg 86 ms rssi -81 dBm
+1795291997.461 0 halow: reply 5/5 avg 85 ms rssi -81 dBm
+1795291998.033 0 link test sta: t=561s tx 0 kbps rx 6435 kbps pkts 2755 lost 20 ooo 0 ping 5/5 avg 85 ms rssi -82 rate mcs1 8MHz sgi att 15 ok 13 stall 0 err 0
+1795291998.110 0 halow: reply 1/1 avg 76 ms rssi -82 dBm
+1795291999.209 0 halow: reply 2/2 avg 79 ms rssi -83 dBm
+1795292000.308 0 halow: reply 3/3 avg 80 ms rssi -83 dBm
+1795292001.357 0 halow: reply 4/4 avg 80 ms rssi -83 dBm
+1795292003.028 0 link test sta: t=566s tx 0 kbps rx 5076 kbps pkts 2173 lost 37 ooo 0 ping 4/5 avg 80 ms rssi -83 rate mcs1 8MHz sgi att 21 ok 13 stall 0 err 0
+1795292003.105 0 halow: reply 1/1 avg 82 ms rssi -83 dBm
+1795292004.204 0 halow: reply 2/2 avg 90 ms rssi -83 dBm
+1795292005.402 0 halow: reply 3/3 avg 118 ms rssi -83 dBm
+1795292006.850 0 halow: reply 4/4 avg 206 ms rssi -83 dBm
+1795292007.949 0 halow: reply 5/5 avg 186 ms rssi -83 dBm
+1795292008.022 0 link test sta: t=571s tx 0 kbps rx 3630 kbps pkts 1554 lost 28 ooo 0 ping 5/5 avg 186 ms rssi -83 rate mcs0 8MHz sgi att 34 ok 17 stall 0 err 0
+1795292008.149 0 halow: reply 1/1 avg 105 ms rssi -83 dBm
+1795292009.447 0 halow: reply 2/2 avg 203 ms rssi -83 dBm
+1795292010.695 0 halow: reply 3/3 avg 215 ms rssi -83 dBm
+1795292011.844 0 halow: reply 4/4 avg 197 ms rssi -83 dBm
+1795292013.066 0 link test sta: t=576s tx 0 kbps rx 4105 kbps pkts 1775 lost 4 ooo 0 ping 4/5 avg 197 ms rssi -83 rate mcs2 8MHz sgi att 35 ok 13 stall 0 err 0
+1795292013.792 0 halow: reply 1/1 avg 729 ms rssi -83 dBm
+1795292015.390 0 halow: reply 2/2 avg 652 ms rssi -83 dBm
+1795292016.539 0 halow: reply 3/3 avg 490 ms rssi -83 dBm
+1795292017.688 0 halow: reply 4/4 avg 400 ms rssi -83 dBm
+1795292018.110 0 link test sta: t=581s tx 0 kbps rx 2224 kbps pkts 962 lost 22 ooo 0 ping 4/4 avg 400 ms rssi -83 rate mcs2 8MHz sgi att 42 ok 15 stall 0 err 0
+1795292018.237 0 halow: reply 1/1 avg 104 ms rssi -83 dBm
+1795292019.336 0 halow: reply 2/2 avg 97 ms rssi -83 dBm
+1795292020.384 0 halow: reply 3/3 avg 89 ms rssi -83 dBm
+1795292021.633 0 halow: reply 4/4 avg 88 ms rssi -80 dBm
+1795292022.732 0 halow: reply 5/5 avg 87 ms rssi -82 dBm
+1795292023.104 0 link test sta: t=586s tx 0 kbps rx 6087 kbps pkts 2606 lost 45 ooo 0 ping 5/5 avg 87 ms rssi -82 rate mcs0 8MHz sgi att 13 ok 11 stall 0 err 0
+1795292023.231 0 halow: reply 1/1 avg 87 ms rssi -82 dBm
+1795292024.280 0 halow: reply 2/2 avg 77 ms rssi -82 dBm
+1795292025.379 0 halow: reply 3/3 avg 84 ms rssi -82 dBm
+1795292026.478 0 halow: reply 4/4 avg 87 ms rssi -87 dBm
+1795292027.526 0 halow: reply 5/5 avg 87 ms rssi -87 dBm
+1795292028.099 0 link test sta: t=591s tx 0 kbps rx 6110 kbps pkts 2616 lost 10 ooo 0 ping 5/5 avg 87 ms rssi -87 rate mcs0 8MHz sgi att 14 ok 12 stall 0 err 0
+1795292028.225 0 halow: reply 1/1 avg 90 ms rssi -87 dBm
+1795292029.374 0 halow: reply 2/2 avg 132 ms rssi -87 dBm
+1795292030.473 0 halow: reply 3/3 avg 122 ms rssi -87 dBm
+1795292031.571 0 halow: reply 4/4 avg 114 ms rssi -87 dBm
+1795292032.670 0 halow: reply 5/5 avg 112 ms rssi -87 dBm
+1795292033.092 0 link test sta: t=596s tx 0 kbps rx 5517 kbps pkts 2362 lost 6 ooo 0 ping 5/5 avg 112 ms rssi -87 rate mcs1 8MHz lgi att 20 ok 13 stall 0 err 0
+1795292033.169 0 halow: reply 1/1 avg 76 ms rssi -87 dBm

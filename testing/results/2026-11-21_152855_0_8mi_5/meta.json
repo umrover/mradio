@@ -1,0 +1,11 @@
+{
+  "started": "2026-11-21T15:28:55-05:00",
+  "started_epoch": 1795292935.684831,
+  "captured_s": 26.0,
+  "name": "0.8mi_5",
+  "consoles": [
+    "/dev/serial/by-id/usb-STMicroelectronics_STLINK-V3_0033002D3335510C35383531-if01"
+  ],
+  "reset": false,
+  "flashes": []
+}
