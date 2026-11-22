@@ -14,6 +14,7 @@
 #include "mmosal.h"
 #include "mmping.h"
 #include "mmwlan.h"
+#include "mmwlan_stats.h"
 
 namespace mrover::link_test {
 namespace {
@@ -186,6 +187,13 @@ RateWindow sample_rates() {
         const uint32_t success = stats->total_success[i] - (same_table ? previous_success[i] : 0);
         window.sent += sent;
         window.success += success;
+        if (same_table && sent >= 20) {
+            const uint32_t info = stats->rate_info[i];
+            std::printf("link test rate: mcs%u %uMHz %s sent %lu ok %lu\n",
+                        static_cast<unsigned>((info >> 4) & 0xFU), 1U << (info & 0xFU),
+                        ((info >> 8) & 1U) != 0 ? "sgi" : "lgi", static_cast<unsigned long>(sent),
+                        static_cast<unsigned long>(success));
+        }
         if (sent > busiest_sent) {
             busiest_sent = sent;
             window.busiest_info = stats->rate_info[i];
@@ -246,6 +254,27 @@ void print_window(uint32_t window_ms, const struct mmping_stats &ping, const Rat
                 static_cast<unsigned long>(tx_errors.exchange(0, std::memory_order_relaxed)));
 }
 
+// cumulative since boot, so drops between windows show as the difference
+void print_datapath_stats() {
+    mmwlan_stats_umac_data stats{};
+    if (mmwlan_get_umac_stats(&stats) != MMWLAN_SUCCESS) {
+        return;
+    }
+    std::printf("link test stats: rxq drop %lu txq drop %lu rx alloc fail %lu rx read fail %lu "
+                "reorder overflow %lu timeout %lu outdated %lu retransmit %lu "
+                "tx skbq timeout %lu tx status timeout %lu\n",
+                static_cast<unsigned long>(stats.datapath_rxq_frames_dropped),
+                static_cast<unsigned long>(stats.datapath_txq_frames_dropped),
+                static_cast<unsigned long>(stats.datapath_driver_rx_alloc_failures),
+                static_cast<unsigned long>(stats.datapath_driver_rx_read_failures),
+                static_cast<unsigned long>(stats.datapath_rx_reorder_overflow),
+                static_cast<unsigned long>(stats.datapath_rx_reorder_timedout),
+                static_cast<unsigned long>(stats.datapath_rx_reorder_outdated_drops),
+                static_cast<unsigned long>(stats.datapath_rx_reorder_retransmit_drops),
+                static_cast<unsigned long>(stats.datapath_driver_tx_skbq_timeout),
+                static_cast<unsigned long>(stats.datapath_driver_tx_pending_status_timeout));
+}
+
 void report_task(void * /*arg*/) {
     uint32_t window_started_ms = mmosal_get_time_ms();
     for (;;) {
@@ -259,6 +288,7 @@ void report_task(void * /*arg*/) {
         const uint32_t window_ms = now_ms - window_started_ms;
         window_started_ms = now_ms;
         print_window(window_ms == 0 ? 1 : window_ms, ping, sample_rates());
+        print_datapath_stats();
     }
 }
 
