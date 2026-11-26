@@ -26,7 +26,7 @@
 
 // below configMAX_SYSCALL_INTERRUPT_PRIORITY, so the SDIO ISR may signal FreeRTOS
 #define CYHAL_ISR_PRIORITY_DEFAULT 7
-#define SDMMC_CLK_FREQ_OVERRIDE 0
+#define SDMMC_CLK_FREQ_OVERRIDE 80000000
 
 // 1 for a board whose SDIO D1 to D3 lines fail 4-bit block writes, set by WIFI_SDIO_1BIT in CMake
 #ifndef CYBSP_WIFI_SDIO_1BIT
