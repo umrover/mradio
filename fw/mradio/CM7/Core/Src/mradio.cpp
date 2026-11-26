@@ -1,9 +1,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 
 #include "cmsis_os2.h"
+#include "halow_bands.hpp"
 #include "halow_radio.hpp"
+#include "led.hpp"
 #include "link_status.hpp"
 #include "link_test.hpp"
 #include "lwip/def.h"
@@ -21,8 +24,7 @@ namespace {
 // TODO: demo only, from the cmake, remove later
 constexpr HalowRadio::Role ROLE =
     HALOW_DEFAULT_ROLE_AP != 0 ? HalowRadio::Role::ap : HalowRadio::Role::sta;
-constexpr auto SUB_BAND = static_cast<halow::SubBand>(HALOW_SUB_BAND_INDEX);
-// cmake only allows 1, 2, 4 and 8
+constexpr halow::SubBand SUB_BAND = static_cast<halow::SubBand>(HALOW_SUB_BAND_INDEX);
 constexpr halow::Bandwidth BANDWIDTH = HALOW_BW_MHZ == 1   ? halow::Bandwidth::mhz1
                                        : HALOW_BW_MHZ == 2 ? halow::Bandwidth::mhz2
                                        : HALOW_BW_MHZ == 4 ? halow::Bandwidth::mhz4
@@ -35,7 +37,7 @@ constexpr char STA_IP[] = "192.168.2.2";
 
 constexpr uint32_t PING_INTERVAL_MS = 1000;
 constexpr uint32_t PING_POLL_MS = 50;
-constexpr uint32_t BLINK_MS = 100;
+
 // association lingers for a while after a peer dies, so a link only counts as up while heartbeats
 // come back, and three missed in a row take it down
 constexpr uint32_t LINK_STALE_MS = 3 * PING_INTERVAL_MS;
@@ -69,9 +71,6 @@ constexpr HalowRadio::Config RADIO_CONFIG = {
     .max_tx_power_dbm = HALOW_TX_POWER_DBM,
 };
 
-// off while the Sona card connectors are unreliable, a failed bring-up starves HaLow and Ethernet
-constexpr bool WIFI_ENABLED = false;
-
 // the channel comes from the saved wifi_5 config in start_wifi
 constexpr WifiRadio::Config WIFI_CONFIG = {
     .role = is_ap() ? WifiRadio::Role::ap : WifiRadio::Role::sta,
@@ -85,8 +84,8 @@ constexpr config::Link WIFI_LINK =
     WIFI_CONFIG.band == WifiRadio::Band::ghz5 ? config::Link::wifi_5 : config::Link::wifi_2_4;
 
 // stack_size is in bytes
-constexpr osThreadAttr_t LINK_MONITOR_ATTRIBUTES = {
-    .name = "link_monitor",
+constexpr osThreadAttr_t HALOW_MONITOR_ATTRIBUTES = {
+    .name = "halow_monitor",
     .stack_size = 1024 * 4,
     .priority = osPriorityNormal,
 };
@@ -99,16 +98,6 @@ constexpr osThreadAttr_t WIFI_MONITOR_ATTRIBUTES = {
 
 HalowRadio radio;
 WifiRadio wifi;
-
-// hardcoded to system led for now
-void set_status_led(bool on) {
-    if (on) {
-        LL_GPIO_SetOutputPin(LED_SYSTEM_GPIO_Port, LED_SYSTEM_Pin);
-    }
-    else {
-        LL_GPIO_ResetOutputPin(LED_SYSTEM_GPIO_Port, LED_SYSTEM_Pin);
-    }
-}
 
 bool start_ping() {
     mmping_args args = MMPING_ARGS_DEFAULT;
@@ -124,7 +113,7 @@ bool start_ping() {
     return true;
 }
 
-[[noreturn]] void link_monitor_task(void * /*argument*/) {
+[[noreturn]] void halow_monitor_task(void * /*argument*/) {
     uint32_t replies_seen = 0;
     uint32_t pings_seen = 0;
     std::optional<uint32_t> last_reply_ms;
@@ -159,9 +148,6 @@ bool start_ping() {
             std::printf(" rssi %ld dBm", static_cast<long>(*rssi));
         }
         std::printf("\n");
-        set_status_led(true);
-        mmosal_task_sleep(BLINK_MS);
-        set_status_led(false);
     }
 }
 [[noreturn]] void wifi_monitor_task(void * /*argument*/) {
@@ -198,38 +184,9 @@ bool start_ping() {
     }
 }
 
-void start_wifi() {
-    WifiRadio::Config wifi_config = WIFI_CONFIG;
-    // config validates the channel range, so it fits a byte
-    wifi_config.channel = static_cast<uint8_t>(config::current().wifi_5.channel);
-    if (!wifi.start(wifi_config)) {
-        std::printf("wifi: not started\n");
-        return;
-    }
-    if (osThreadNew(wifi_monitor_task, nullptr, &WIFI_MONITOR_ATTRIBUTES) == nullptr) {
-        std::printf("wifi: monitor task create failed\n");
-    }
-}
-} // namespace
-
-void init() {
-    LL_GPIO_SetOutputPin(LED_HALOW_GPIO_Port, LED_HALOW_Pin);
-    LL_GPIO_SetOutputPin(LED_WIFI_2_4_GPIO_Port, LED_WIFI_2_4_Pin);
-    LL_GPIO_SetOutputPin(LED_WIFI_5_GPIO_Port, LED_WIFI_5_Pin);
-    mm_logging_init();
-    mmhal_init();
-    std::printf("\nmradio, role %s, built " __DATE__ " " __TIME__ "\n", role_name());
+bool start_halow() {
     if (!radio.start(RADIO_CONFIG)) {
-        // solid D1 means fail
-        set_status_led(true);
-        return;
-    }
-    // radio.start brings up tcpip, which web needs
-    if (!web::init(ETH_NET)) {
-        std::printf("web: not started\n");
-    }
-    if (WIFI_ENABLED) {
-        start_wifi();
+        return false;
     }
     // the link test pings in its own windows, and mmping runs one session at a time
     const bool pinging = LINK_TEST_ENABLED
@@ -240,13 +197,57 @@ void init() {
                                                  .flood_rate_kbps = LINK_TEST_RATE_KBPS})
                              : start_ping();
     if (!pinging) {
-        set_status_led(true);
+        return false;
+    }
+    if (osThreadNew(halow_monitor_task, nullptr, &HALOW_MONITOR_ATTRIBUTES) == nullptr) {
+        std::printf("halow: monitor task create failed\n");
+        return false;
+    }
+    led::mark_started(config::Link::halow);
+    return true;
+}
+
+bool start_wifi() {
+    WifiRadio::Config wifi_config = WIFI_CONFIG;
+    // config validates the channel range, so it fits a byte
+    wifi_config.channel = static_cast<uint8_t>(config::current().wifi_5.channel);
+    if (!wifi.start(wifi_config)) {
+        return false;
+    }
+    if (osThreadNew(wifi_monitor_task, nullptr, &WIFI_MONITOR_ATTRIBUTES) == nullptr) {
+        std::printf("wifi: monitor task create failed\n");
+        return false;
+    }
+    led::mark_started(WIFI_LINK);
+    return true;
+}
+} // namespace
+
+void init() {
+    mm_logging_init();
+    mmhal_init();
+    std::printf("\nmradio, role %s, built " __DATE__ " " __TIME__ "\n", role_name());
+
+    if (!led::start()) {
+        std::printf("led: task create failed\n");
+    }
+
+    // we use morse' instance of tcpip_init, needs to start first
+    if (!start_halow()) {
+        std::printf("halow: not started\n");
         return;
     }
-    if (osThreadNew(link_monitor_task, nullptr, &LINK_MONITOR_ATTRIBUTES) == nullptr) {
-        std::printf("halow: link monitor task create failed\n");
-        set_status_led(true);
+    if (!web::init(ETH_NET)) {
+        std::printf("web: not started\n");
+        return;
     }
+    if (!start_wifi()) {
+        std::printf("wifi: not started\n");
+        return;
+    }
+
+    // turn on system LED after init
+    led::mark_system_ready();
 }
 } // namespace mrover
 
