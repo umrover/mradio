@@ -11,6 +11,7 @@
 #include "link_test.hpp"
 #include "lwip/def.h"
 #include "main.h"
+#include "mcu_temp.hpp"
 #include "mmhal_os.h"
 #include "mmlog.h"
 #include "mmosal.h"
@@ -230,6 +231,9 @@ void init() {
 
     if (!led::start()) {
         std::printf("led: task create failed\n");
+    }
+    if (!mcu_temp::start()) {
+        std::printf("temp: not started\n");
     }
 
     // we use morse' instance of tcpip_init, needs to start first

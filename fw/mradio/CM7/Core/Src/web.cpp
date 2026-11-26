@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -23,6 +24,7 @@
 #include "lwip/pbuf.h"
 #include "lwip/tcpip.h"
 #include "lwip/timeouts.h"
+#include "mcu_temp.hpp"
 #include "portable.h"
 #include "stm32h7xx_hal.h"
 
@@ -195,8 +197,12 @@ void write_status(JsonDocument &json) {
                      link_status::snapshot(config::Link::wifi_5));
 
     const JsonObject system = local["system"].to<JsonObject>();
-    // TODO: wait a second do we need a separate temp sensor
-    system["temp_c"] = nullptr;
+    if (const std::optional<int32_t> mcu_temp_c = mcu_temp::read_c()) {
+        system["mcu_temp_c"] = *mcu_temp_c;
+    }
+    else {
+        system["mcu_temp_c"] = nullptr;
+    }
     system["heap_free"] = xPortGetFreeHeapSize();
     system["heap_min"] = xPortGetMinimumEverFreeHeapSize();
     system["cm7_idle_us"] = nullptr;

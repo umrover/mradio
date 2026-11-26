@@ -41,7 +41,7 @@ Base URL `http://<radio-ip>/api`
 | `local.links.<link>.tx_failed`    | int or null   | packets not acked after all retries                          |
 | `local.links.<link>.txq_depth`    | int           | packets queued                                               |
 | `local.links.<link>.txq_drops`    | int           | packets dropped from the queue                               |
-| `local.system.temp_c`             | int           |                                                              |
+| `local.system.mcu_temp_c`         | int or null   | MCU die temperature in °C, null if the ADC failed to start   |
 | `local.system.heap_free`          | int           | bytes                                                        |
 | `local.system.heap_min`           | int           | bytes, lowest since boot to show max usage                   |
 | `local.system.cm7_idle_us`        | int           | idle time, for CPU utilization                               |
