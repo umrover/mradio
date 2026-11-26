@@ -9,6 +9,8 @@ Base URL `http://<radio-ip>/api`
 | POST   | `/config` | see below    | `200` Config |
 | POST   | `/reboot` | none         | `200` Ok     |
 
+- every POST must send `Content-Type: application/json`, which keeps other sites in the operator's browser from posting
+
 ## Status
 
 `<link>` is `halow`, `wifi_2_4` or `wifi_5`.
@@ -42,12 +44,12 @@ Base URL `http://<radio-ip>/api`
 | `local.links.<link>.txq_depth`    | int           | packets queued                                               |
 | `local.links.<link>.txq_drops`    | int           | packets dropped from the queue                               |
 | `local.system.mcu_temp_c`         | int or null   | MCU die temperature in °C, null if the ADC failed to start   |
-| `local.system.heap_free`          | int           | bytes                                                        |
+| `local.system.heap_free`          | int           | bytes free in the FreeRTOS heap, which malloc and new share  |
 | `local.system.heap_min`           | int           | bytes, lowest since boot to show max usage                   |
 | `local.system.cm7_idle_us`        | int           | idle time, for CPU utilization                               |
 | `local.system.cm4_idle_us`        | int           | idle time, for CPU utilization                               |
 | `local.system.eth`                | string        | `down`, `10H`, `10F`, `100H`, `100F`, detects bad hardware   |
-| `local.system.reset_reason`       | string array  | any of `power_on`, `pin`, `software`, `watchdog`, `brownout` |
+| `local.system.reset_reason`       | string        | `power_on`, `brownout`, `watchdog`, `software`, `pin`, `unknown` |
 
 ## Config
 
@@ -59,15 +61,17 @@ Base URL `http://<radio-ip>/api`
 | `link.passphrase_set`   | bool        | read only             |
 | `halow.sub_band`        | string      | `low`, `mid`, `high`  |
 | `halow.bw_mhz`          | int         | 1, 2, 4, 8            |
-| `halow.tx_power_dbm`    | int         |                       |
+| `halow.tx_power_dbm`    | int         | 0 to 30               |
 | `halow.mcs`             | int or null | 0 to 7, null for auto |
 | `wifi_2_4.channel`      | int         | 1 to 11               |
 | `wifi_2_4.bw_mhz`       | int         | 20, 40                |
-| `wifi_2_4.tx_power_dbm` | int         |                       |
+| `wifi_2_4.tx_power_dbm` | int         | 0 to 30               |
 | `wifi_5.channel`        | int         | US channels           |
 | `wifi_5.bw_mhz`         | int         | 20, 40, 80            |
-| `wifi_5.tx_power_dbm`   | int         |                       |
+| `wifi_5.tx_power_dbm`   | int         | 0 to 24 or 0 to 30    |
 
+- channel 165 has no 40 or 80 MHz partner, so it only takes 20 MHz
+- transmit power is conducted and capped at the FCC limit, 30 dBm under 15.247, and 24 dBm on 5 GHz channels 36 to 144 under 15.407
 - `halow.sub_band` is the competition sub-band, `low` 902 to 910, `mid` 911 to 919, `high` 920 to 928 MHz
 - the channel is centered in the sub-band at 906, 915 or 924 MHz, except `low` at 8 MHz
 - narrower widths trade throughput for range and leave more margin inside the sub-band edges
@@ -101,7 +105,7 @@ Any subset* of config, as well as:
 - if it's a both radio change, and the peer is unreachable, reject with `502 peer_unreachable`
 - a link's shared fields change only while another link is up, otherwise `409 other_link_down`
   - a failed retune on the only working link would leave the radios unable to reach each other
-- do not allow changes to the shared fields of more than one link at a time, reject with `400 both_links_changed`
+- do not allow changes to the shared fields of more than one link at a time, reject with `400 multiple_links_changed`
 
 ## Ok
 
@@ -127,9 +131,13 @@ sample:
 
 Error table
 
-| Status | `error`                                                                       |
-| :----- | :---------------------------------------------------------------------------- |
-| 400    | `bad_json`, `unknown_field`, `bad_type`, `out_of_range`, `both_links_changed` |
-| 409    | `other_link_down`                                                             |
-| 500    | `internal`                                                                    |
-| 502    | `peer_unreachable`                                                            |
+| Status | `error`                                                                           |
+| :----- | :-------------------------------------------------------------------------------- |
+| 400    | `bad_json`, `unknown_field`, `bad_type`, `out_of_range`, `multiple_links_changed` |
+| 404    | `not_found`                                                                       |
+| 409    | `other_link_down`                                                                 |
+| 413    | `too_large`                                                                       |
+| 415    | `unsupported_media_type`                                                          |
+| 500    | `internal`                                                                        |
+| 502    | `peer_unreachable`                                                                |
+| 503    | `busy`                                                                            |

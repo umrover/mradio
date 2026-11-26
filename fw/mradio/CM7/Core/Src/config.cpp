@@ -15,9 +15,11 @@ namespace {
 using ArduinoJson::JsonObjectConst;
 using ArduinoJson::JsonVariantConst;
 
-// TODO: set actual bounds
+// FCC limits
 constexpr std::int32_t TX_POWER_MIN_DBM = 0;
 constexpr std::int32_t TX_POWER_MAX_DBM = 30;
+constexpr std::int32_t UNII_1_2_TX_POWER_MAX_DBM = 24;
+constexpr std::int32_t LAST_UNII_2_CHANNEL = 144;
 
 const Config DEFAULT_CONFIG{
     .role = Role::base,
@@ -59,13 +61,17 @@ std::optional<ApiError> read_bool(JsonVariantConst value, std::string_view path,
     return std::nullopt;
 }
 
+bool printable_ascii(std::string_view text) {
+    return std::all_of(text.begin(), text.end(), [](char c) { return c >= 0x20 && c <= 0x7e; });
+}
+
 std::optional<ApiError> read_string(JsonVariantConst value, std::string_view path,
                                     std::string_view &out) {
     if (!value.is<std::string_view>()) {
         return make_error(400, "bad_type", path, "expected a string");
     }
     const auto text = value.as<std::string_view>();
-    if (!std::all_of(text.begin(), text.end(), [](char c) { return c >= 0x20 && c <= 0x7e; })) {
+    if (!printable_ascii(text)) {
         return make_error(400, "out_of_range", path, "string not printable ASCII");
     }
     out = text;
@@ -122,6 +128,10 @@ std::optional<ApiError> read_object(JsonVariantConst value, std::string_view pat
     }
     for (const ArduinoJson::JsonPairConst member : value.as<JsonObjectConst>()) {
         const std::string_view name{member.key().c_str(), member.key().size()};
+        // errors echo the key, and the serializer writes control characters raw
+        if (!printable_ascii(name)) {
+            return make_error(400, "unknown_field", path, "field name not printable ASCII");
+        }
         if (auto error = read_field(name, member.value(), field_path(path, name))) {
             return error;
         }
@@ -266,8 +276,12 @@ bool contains(std::initializer_list<std::int32_t> values, std::int32_t value) {
     return std::find(values.begin(), values.end(), value) != values.end();
 }
 
-bool tx_power_in_range(std::int32_t dbm) {
-    return dbm >= TX_POWER_MIN_DBM && dbm <= TX_POWER_MAX_DBM;
+bool tx_power_in_range(std::int32_t dbm, std::int32_t max_dbm) {
+    return dbm >= TX_POWER_MIN_DBM && dbm <= max_dbm;
+}
+
+std::string tx_power_range_reason(std::int32_t max_dbm) {
+    return "expected " + std::to_string(TX_POWER_MIN_DBM) + " to " + std::to_string(max_dbm);
 }
 
 std::optional<ApiError> validate_net(const Net &net) {
@@ -290,8 +304,10 @@ std::optional<ApiError> validate_halow(const Halow &halow, const Halow &previous
     if (halow.bw_mhz != previous.bw_mhz && !contains({1, 2, 4, 8}, halow.bw_mhz)) {
         return make_error(400, "out_of_range", "halow.bw_mhz", "expected 1, 2, 4 or 8");
     }
-    if (halow.tx_power_dbm != previous.tx_power_dbm && !tx_power_in_range(halow.tx_power_dbm)) {
-        return make_error(400, "out_of_range", "halow.tx_power_dbm", "expected 0 to 30");
+    if (halow.tx_power_dbm != previous.tx_power_dbm &&
+        !tx_power_in_range(halow.tx_power_dbm, TX_POWER_MAX_DBM)) {
+        return make_error(400, "out_of_range", "halow.tx_power_dbm",
+                          tx_power_range_reason(TX_POWER_MAX_DBM));
     }
     if (halow.mcs != previous.mcs && halow.mcs && (*halow.mcs < 0 || *halow.mcs > 7)) {
         return make_error(400, "out_of_range", "halow.mcs", "expected 0 to 7 or null");
@@ -307,32 +323,35 @@ bool retuned(const Wifi &wifi, const Wifi &previous) {
     return wifi.channel != previous.channel || wifi.bw_mhz != previous.bw_mhz;
 }
 
-std::optional<ApiError> validate_wifi(std::string_view section, const Wifi &wifi,
-                                      const Wifi &previous, bool channel_valid,
-                                      std::initializer_list<std::int32_t> widths_mhz) {
-    if (retuned(wifi, previous)) {
-        if (!channel_valid) {
-            return make_error(400, "out_of_range", field_path(section, "channel"),
-                              "not a US channel for the band");
-        }
-        if (!contains(widths_mhz, wifi.bw_mhz)) {
-            return make_error(400, "out_of_range", field_path(section, "bw_mhz"),
-                              "width not available in the band");
-        }
-    }
-    if (wifi.tx_power_dbm != previous.tx_power_dbm && !tx_power_in_range(wifi.tx_power_dbm)) {
-        return make_error(400, "out_of_range", field_path(section, "tx_power_dbm"),
-                          "expected 0 to 30");
-    }
-    return std::nullopt;
-}
-
 std::string retuned_field(const Halow &halow, const Halow &previous) {
     return halow.sub_band != previous.sub_band ? "halow.sub_band" : "halow.bw_mhz";
 }
 
 std::string retuned_field(std::string_view section, const Wifi &wifi, const Wifi &previous) {
     return field_path(section, wifi.channel != previous.channel ? "channel" : "bw_mhz");
+}
+
+// a retune moves the power limit too, so power is checked whenever either changes
+std::optional<ApiError> validate_wifi(std::string_view section, const Wifi &wifi,
+                                      const Wifi &previous, bool channel_valid,
+                                      std::int32_t max_bw_mhz, std::int32_t max_tx_power_dbm) {
+    const bool wifi_retuned = retuned(wifi, previous);
+    if (wifi_retuned) {
+        if (!channel_valid) {
+            return make_error(400, "out_of_range", field_path(section, "channel"),
+                              "not a US channel for the band");
+        }
+        if (!contains({20, 40, 80}, wifi.bw_mhz) || wifi.bw_mhz > max_bw_mhz) {
+            return make_error(400, "out_of_range", field_path(section, "bw_mhz"),
+                              "width not available on the channel");
+        }
+    }
+    if ((wifi_retuned || wifi.tx_power_dbm != previous.tx_power_dbm) &&
+        !tx_power_in_range(wifi.tx_power_dbm, max_tx_power_dbm)) {
+        return make_error(400, "out_of_range", field_path(section, "tx_power_dbm"),
+                          tx_power_range_reason(max_tx_power_dbm));
+    }
+    return std::nullopt;
 }
 
 bool other_link_up(Link retuned_link) {
@@ -373,18 +392,24 @@ std::optional<ApiError> read_valid_patch(std::string_view body, const Config &pr
     if (auto error = validate_halow(candidate.halow, previous.halow)) {
         return error;
     }
+    // every 2.4 GHz channel from 1 to 11 has a 40 MHz partner on one side
     const Wifi &wifi_2_4 = candidate.wifi_2_4;
-    if (auto error = validate_wifi("wifi_2_4", wifi_2_4, previous.wifi_2_4,
-                                   wifi_2_4.channel >= 1 && wifi_2_4.channel <= 11, {20, 40})) {
+    if (auto error =
+            validate_wifi("wifi_2_4", wifi_2_4, previous.wifi_2_4,
+                          wifi_2_4.channel >= 1 && wifi_2_4.channel <= 11, 40, TX_POWER_MAX_DBM)) {
         return error;
     }
     const Wifi &wifi_5 = candidate.wifi_5;
-    if (auto error =
-            validate_wifi("wifi_5", wifi_5, previous.wifi_5,
-                          contains({36,  40,  44,  48,  52,  56,  60,  64,  100, 104, 108, 112, 116,
-                                    120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165},
-                                   wifi_5.channel),
-                          {20, 40, 80})) {
+    const bool channel_5_valid =
+        contains({36,  40,  44,  48,  52,  56,  60,  64,  100, 104, 108, 112, 116,
+                  120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165},
+                 wifi_5.channel);
+    const std::int32_t max_tx_power_5_dbm =
+        wifi_5.channel <= LAST_UNII_2_CHANNEL ? UNII_1_2_TX_POWER_MAX_DBM : TX_POWER_MAX_DBM;
+    // 165 is the only US channel with no 40 or 80 MHz partner
+    const std::int32_t max_bw_5_mhz = wifi_5.channel == 165 ? 20 : 80;
+    if (auto error = validate_wifi("wifi_5", wifi_5, previous.wifi_5, channel_5_valid, max_bw_5_mhz,
+                                   max_tx_power_5_dbm)) {
         return error;
     }
     if (passphrase && *passphrase != current_passphrase) {
@@ -460,7 +485,7 @@ std::optional<ApiError> apply_patch(std::string_view body) {
     const bool wifi_2_4_retuned = retuned(candidate.wifi_2_4, previous.wifi_2_4);
     const bool wifi_5_retuned = retuned(candidate.wifi_5, previous.wifi_5);
     if (int{halow_retuned} + int{wifi_2_4_retuned} + int{wifi_5_retuned} > 1) {
-        return make_error(400, "both_links_changed", "", "retune one link at a time");
+        return make_error(400, "multiple_links_changed", "", "retune one link at a time");
     }
     std::optional<Link> retuned_link;
     std::string retuned_path;

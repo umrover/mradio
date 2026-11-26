@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -27,6 +28,7 @@
 #include "mcu_temp.hpp"
 #include "portable.h"
 #include "stm32h7xx_hal.h"
+#include "uptime.hpp"
 
 extern "C" {
 extern const char _binary_index_html_start[];
@@ -52,7 +54,7 @@ struct PostSlot {
 std::vector<PostSlot> post_slots;
 // httpd opens the response file inside the same httpd_post_finished call, so one slot suffices
 std::unique_ptr<char[]> pending_post_response;
-std::vector<std::string_view> reset_reasons;
+std::string_view reset_reason = "unknown";
 
 std::string_view index_html() {
     const auto start = reinterpret_cast<std::uintptr_t>(_binary_index_html_start);
@@ -70,8 +72,14 @@ std::string_view reason_phrase(int status) {
         return "Not Found";
     case 409:
         return "Conflict";
+    case 413:
+        return "Content Too Large";
+    case 415:
+        return "Unsupported Media Type";
     case 502:
         return "Bad Gateway";
+    case 503:
+        return "Service Unavailable";
     default:
         return "Internal Server Error";
     }
@@ -164,11 +172,11 @@ void write_local_link(JsonObject link_json, const link_status::Snapshot &link) {
 
 void write_status(JsonDocument &json) {
     const config::Config &current = config::current();
-    const std::uint32_t uptime_ms = HAL_GetTick();
+    const std::uint32_t now_ms = HAL_GetTick();
     const link_status::Snapshot halow_link = link_status::snapshot(config::Link::halow);
 
     const JsonObject halow = json["links"]["halow"].to<JsonObject>();
-    write_link_state(halow, halow_link, uptime_ms);
+    write_link_state(halow, halow_link, now_ms);
     halow["sub_band"] = config::sub_band_name(current.halow.sub_band);
     halow["bw_mhz"] = current.halow.bw_mhz;
     write_heartbeats(halow, halow_link);
@@ -178,7 +186,7 @@ void write_status(JsonDocument &json) {
     for (const auto &[name, link, settings] : wifi_links) {
         const link_status::Snapshot wifi_link = link_status::snapshot(link);
         const JsonObject wifi = json["links"][name].to<JsonObject>();
-        write_link_state(wifi, wifi_link, uptime_ms);
+        write_link_state(wifi, wifi_link, now_ms);
         wifi["channel"] = settings.channel;
         wifi["bw_mhz"] = settings.bw_mhz;
         write_heartbeats(wifi, wifi_link);
@@ -187,8 +195,8 @@ void write_status(JsonDocument &json) {
     const JsonObject local = json["local"].to<JsonObject>();
     local["role"] = config::role_name(config::boot_role());
     local["ip"] =
-        config::format_ipv4(lwip_ntohl(ip4_addr_get_u32(netif_ip4_addr(&eth::interface())))).data();
-    local["uptime_ms"] = uptime_ms;
+        config::format_ipv4(lwip_ntohl(ip4_addr_get_u32(netif_ip4_addr(&eth::interface()))));
+    local["uptime_ms"] = uptime::ms();
     local["fw"] = MRADIO_FW_VERSION;
     write_local_link(local["links"]["halow"].to<JsonObject>(), halow_link);
     write_local_link(local["links"]["wifi_2_4"].to<JsonObject>(),
@@ -203,34 +211,41 @@ void write_status(JsonDocument &json) {
     else {
         system["mcu_temp_c"] = nullptr;
     }
+    // the mmosal alloc shim routes malloc and new to this heap too
     system["heap_free"] = xPortGetFreeHeapSize();
     system["heap_min"] = xPortGetMinimumEverFreeHeapSize();
     system["cm7_idle_us"] = nullptr;
     system["cm4_idle_us"] = nullptr;
     system["eth"] = eth_state();
-    const ArduinoJson::JsonArray reasons = system["reset_reason"].to<ArduinoJson::JsonArray>();
-    for (const std::string_view reason : reset_reasons) {
-        reasons.add(reason);
-    }
+    system["reset_reason"] = reset_reason;
 }
 
-void capture_reset_reasons() {
-    const auto note = [](bool flagged, std::string_view reason) {
-        if (flagged) {
-            reset_reasons.push_back(reason);
-        }
+// every system reset also drives NRST and sets PINRST, and a power on also sets BORRST
+std::string_view decode_reset_reason() {
+    const auto flagged = [](std::initializer_list<std::uint32_t> flags) {
+        return std::any_of(flags.begin(), flags.end(),
+                           [](std::uint32_t flag) { return __HAL_RCC_C1_GET_FLAG(flag) != 0U; });
     };
-    note(__HAL_RCC_C1_GET_FLAG(RCC_FLAG_PORRST) != 0U, "power_on");
-    note(__HAL_RCC_C1_GET_FLAG(RCC_FLAG_PINRST) != 0U, "pin");
-    note(__HAL_RCC_C1_GET_FLAG(RCC_FLAG_SFTR1ST) != 0U ||
-             __HAL_RCC_C1_GET_FLAG(RCC_FLAG_SFTR2ST) != 0U,
-         "software");
-    note(__HAL_RCC_C1_GET_FLAG(RCC_FLAG_IWDG1RST) != 0U ||
-             __HAL_RCC_C1_GET_FLAG(RCC_FLAG_IWDG2RST) != 0U ||
-             __HAL_RCC_C1_GET_FLAG(RCC_FLAG_WWDG1RST) != 0U ||
-             __HAL_RCC_C1_GET_FLAG(RCC_FLAG_WWDG2RST) != 0U,
-         "watchdog");
-    note(__HAL_RCC_C1_GET_FLAG(RCC_FLAG_BORRST) != 0U, "brownout");
+    if (flagged({RCC_FLAG_PORRST})) {
+        return "power_on";
+    }
+    if (flagged({RCC_FLAG_BORRST})) {
+        return "brownout";
+    }
+    if (flagged({RCC_FLAG_IWDG1RST, RCC_FLAG_IWDG2RST, RCC_FLAG_WWDG1RST, RCC_FLAG_WWDG2RST})) {
+        return "watchdog";
+    }
+    if (flagged({RCC_FLAG_SFTR1ST, RCC_FLAG_SFTR2ST})) {
+        return "software";
+    }
+    if (flagged({RCC_FLAG_PINRST})) {
+        return "pin";
+    }
+    return "unknown";
+}
+
+void capture_reset_reason() {
+    reset_reason = decode_reset_reason();
     __HAL_RCC_C1_CLEAR_RESET_FLAGS();
 }
 
@@ -275,7 +290,7 @@ int open_response(fs_file *file, std::unique_ptr<char[]> response) {
 } // namespace
 
 bool init(config::Net boot_net) {
-    capture_reset_reasons();
+    capture_reset_reason();
     config::init(boot_net);
 
     // a net saved to config takes precedence
@@ -336,8 +351,8 @@ void fs_close_custom(struct fs_file *file) {
     }
 }
 
-err_t httpd_post_begin(void *connection, const char *uri, const char * /*http_request*/,
-                       u16_t /*http_request_len*/, int content_len, char *response_uri,
+err_t httpd_post_begin(void *connection, const char *uri, const char *http_request,
+                       u16_t http_request_len, int content_len, char *response_uri,
                        u16_t response_uri_len, u8_t *post_auto_wnd) {
     using namespace mrover::web;
     const std::string_view path{uri};
@@ -346,14 +361,22 @@ err_t httpd_post_begin(void *connection, const char *uri, const char * /*http_re
         return reject_post(mrover::config::make_error(404, "not_found", "", "no such path"),
                            response_uri, response_uri_len);
     }
+    // a cross-site form can only send text/plain or form types, and a JSON fetch from another
+    // origin needs a preflight, which httpd answers with 501
+    if (lwip_strnistr(http_request, "content-type: application/json", http_request_len) ==
+        nullptr) {
+        return reject_post(mrover::config::make_error(415, "unsupported_media_type", "",
+                                                      "expected Content-Type: application/json"),
+                           response_uri, response_uri_len);
+    }
     if (content_len < 0 || static_cast<std::size_t>(content_len) > MAX_POST_BODY_BYTES) {
         return reject_post(
-            mrover::config::make_error(400, "bad_json", "", "body larger than 1024 bytes"),
+            mrover::config::make_error(413, "too_large", "", "body larger than 1024 bytes"),
             response_uri, response_uri_len);
     }
     if (post_slots.size() >= 2) {
         return reject_post(
-            mrover::config::make_error(500, "internal", "", "too many requests in flight"),
+            mrover::config::make_error(503, "busy", "", "too many requests in flight"),
             response_uri, response_uri_len);
     }
     post_slots.push_back(PostSlot{.connection = connection,

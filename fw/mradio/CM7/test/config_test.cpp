@@ -58,6 +58,8 @@ int main() {
     expect_error(R"({"halow":{"power":1}})", 400, "unknown_field", "halow.power");
     const std::string long_key(60, 'k');
     expect_error("{\"" + long_key + "\":1}", 400, "unknown_field", long_key);
+    expect_error("{\"k\\u0001\":1}", 400, "unknown_field", "");
+    expect_error("{\"halow\":{\"\\u001b\":1}}", 400, "unknown_field", "halow");
     expect_error(R"({"halow":1})", 400, "bad_type", "halow");
     expect_error(R"({"halow":{"tx_power_dbm":"20"}})", 400, "bad_type", "halow.tx_power_dbm");
     expect_error(R"({"halow":{"tx_power_dbm":1.5}})", 400, "bad_type", "halow.tx_power_dbm");
@@ -83,10 +85,17 @@ int main() {
     expect_error(R"({"wifi_5":{"channel":6}})", 400, "out_of_range", "wifi_5.channel");
     expect_error(R"({"wifi_2_4":{"bw_mhz":80}})", 400, "out_of_range", "wifi_2_4.bw_mhz");
     expect_error(R"({"wifi_5":{"tx_power_dbm":31}})", 400, "out_of_range", "wifi_5.tx_power_dbm");
-    expect_error(R"({"halow":{"bw_mhz":4},"wifi_2_4":{"channel":1}})", 400, "both_links_changed",
-                 "");
-    expect_error(R"({"wifi_2_4":{"channel":1},"wifi_5":{"channel":36}})", 400, "both_links_changed",
-                 "");
+    expect_error(R"({"wifi_5":{"channel":165}})", 400, "out_of_range", "wifi_5.bw_mhz");
+    expect_error(R"({"wifi_5":{"channel":165,"bw_mhz":40}})", 400, "out_of_range", "wifi_5.bw_mhz");
+    expect_error(R"({"wifi_5":{"channel":36,"tx_power_dbm":25}})", 400, "out_of_range",
+                 "wifi_5.tx_power_dbm");
+    expect_error(R"({"halow":{"bw_mhz":4},"wifi_2_4":{"channel":1}})", 400,
+                 "multiple_links_changed", "");
+    expect_error(R"({"wifi_2_4":{"channel":1},"wifi_5":{"channel":36}})", 400,
+                 "multiple_links_changed", "");
+    // a retune into a lower power limit is checked even when the power itself is unchanged
+    assert(!apply_patch(R"({"wifi_5":{"tx_power_dbm":27}})"));
+    expect_error(R"({"wifi_5":{"channel":36}})", 400, "out_of_range", "wifi_5.tx_power_dbm");
     expect_error(R"({"halow":{"bw_mhz":4}})", 409, "other_link_down", "halow.bw_mhz");
     expect_error(R"({"halow":{"sub_band":"low"}})", 409, "other_link_down", "halow.sub_band");
     expect_error(R"({"wifi_2_4":{"channel":1}})", 409, "other_link_down", "wifi_2_4.channel");
