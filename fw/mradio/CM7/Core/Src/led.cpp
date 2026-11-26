@@ -28,7 +28,7 @@ struct Led {
 };
 
 const Led SYSTEM_LED = {LED_SYSTEM_GPIO_Port, LED_SYSTEM_Pin};
-// indexed by config::Link
+
 const std::array<Led, 3> LINK_LEDS = {{
     {LED_HALOW_GPIO_Port, LED_HALOW_Pin},
     {LED_WIFI_2_4_GPIO_Port, LED_WIFI_2_4_Pin},

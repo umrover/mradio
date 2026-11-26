@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "c_string.hpp"
 #include "lwip/def.h"
 #include "lwip/ip_addr.h"
 #include "lwip/pbuf.h"
@@ -48,15 +49,6 @@ std::atomic<uint32_t> tx_errors{0};
 // only touched on the tcpip thread
 bool synced = false;
 int64_t expected_id = 0;
-
-bool copy_address(std::array<char, ADDRESS_CAPACITY> &destination, std::string_view text) {
-    if (text.empty() || text.size() >= destination.size()) {
-        return false;
-    }
-    std::memcpy(destination.data(), text.data(), text.size());
-    destination[text.size()] = '\0';
-    return true;
-}
 
 void track_sequence(int64_t id) {
     if (!synced) {
@@ -280,7 +272,7 @@ void report_task(void *) {
     for (;;) {
         start_ping_window();
         mmosal_task_sleep(WINDOW_MS);
-        struct mmping_stats ping{};
+        struct mmping_stats ping {};
         mmping_stats(&ping);
         // stopping waits on a ping stuck without a peer, which stretches the window past 5 s
         mmping_stop();
@@ -311,7 +303,7 @@ bool start_flood_receiver() {
 void set_peer_up(bool up) { peer_up.store(up, std::memory_order_relaxed); }
 
 bool start(const Config &config) {
-    if (!copy_address(local_addr, config.local_ip) || !copy_address(peer_addr, config.peer_ip)) {
+    if (!copy_c_string(local_addr, config.local_ip) || !copy_c_string(peer_addr, config.peer_ip)) {
         std::printf("link test: bad addresses\n");
         return false;
     }

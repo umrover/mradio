@@ -78,34 +78,6 @@ std::optional<ApiError> read_string(JsonVariantConst value, std::string_view pat
     return std::nullopt;
 }
 
-std::optional<std::uint32_t> parse_ipv4(std::string_view text) {
-    std::uint32_t address = 0;
-    const char *cursor = text.data();
-    const char *const end = text.data() + text.size();
-    for (int octet_index = 0; octet_index < 4; ++octet_index) {
-        if (octet_index > 0) {
-            if (cursor == end || *cursor != '.') {
-                return std::nullopt;
-            }
-            ++cursor;
-        }
-        if (cursor == end || *cursor < '0' || *cursor > '9') {
-            return std::nullopt;
-        }
-        unsigned octet = 0;
-        const auto [octet_end, error] = std::from_chars(cursor, end, octet);
-        if (error != std::errc{} || octet > 255 || octet_end - cursor > 3) {
-            return std::nullopt;
-        }
-        address = (address << 8) | octet;
-        cursor = octet_end;
-    }
-    if (cursor != end) {
-        return std::nullopt;
-    }
-    return address;
-}
-
 std::optional<ApiError> read_ipv4(JsonVariantConst value, std::string_view path,
                                   std::uint32_t &out) {
     std::string_view text;
@@ -514,6 +486,34 @@ std::optional<ApiError> apply_patch(std::string_view body) {
     }
     commit(std::move(candidate), std::move(new_passphrase));
     return std::nullopt;
+}
+
+std::optional<std::uint32_t> parse_ipv4(std::string_view text) {
+    std::uint32_t address = 0;
+    const char *cursor = text.data();
+    const char *const end = text.data() + text.size();
+    for (int octet_index = 0; octet_index < 4; ++octet_index) {
+        if (octet_index > 0) {
+            if (cursor == end || *cursor != '.') {
+                return std::nullopt;
+            }
+            ++cursor;
+        }
+        if (cursor == end || *cursor < '0' || *cursor > '9') {
+            return std::nullopt;
+        }
+        unsigned octet = 0;
+        const auto [octet_end, error] = std::from_chars(cursor, end, octet);
+        if (error != std::errc{} || octet > 255 || octet_end - cursor > 3) {
+            return std::nullopt;
+        }
+        address = (address << 8) | octet;
+        cursor = octet_end;
+    }
+    if (cursor != end) {
+        return std::nullopt;
+    }
+    return address;
 }
 
 std::string format_ipv4(std::uint32_t address) {

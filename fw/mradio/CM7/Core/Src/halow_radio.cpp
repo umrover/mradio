@@ -2,37 +2,25 @@
 
 #include <cstdio>
 #include <cstring>
-#include <span>
+
+#include "c_string.hpp"
 
 namespace mrover {
 
 namespace {
 
-bool fits_c_string(std::string_view text, size_t capacity) {
-    return !text.empty() && text.size() < capacity;
-}
-
-void copy_c_string(std::span<char> destination, std::string_view text) {
-    std::memcpy(destination.data(), text.data(), text.size());
-    destination[text.size()] = '\0';
-}
-bool config_valid(const HalowRadio::Config &config) {
-
-    return !config.ssid.empty() && config.ssid.size() <= MMWLAN_SSID_MAXLEN &&
-           fits_c_string(config.passphrase, MMWLAN_PASSPHRASE_MAXLEN + 1) &&
-           fits_c_string(config.local_ip, MMIPAL_IPADDR_STR_MAXLEN) &&
-           fits_c_string(config.netmask, MMIPAL_IPADDR_STR_MAXLEN) &&
-           fits_c_string(config.gateway, MMIPAL_IPADDR_STR_MAXLEN);
-}
-
-// abstraction over mmwlan_ap_args and mmwlan_sta_args
+// abstraction over mmwlan_ap_args and mmwlan_sta_args, the SSID is length counted, not a C string
 template <typename LinkArgs>
-void fill_credentials(LinkArgs &args, const HalowRadio::Config &config) {
-    std::memcpy(args.ssid, config.ssid.data(), config.ssid.size());
-    args.ssid_len = static_cast<uint16_t>(config.ssid.size());
+[[nodiscard]] bool fill_credentials(LinkArgs &args, const Radio::BaseConfig &base) {
+    if (base.ssid.empty() || base.ssid.size() > MMWLAN_SSID_MAXLEN ||
+        !copy_c_string(args.passphrase, base.passphrase)) {
+        return false;
+    }
+    std::memcpy(args.ssid, base.ssid.data(), base.ssid.size());
+    args.ssid_len = static_cast<uint16_t>(base.ssid.size());
     args.security_type = MMWLAN_SAE;
-    copy_c_string(args.passphrase, config.passphrase);
-    args.passphrase_len = static_cast<uint16_t>(config.passphrase.size());
+    args.passphrase_len = static_cast<uint16_t>(base.passphrase.size());
+    return true;
 }
 
 bool succeeded(mmwlan_status status, const char *step) {
@@ -46,31 +34,38 @@ bool succeeded(mmwlan_status status, const char *step) {
 } // namespace
 
 bool HalowRadio::start(const Config &config) {
-    if (m_state != State::off) {
+    const BaseConfig &base = config.base;
+    if (!begin_start(base.role)) {
         return false;
     }
-    if (!config_valid(config)) {
-        std::printf("halow: config has an empty or oversized field, or an unsupported band\n");
-        return false;
-    }
-    m_state = State::failed;
     m_sub_band = config.sub_band;
     m_bandwidth = config.bandwidth;
-    m_role = config.role;
-    if (m_role == Role::ap) {
+    bool credentials_fit = false;
+    if (is_ap()) {
         mmwlan_ap_args ap_args = MMWLAN_AP_ARGS_INIT;
-        fill_credentials(ap_args, config);
+        credentials_fit = fill_credentials(ap_args, base);
         ap_args.sta_status_cb = on_station_change;
         ap_args.sta_status_cb_arg = this;
         m_link_args.emplace<mmwlan_ap_args>(ap_args);
     }
     else {
         mmwlan_sta_args sta_args = MMWLAN_STA_ARGS_INIT;
-        fill_credentials(sta_args, config);
+        credentials_fit = fill_credentials(sta_args, base);
         // remove exponential backoff
         sta_args.scan_interval_base_s = 1;
         sta_args.scan_interval_limit_s = 1;
         m_link_args.emplace<mmwlan_sta_args>(sta_args);
+    }
+
+    // filled before mmwlan_init so a bad config fails before the chip boots
+    mmipal_init_args ip_args = MMIPAL_INIT_ARGS_DEFAULT;
+    ip_args.mode = MMIPAL_STATIC;
+    ip_args.ip6_mode = MMIPAL_IP6_DISABLED;
+    if (!credentials_fit || !copy_c_string(ip_args.ip_addr, base.local_ip) ||
+        !copy_c_string(ip_args.netmask, base.netmask) ||
+        !copy_c_string(ip_args.gateway_addr, base.gateway)) {
+        std::printf("halow: config has an empty or oversized field\n");
+        return false;
     }
 
     mmwlan_init();
@@ -94,12 +89,6 @@ bool HalowRadio::start(const Config &config) {
         return false;
     }
 
-    mmipal_init_args ip_args = MMIPAL_INIT_ARGS_DEFAULT;
-    ip_args.mode = MMIPAL_STATIC;
-    ip_args.ip6_mode = MMIPAL_IP6_DISABLED;
-    copy_c_string(ip_args.ip_addr, config.local_ip);
-    copy_c_string(ip_args.netmask, config.netmask);
-    copy_c_string(ip_args.gateway_addr, config.gateway);
     if (mmipal_init(&ip_args) != MMIPAL_SUCCESS) {
         std::printf("halow: ip init failed\n");
         return false;
@@ -111,12 +100,12 @@ bool HalowRadio::start(const Config &config) {
         !enable()) {
         return false;
     }
-    m_state = State::on;
+    finish_start();
     return true;
 }
 
 bool HalowRadio::set_band(halow::SubBand sub_band, halow::Bandwidth bandwidth) {
-    if (m_state != State::on) {
+    if (!is_on()) {
         return false;
     }
     if (sub_band == m_sub_band && bandwidth == m_bandwidth) {
@@ -142,20 +131,13 @@ halow::SubBand HalowRadio::sub_band() const { return m_sub_band; }
 
 halow::Bandwidth HalowRadio::bandwidth() const { return m_bandwidth; }
 
-bool HalowRadio::is_peer_up() const { return m_peer_up; }
-
-std::optional<int32_t> HalowRadio::rssi_dbm() const {
-    if (is_ap() || !is_peer_up()) {
-        return std::nullopt;
-    }
+std::optional<int32_t> HalowRadio::read_rssi() const {
     const int32_t rssi = mmwlan_get_rssi();
     if (rssi == INT32_MIN) {
         return std::nullopt;
     }
     return rssi;
 }
-
-bool HalowRadio::is_ap() const { return m_role == Role::ap; }
 
 bool HalowRadio::enable() {
     const mmwlan_s1g_channel &channel = halow::operating_channel(m_sub_band, m_bandwidth);
@@ -181,7 +163,7 @@ void HalowRadio::on_station_change(const mmwlan_ap_sta_status *status, void *arg
     const bool authorized = status->state == MMWLAN_AP_STA_AUTHORIZED;
     std::printf("halow: station aid %u %s\n", static_cast<unsigned>(status->aid),
                 authorized ? "authorized" : "not authorized");
-    static_cast<HalowRadio *>(arg)->m_peer_up = authorized;
+    static_cast<HalowRadio *>(arg)->set_peer_up(authorized);
 }
 
 void HalowRadio::on_link_status(const mmipal_link_status *status, void *arg) {
@@ -189,7 +171,7 @@ void HalowRadio::on_link_status(const mmipal_link_status *status, void *arg) {
     const bool up = status->link_state == MMIPAL_LINK_UP;
     std::printf("halow: link %s, ip %s\n", up ? "up" : "down", status->ip_addr);
     if (!radio->is_ap()) {
-        radio->m_peer_up = up;
+        radio->set_peer_up(up);
     }
 }
 

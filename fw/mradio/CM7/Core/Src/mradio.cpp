@@ -62,24 +62,30 @@ constexpr config::Net ETH_NET = {
 };
 
 constexpr HalowRadio::Config RADIO_CONFIG = {
-    .role = ROLE,
-    .ssid = "mradio_range",
-    .passphrase = "12345678",
+    .base =
+        {
+            .role = ROLE,
+            .ssid = "mradio_range",
+            .passphrase = "12345678",
+            .local_ip = local_ip(),
+            .gateway = AP_IP,
+        },
     .sub_band = SUB_BAND,
     .bandwidth = BANDWIDTH,
-    .local_ip = local_ip(),
-    .gateway = AP_IP,
     .max_tx_power_dbm = HALOW_TX_POWER_DBM,
 };
 
 // the channel comes from the saved wifi_5 config in start_wifi
 constexpr WifiRadio::Config WIFI_CONFIG = {
-    .role = is_ap() ? WifiRadio::Role::ap : WifiRadio::Role::sta,
-    .ssid = "mradio_wifi",
-    .passphrase = "12345678",
+    .base =
+        {
+            .role = is_ap() ? WifiRadio::Role::ap : WifiRadio::Role::sta,
+            .ssid = "mradio_wifi",
+            .passphrase = "12345678",
+            .local_ip = is_ap() ? WIFI_AP_IP : WIFI_STA_IP,
+            .gateway = WIFI_AP_IP,
+        },
     .band = WifiRadio::Band::ghz5,
-    .local_ip = is_ap() ? WIFI_AP_IP : WIFI_STA_IP,
-    .gateway = WIFI_AP_IP,
 };
 constexpr config::Link WIFI_LINK =
     WIFI_CONFIG.band == WifiRadio::Band::ghz5 ? config::Link::wifi_5 : config::Link::wifi_2_4;
@@ -167,7 +173,7 @@ void wifi_monitor_task(void *) {
         if (rtt_ms.has_value()) {
             last_reply_ms = HAL_GetTick();
         }
-        const std::optional<int16_t> rssi = wifi.rssi_dbm();
+        const std::optional<int32_t> rssi = wifi.rssi_dbm();
         link_status::record_heartbeats(WIFI_LINK, sent, replies + (rtt_ms ? 1 : 0), rtt_ms);
         link_status::set_rssi(WIFI_LINK, rssi);
         if (!rtt_ms.has_value()) {
@@ -179,7 +185,7 @@ void wifi_monitor_task(void *) {
         std::printf("wifi: reply %lu/%lu %lu ms", static_cast<unsigned long>(replies),
                     static_cast<unsigned long>(sent), static_cast<unsigned long>(*rtt_ms));
         if (rssi.has_value()) {
-            std::printf(" rssi %d dBm", static_cast<int>(*rssi));
+            std::printf(" rssi %ld dBm", static_cast<long>(*rssi));
         }
         std::printf("\n");
     }

@@ -1,11 +1,10 @@
 #include "wifi_radio.hpp"
 
-#include <array>
 #include <cstdio>
-#include <cstring>
-#include <span>
 
-#include "lwip/ip4_addr.h"
+#include "c_string.hpp"
+#include "config.hpp"
+#include "lwip/def.h"
 #include "lwip/netif.h"
 #include "lwip/tcpip.h"
 #include "stm32h7xx_hal.h"
@@ -39,28 +38,14 @@ constexpr osThreadAttr_t JOIN_TASK_ATTRIBUTES = {
 // the connection manager's callback carries no argument, so it finds the radio here
 WifiRadio *instance = nullptr;
 
-bool copy_c_string(std::span<uint8_t> destination, std::string_view text) {
-    if (text.empty() || text.size() >= destination.size()) {
-        return false;
-    }
-    std::memcpy(destination.data(), text.data(), text.size());
-    destination[text.size()] = '\0';
-    return true;
-}
-
 std::optional<cy_wcm_ip_address_t> to_wcm_address(std::string_view text) {
-    std::array<char, IP4ADDR_STRLEN_MAX> terminated{};
-    if (text.size() >= terminated.size()) {
-        return std::nullopt;
-    }
-    std::memcpy(terminated.data(), text.data(), text.size());
-    ip4_addr_t address{};
-    if (ip4addr_aton(terminated.data(), &address) == 0) {
+    const std::optional<uint32_t> address = config::parse_ipv4(text);
+    if (!address) {
         return std::nullopt;
     }
     cy_wcm_ip_address_t wcm_address{};
     wcm_address.version = CY_WCM_IP_VER_V4;
-    wcm_address.ip.v4 = ip4_addr_get_u32(&address);
+    wcm_address.ip.v4 = lwip_htonl(*address);
     return wcm_address;
 }
 
@@ -99,19 +84,18 @@ private:
 } // namespace
 
 bool WifiRadio::start(const Config &config) {
-    if (m_state != State::off || instance != nullptr) {
+    const BaseConfig &base = config.base;
+    if (instance != nullptr || !begin_start(base.role)) {
         return false;
     }
-    m_state = State::failed;
-    m_role = config.role;
 
     cy_wcm_ap_credentials_t credentials{};
     credentials.security = CY_WCM_SECURITY_WPA2_AES_PSK;
-    const auto local = to_wcm_address(config.local_ip);
-    const auto netmask = to_wcm_address(config.netmask);
-    const auto gateway = to_wcm_address(config.gateway);
-    if (!copy_c_string(credentials.SSID, config.ssid) ||
-        !copy_c_string(credentials.password, config.passphrase) || config.passphrase.size() < 8 ||
+    const auto local = to_wcm_address(base.local_ip);
+    const auto netmask = to_wcm_address(base.netmask);
+    const auto gateway = to_wcm_address(base.gateway);
+    if (!copy_c_string(credentials.SSID, base.ssid) ||
+        !copy_c_string(credentials.password, base.passphrase) || base.passphrase.size() < 8 ||
         !local || !netmask || !gateway) {
         std::printf("wifi: config has an empty, oversized or malformed field\n");
         return false;
@@ -147,7 +131,7 @@ bool WifiRadio::start(const Config &config) {
     if (!(is_ap() ? start_ap(config) : start_join_task(config))) {
         return false;
     }
-    m_state = State::on;
+    finish_start();
     return true;
 }
 
@@ -161,8 +145,8 @@ bool WifiRadio::start_ap(const Config &config) {
     if (!succeeded(cy_wcm_start_ap(&ap_config), "ap start")) {
         return false;
     }
-    std::printf("wifi: ap %.*s on %s channel %u\n", static_cast<int>(config.local_ip.size()),
-                config.local_ip.data(), config.band == Band::ghz5 ? "5 GHz" : "2.4 GHz",
+    std::printf("wifi: ap %.*s on %s channel %u\n", static_cast<int>(config.base.local_ip.size()),
+                config.base.local_ip.data(), config.band == Band::ghz5 ? "5 GHz" : "2.4 GHz",
                 static_cast<unsigned>(config.channel));
     return true;
 }
@@ -172,8 +156,8 @@ bool WifiRadio::start_join_task(const Config &config) {
         std::printf("wifi: join task create failed\n");
         return false;
     }
-    std::printf("wifi: sta %.*s joining on %s\n", static_cast<int>(config.local_ip.size()),
-                config.local_ip.data(), config.band == Band::ghz5 ? "5 GHz" : "2.4 GHz");
+    std::printf("wifi: sta %.*s joining on %s\n", static_cast<int>(config.base.local_ip.size()),
+                config.base.local_ip.data(), config.band == Band::ghz5 ? "5 GHz" : "2.4 GHz");
     return true;
 }
 
@@ -195,12 +179,7 @@ void WifiRadio::join_task(void *argument) {
     osThreadExit();
 }
 
-bool WifiRadio::is_peer_up() const { return m_peer_up; }
-
-std::optional<int16_t> WifiRadio::rssi_dbm() const {
-    if (is_ap() || !is_peer_up()) {
-        return std::nullopt;
-    }
+std::optional<int32_t> WifiRadio::read_rssi() const {
     cy_wcm_associated_ap_info_t info{};
     if (cy_wcm_get_associated_ap_info(&info) != CY_RSLT_SUCCESS) {
         return std::nullopt;
@@ -210,7 +189,7 @@ std::optional<int16_t> WifiRadio::rssi_dbm() const {
 
 std::optional<uint32_t> WifiRadio::ping(std::string_view peer_ip, uint32_t timeout_ms) const {
     auto address = to_wcm_address(peer_ip);
-    if (m_state != State::on || !is_peer_up() || !address) {
+    if (!is_on() || !is_peer_up() || !address) {
         return std::nullopt;
     }
     uint32_t elapsed_ms = 0;
@@ -222,8 +201,6 @@ std::optional<uint32_t> WifiRadio::ping(std::string_view peer_ip, uint32_t timeo
     return elapsed_ms;
 }
 
-bool WifiRadio::is_ap() const { return m_role == Role::ap; }
-
 void WifiRadio::on_event(cy_wcm_event_t event, cy_wcm_event_data_t * /*event_data*/) {
     if (instance == nullptr) {
         return;
@@ -232,12 +209,12 @@ void WifiRadio::on_event(cy_wcm_event_t event, cy_wcm_event_data_t * /*event_dat
     case CY_WCM_EVENT_CONNECTED:
     case CY_WCM_EVENT_RECONNECTED:
     case CY_WCM_EVENT_STA_JOINED_SOFTAP:
-        instance->m_peer_up = true;
+        instance->set_peer_up(true);
         std::printf("wifi: peer up\n");
         break;
     case CY_WCM_EVENT_DISCONNECTED:
     case CY_WCM_EVENT_STA_LEFT_SOFTAP:
-        instance->m_peer_up = false;
+        instance->set_peer_up(false);
         std::printf("wifi: peer down\n");
         break;
     default:
