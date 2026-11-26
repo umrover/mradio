@@ -177,7 +177,6 @@
       const statusSection = document.getElementById("status");
       const statusOutputs = statusSection.querySelectorAll("h2 output");
       const linkNames = ["halow", "wifi_2_4", "wifi_5"];
-      const radioNames = ["local", "peer"];
 
       function show(outputs, text) {
         for (const output of outputs) output.textContent = text;
@@ -281,20 +280,18 @@
         linkNames,
         (field, link) => `links.${link}.${field}`,
       );
-      for (const radio of radioNames) {
-        addStatusTable(
-          `${radio} links`,
-          ["rssi_dbm", "mcs", "tx_bytes", "rx_bytes", "tx_packets", "tx_failed", "txq_depth", "txq_drops"],
-          linkNames,
-          (field, link) => `${radio}.links.${link}.${field}`,
-        );
-      }
-      addStatusTable("Radio", ["role", "ip", "uptime_ms", "fw"], radioNames, (field, radio) => `${radio}.${field}`);
+      addStatusTable(
+        "Local links",
+        ["rssi_dbm", "mcs", "tx_bytes", "rx_bytes", "tx_packets", "tx_failed", "txq_depth", "txq_drops"],
+        linkNames,
+        (field, link) => `local.links.${link}.${field}`,
+      );
+      addStatusTable("Radio", ["role", "ip", "uptime_ms", "fw"], ["local"], (field) => `local.${field}`);
       addStatusTable(
         "System",
         ["temp_c", "heap_free", "heap_min", "cm7_idle_us", "cm4_idle_us", "eth", "reset_reason"],
-        radioNames,
-        (field, radio) => `${radio}.system.${field}`,
+        ["local"],
+        (field) => `local.system.${field}`,
       );
 
       for (const form of configForms) {

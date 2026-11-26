@@ -206,8 +206,6 @@ void write_status(JsonDocument &json) {
     for (const std::string_view reason : reset_reasons) {
         reasons.add(reason);
     }
-
-    json["peer"] = nullptr;
 }
 
 void capture_reset_reasons() {
