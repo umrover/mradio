@@ -11,7 +11,7 @@ std::optional<int32_t> Radio::rssi_dbm() const {
     return read_rssi();
 }
 
-bool Radio::begin_start(Role role) {
+bool Radio::begin_init(Role role) {
     if (m_state != State::off) {
         return false;
     }
@@ -20,7 +20,7 @@ bool Radio::begin_start(Role role) {
     return true;
 }
 
-void Radio::finish_start() { m_state = State::on; }
+void Radio::finish_init() { m_state = State::on; }
 
 bool Radio::is_on() const { return m_state == State::on; }
 

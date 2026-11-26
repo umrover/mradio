@@ -6,7 +6,7 @@
 namespace mrover::eth {
 
 // needs the tcpip thread running, false when the MAC gets no RMII clock or finds no PHY
-[[nodiscard]] bool start(const ip4_addr_t &ip, const ip4_addr_t &mask);
+[[nodiscard]] bool init(const ip4_addr_t &ip, const ip4_addr_t &mask);
 
 netif &interface();
 

@@ -75,7 +75,7 @@ constexpr HalowRadio::Config RADIO_CONFIG = {
     .max_tx_power_dbm = HALOW_TX_POWER_DBM,
 };
 
-// the channel comes from the saved wifi_5 config in start_wifi
+// the channel comes from the saved wifi_5 config in init_wifi
 constexpr WifiRadio::Config WIFI_CONFIG = {
     .base =
         {
@@ -191,17 +191,17 @@ void wifi_monitor_task(void *) {
     }
 }
 
-bool start_halow() {
-    if (!radio.start(RADIO_CONFIG)) {
+bool init_halow() {
+    if (!radio.init(RADIO_CONFIG)) {
         return false;
     }
     // the link test pings in its own windows, and mmping runs one session at a time
     const bool pinging = LINK_TEST_ENABLED
-                             ? link_test::start({.local_ip = local_ip(),
-                                                 .peer_ip = peer_ip(),
-                                                 .is_ap = is_ap(),
-                                                 .flood = LINK_TEST_FLOOD != 0,
-                                                 .flood_rate_kbps = LINK_TEST_RATE_KBPS})
+                             ? link_test::init({.local_ip = local_ip(),
+                                                .peer_ip = peer_ip(),
+                                                .is_ap = is_ap(),
+                                                .flood = LINK_TEST_FLOOD != 0,
+                                                .flood_rate_kbps = LINK_TEST_RATE_KBPS})
                              : start_ping();
     if (!pinging) {
         return false;
@@ -210,22 +210,22 @@ bool start_halow() {
         std::printf("halow: monitor task create failed\n");
         return false;
     }
-    led::mark_started(config::Link::halow);
+    led::mark_initialized(config::Link::halow);
     return true;
 }
 
-bool start_wifi() {
+bool init_wifi() {
     WifiRadio::Config wifi_config = WIFI_CONFIG;
     // config validates the channel range, so it fits a byte
     wifi_config.channel = static_cast<uint8_t>(config::current().wifi_5.channel);
-    if (!wifi.start(wifi_config)) {
+    if (!wifi.init(wifi_config)) {
         return false;
     }
     if (osThreadNew(wifi_monitor_task, nullptr, &WIFI_MONITOR_ATTRIBUTES) == nullptr) {
         std::printf("wifi: monitor task create failed\n");
         return false;
     }
-    led::mark_started(WIFI_LINK);
+    led::mark_initialized(WIFI_LINK);
     return true;
 }
 } // namespace
@@ -235,24 +235,24 @@ void init() {
     mmhal_init();
     std::printf("\nmradio, role %s, built " __DATE__ " " __TIME__ "\n", role_name());
 
-    if (!led::start()) {
+    if (!led::init()) {
         std::printf("led: task create failed\n");
     }
-    if (!mcu_temp::start()) {
-        std::printf("temp: not started\n");
+    if (!mcu_temp::init()) {
+        std::printf("temp: not initialized\n");
     }
 
     // we use morse' instance of tcpip_init, needs to start first
-    if (!start_halow()) {
-        std::printf("halow: not started\n");
+    if (!init_halow()) {
+        std::printf("halow: not initialized\n");
         return;
     }
     if (!web::init(ETH_NET)) {
-        std::printf("web: not started\n");
+        std::printf("web: not initialized\n");
         return;
     }
-    if (!start_wifi()) {
-        std::printf("wifi: not started\n");
+    if (!init_wifi()) {
+        std::printf("wifi: not initialized\n");
         return;
     }
 

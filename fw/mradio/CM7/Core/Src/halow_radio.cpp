@@ -33,9 +33,9 @@ bool succeeded(mmwlan_status status, const char *step) {
 
 } // namespace
 
-bool HalowRadio::start(const Config &config) {
+bool HalowRadio::init(const Config &config) {
     const BaseConfig &base = config.base;
-    if (!begin_start(base.role)) {
+    if (!begin_init(base.role)) {
         return false;
     }
     m_sub_band = config.sub_band;
@@ -100,7 +100,7 @@ bool HalowRadio::start(const Config &config) {
         !enable()) {
         return false;
     }
-    finish_start();
+    finish_init();
     return true;
 }
 

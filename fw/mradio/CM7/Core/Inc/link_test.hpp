@@ -15,7 +15,7 @@ struct Config {
 };
 
 // receives the peer's flood and prints a report every 5 s, and floods the peer if configured
-[[nodiscard]] bool start(const Config &config);
+[[nodiscard]] bool init(const Config &config);
 void set_peer_up(bool up);
 
 } // namespace mrover::link_test

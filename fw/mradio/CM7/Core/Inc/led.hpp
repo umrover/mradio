@@ -2,11 +2,11 @@
 
 #include "config.hpp"
 
-// off is failed or not started, on is started, and each answered heartbeat blinks a link LED off
+// on once initialized, blinks on heartbeat
 namespace mrover::led {
 
-[[nodiscard]] bool start();
-void mark_started(config::Link link);
+[[nodiscard]] bool init();
+void mark_initialized(config::Link link);
 void mark_system_ready();
 
 } // namespace mrover::led

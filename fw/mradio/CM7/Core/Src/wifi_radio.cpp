@@ -83,9 +83,9 @@ private:
 
 } // namespace
 
-bool WifiRadio::start(const Config &config) {
+bool WifiRadio::init(const Config &config) {
     const BaseConfig &base = config.base;
-    if (instance != nullptr || !begin_start(base.role)) {
+    if (instance != nullptr || !begin_init(base.role)) {
         return false;
     }
 
@@ -131,7 +131,7 @@ bool WifiRadio::start(const Config &config) {
     if (!(is_ap() ? start_ap(config) : start_join_task(config))) {
         return false;
     }
-    finish_start();
+    finish_init();
     return true;
 }
 

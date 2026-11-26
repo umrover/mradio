@@ -36,7 +36,7 @@ const std::array<Led, 3> LINK_LEDS = {{
 }};
 
 std::atomic<bool> system_ready{false};
-std::array<std::atomic<bool>, 3> link_started{};
+std::array<std::atomic<bool>, 3> link_initialized{};
 
 void set_led(const Led &led, bool on) {
     if (on) {
@@ -62,7 +62,7 @@ void led_task(void *) {
             }
             const bool blinking =
                 last_ack_ms[index].has_value() && now - *last_ack_ms[index] < ACTIVITY_BLINK_MS;
-            set_led(LINK_LEDS[index], link_started[index] && !blinking);
+            set_led(LINK_LEDS[index], link_initialized[index] && !blinking);
         }
         osDelay(POLL_MS);
     }
@@ -70,9 +70,11 @@ void led_task(void *) {
 
 } // namespace
 
-bool start() { return osThreadNew(led_task, nullptr, &TASK_ATTRIBUTES) != nullptr; }
+bool init() { return osThreadNew(led_task, nullptr, &TASK_ATTRIBUTES) != nullptr; }
 
-void mark_started(config::Link link) { link_started[static_cast<std::size_t>(link)] = true; }
+void mark_initialized(config::Link link) {
+    link_initialized[static_cast<std::size_t>(link)] = true;
+}
 
 void mark_system_ready() { system_ready = true; }
 

@@ -299,7 +299,7 @@ bool init(config::Net boot_net) {
     ip4_addr_t mask;
     ip4_addr_set_u32(&ip, lwip_htonl(net.ip));
     ip4_addr_set_u32(&mask, lwip_htonl(net.mask));
-    if (!eth::start(ip, mask)) {
+    if (!eth::init(ip, mask)) {
         return false;
     }
 

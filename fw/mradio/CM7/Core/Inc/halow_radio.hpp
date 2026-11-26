@@ -21,7 +21,7 @@ public:
     };
 
     // ignoring return value is catastrophic, use nodiscard
-    [[nodiscard]] bool start(const Config &config);
+    [[nodiscard]] bool init(const Config &config);
     [[nodiscard]] bool set_band(halow::SubBand sub_band, halow::Bandwidth bandwidth);
 
     halow::SubBand sub_band() const;

@@ -302,7 +302,7 @@ bool start_flood_receiver() {
 
 void set_peer_up(bool up) { peer_up.store(up, std::memory_order_relaxed); }
 
-bool start(const Config &config) {
+bool init(const Config &config) {
     if (!copy_c_string(local_addr, config.local_ip) || !copy_c_string(peer_addr, config.peer_ip)) {
         std::printf("link test: bad addresses\n");
         return false;

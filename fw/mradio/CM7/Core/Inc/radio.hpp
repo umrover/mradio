@@ -37,8 +37,8 @@ protected:
     Radio() = default;
     ~Radio() = default;
 
-    [[nodiscard]] bool begin_start(Role role);
-    void finish_start();
+    [[nodiscard]] bool begin_init(Role role);
+    void finish_init();
     bool is_on() const;
     bool is_ap() const;
     void set_peer_up(bool up);

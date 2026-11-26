@@ -11,7 +11,7 @@ namespace {
 
 constexpr uint32_t ADC_TIMEOUT_MS = 10;
 
-bool started = false;
+bool initialized = false;
 
 template <typename Condition> bool wait_for(Condition done) {
     const uint32_t start_ms = HAL_GetTick();
@@ -35,7 +35,7 @@ std::optional<uint16_t> convert(uint32_t channel) {
 
 } // namespace
 
-bool start() {
+bool init() {
     __HAL_RCC_ADC3_CLK_ENABLE();
     // per_ck is HSI at 64 MHz, halved stays under the 36 MHz rev Y limit, rev V halves it again
     LL_RCC_SetADCClockSource(LL_RCC_ADC_CLKSOURCE_CLKP);
@@ -68,12 +68,12 @@ bool start() {
         std::printf("temp: adc enable timed out\n");
         return false;
     }
-    started = true;
+    initialized = true;
     return true;
 }
 
 std::optional<int32_t> read_c() {
-    if (!started) {
+    if (!initialized) {
         return std::nullopt;
     }
     // VREF+ is the 1.8 V rail but the factory calibration was taken at 3.3 V, so measure it

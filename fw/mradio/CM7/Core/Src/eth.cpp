@@ -185,7 +185,7 @@ err_t init_netif(netif *interface) {
 
 } // namespace
 
-bool start(const ip4_addr_t &ip, const ip4_addr_t &mask) {
+bool init(const ip4_addr_t &ip, const ip4_addr_t &mask) {
     // locally administered, from the chip's unique ID so boards on one switch differ
     const uint32_t uid = HAL_GetUIDw0() ^ HAL_GetUIDw1() ^ HAL_GetUIDw2();
     mac_address = {0x02,

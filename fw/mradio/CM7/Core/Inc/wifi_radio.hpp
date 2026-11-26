@@ -22,7 +22,7 @@ public:
     };
 
     // needs the tcpip thread running, a station keeps joining in the background after this
-    [[nodiscard]] bool start(const Config &config);
+    [[nodiscard]] bool init(const Config &config);
 
     // round trip in ms, null on timeout or with no peer
     std::optional<uint32_t> ping(std::string_view peer_ip, uint32_t timeout_ms) const;
