@@ -67,6 +67,9 @@ bool HalowRadio::start(const Config &config) {
     else {
         mmwlan_sta_args sta_args = MMWLAN_STA_ARGS_INIT;
         fill_credentials(sta_args, config);
+        // remove exponential backoff
+        sta_args.scan_interval_base_s = 1;
+        sta_args.scan_interval_limit_s = 1;
         m_link_args.emplace<mmwlan_sta_args>(sta_args);
     }
 
