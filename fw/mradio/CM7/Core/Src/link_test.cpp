@@ -106,7 +106,7 @@ bool flood_budget_allows_frame(uint32_t &budget_bytes, uint32_t &refilled_at_ms)
     return true;
 }
 
-void flood_task(void * /*arg*/) {
+void flood_task(void *) {
     ip_addr_t peer{};
     if (ipaddr_aton(peer_addr.data(), &peer) == 0) {
         std::printf("link test: bad peer %s\n", peer_addr.data());
@@ -275,7 +275,7 @@ void print_datapath_stats() {
                 static_cast<unsigned long>(stats.datapath_driver_tx_pending_status_timeout));
 }
 
-void report_task(void * /*arg*/) {
+void report_task(void *) {
     uint32_t window_started_ms = mmosal_get_time_ms();
     for (;;) {
         start_ping_window();

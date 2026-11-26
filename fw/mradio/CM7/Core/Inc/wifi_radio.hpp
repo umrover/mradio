@@ -45,7 +45,7 @@ private:
 
     [[nodiscard]] bool start_ap(const Config &config);
     [[nodiscard]] bool start_join_task(const Config &config);
-    [[noreturn]] static void join_task(void *argument);
+    static void join_task(void *argument);
     static void on_event(cy_wcm_event_t event, cy_wcm_event_data_t *event_data);
     bool is_ap() const;
 

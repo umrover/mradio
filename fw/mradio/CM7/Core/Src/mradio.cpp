@@ -113,7 +113,7 @@ bool start_ping() {
     return true;
 }
 
-[[noreturn]] void halow_monitor_task(void * /*argument*/) {
+void halow_monitor_task(void *) {
     uint32_t replies_seen = 0;
     uint32_t pings_seen = 0;
     std::optional<uint32_t> last_reply_ms;
@@ -150,7 +150,7 @@ bool start_ping() {
         std::printf("\n");
     }
 }
-[[noreturn]] void wifi_monitor_task(void * /*argument*/) {
+void wifi_monitor_task(void *) {
     const char *const peer = is_ap() ? WIFI_STA_IP : WIFI_AP_IP;
     uint32_t sent = 0;
     uint32_t replies = 0;

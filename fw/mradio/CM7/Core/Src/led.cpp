@@ -47,7 +47,7 @@ void set_led(const Led &led, bool on) {
     }
 }
 
-[[noreturn]] void led_task(void * /*argument*/) {
+void led_task(void *) {
     std::array<std::uint32_t, 3> acked_seen{};
     std::array<std::optional<std::uint32_t>, 3> last_ack_ms{};
     for (;;) {

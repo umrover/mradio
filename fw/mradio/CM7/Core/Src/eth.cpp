@@ -130,7 +130,7 @@ void receive_frames() {
     }
 }
 
-[[noreturn]] void eth_task(void * /*argument*/) {
+void eth_task(void *) {
     bool link_up = false;
     uint32_t last_poll = osKernelGetTickCount() - LINK_POLL_MS;
     for (;;) {
