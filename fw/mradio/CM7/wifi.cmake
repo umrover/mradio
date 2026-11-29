@@ -68,8 +68,10 @@ target_compile_definitions(airoc PUBLIC CY_USING_HAL CYBSP_WIFI_CAPABLE BLHS_SUP
 target_compile_definitions(airoc PRIVATE
     $<TARGET_PROPERTY:${CMAKE_PROJECT_NAME},COMPILE_DEFINITIONS>
 )
-option(WIFI_SDIO_1BIT "1-bit SDIO for a board whose D1 to D3 lines fail" OFF)
-target_compile_definitions(airoc PUBLIC CYBSP_WIFI_SDIO_1BIT=$<BOOL:${WIFI_SDIO_1BIT}>)
+# below morselib at 4 and lwIP at 3 so HaLow gets the CPU first, airoc inherits it from the firmware
+target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE CY_WIFI_THREAD_PRIORITY=2)
+# each queued frame is a heap pbuf, and the default 64 per AC starves morselib of heap once WHD falls behind
+target_compile_definitions(airoc PRIVATE AC_QUEUE_SIZE=16)
 # vendor code, kept small and quiet
 target_compile_options(airoc PRIVATE -Os -w -include cmsis_compiler.h)
 
