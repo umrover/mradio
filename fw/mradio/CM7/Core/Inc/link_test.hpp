@@ -1,11 +1,17 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string_view>
+
+#include "config.hpp"
+#include "radio.hpp"
 
 namespace mrover::link_test {
 
 struct Config {
+    config::Link link = config::Link::halow;
+    const Radio *radio = nullptr;
     std::string_view local_ip;
     std::string_view peer_ip;
     bool is_ap = false;
@@ -14,8 +20,10 @@ struct Config {
     uint32_t flood_rate_kbps = 0;
 };
 
-// receives the peer's flood and prints a report every 5 s, and floods the peer if configured
+// receives the peer's flood on one link, prints a report every 5 s and floods if configured
 [[nodiscard]] bool init(const Config &config);
-void set_peer_up(bool up);
+
+// wifi heartbeats come from its monitor, since mmping runs one session and halow windows hold it
+void record_ping(config::Link link, std::optional<uint32_t> rtt_ms);
 
 } // namespace mrover::link_test
