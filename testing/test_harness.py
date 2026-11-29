@@ -10,10 +10,14 @@ import harness
 T0 = 1_000_000.0
 
 
-def window_line(role: str, tx: int, rx: int, pkts: int, lost: int, ping: str, rtt: int, rssi: str, rate: str) -> str:
+def window_line(
+    role: str, tx: int, rx: int, pkts: int, lost: int, ping: str, rtt: int, rssi: str, rate: str, link: str = "halow",
+    cpu: int | None = None,
+) -> str:
     return (
-        f"link test {role}: t=1s tx {tx} kbps rx {rx} kbps pkts {pkts} lost {lost} ooo 0 ping {ping} avg {rtt} ms "
+        f"link test {link} {role}: t=1s tx {tx} kbps rx {rx} kbps pkts {pkts} lost {lost} ooo 0 ping {ping} avg {rtt} ms "
         + f"rssi {rssi} rate {rate} att 10 ok 9 stall 0 err 0"
+        + ("" if cpu is None else f" cpu {cpu}%")
     )
 
 
@@ -33,6 +37,7 @@ def main() -> None:
     ]
     parsed = harness.parse_capture(entries, T0)
     assert len(parsed.windows) == 5
+    assert all(window.link == "halow" for window in parsed.windows)
     first_sta = parsed.windows[1]
     assert first_sta.role == "sta" and first_sta.rssi_dbm == -60 and first_sta.mcs == 7 and first_sta.rate_bw_mhz == 8
     assert parsed.windows[0].rssi_dbm is None and parsed.windows[0].mcs is None
@@ -52,6 +57,27 @@ def main() -> None:
     assert rows[3].top_mcs == 3 and rows[3].rssi_dbm is None
     assert rows[4].tx_mbps == 0 and rows[4].rtt_ms is None
 
+    # both radios at once, plus a line from an image that printed no link name
+    both = [
+        (T0 + 1, "mark", "stop 1"),
+        (T0 + 5, "0", window_line("ap", 0, 12000, 1000, 0, "5/5", 9, "na", "na", cpu=40)),
+        (T0 + 5, "0", window_line("ap", 0, 30000, 2500, 100, "5/5", 3, "na", "na", link="wifi_5", cpu=41)),
+        (T0 + 5, "1", window_line("sta", 30500, 0, 0, 0, "4/5", 4, "-40", "na", link="wifi_5")),
+        (T0 + 6, "1", "wifi: peer down"),
+        (T0 + 10, "0", window_line("ap", 0, 11000, 900, 0, "5/5", 9, "na", "na").replace("link test halow ap", "link test ap")),
+    ]
+    both_parsed = harness.parse_capture(both, T0)
+    assert [(window.link, window.role) for window in both_parsed.windows] == [
+        ("halow", "ap"), ("wifi_5", "ap"), ("wifi_5", "sta"), ("halow", "ap")
+    ]
+    assert both_parsed.windows[2].rssi_dbm == -40 and both_parsed.windows[2].mcs is None
+    assert [event.kind for event in both_parsed.events] == ["wifi down"]
+    both_rows = harness.segments(both_parsed, captured_s=10)
+    assert [(row.link, row.role) for row in both_rows] == [("halow", "ap"), ("wifi_5", "ap"), ("wifi_5", "sta")]
+    assert both_rows[0].rx_mbps == 11.5 and both_rows[1].rx_mbps == 30.0
+    assert both_parsed.windows[0].cpu_pct == 40 and both_parsed.windows[3].cpu_pct is None
+    assert both_rows[0].cpu_pct == 40 and both_rows[2].cpu_pct is None
+
     empty = harness.segments(harness.parse_capture([], T0), captured_s=0)
     assert empty == []
 
@@ -64,6 +90,10 @@ def main() -> None:
     assert harness.flash_settings_from({**asdict(settings), "bw_mhz": True}) is None
     assert harness.flash_settings_from({**asdict(settings), "flood": "yes"}) is None
     assert harness.flash_settings_from([]) is None
+    legacy = asdict(settings)
+    del legacy["wifi_rate_kbps"]
+    assert harness.flash_settings_from(legacy) == settings
+    assert harness.flash_settings_from({**asdict(settings), "wifi_rate_kbps": "fast"}) is None
 
     with tempfile.TemporaryDirectory() as temp:
         run_dir = Path(temp)
@@ -79,7 +109,7 @@ def main() -> None:
         assert report_rows == rows
         assert page.count("</script>") == 2, "the name must not close the data script early"
         csv_lines = (run_dir / "windows.csv").read_text().splitlines()
-        assert len(csv_lines) == 6 and csv_lines[0].startswith("utc,t,role,segment")
+        assert len(csv_lines) == 6 and csv_lines[0].startswith("utc,t,link,role,segment")
     print("ok")
 
 

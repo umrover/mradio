@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HaLow link test harness: flash a board with the link test, then capture the consoles into a live report."""
+"""Link test harness: flash a board with the HaLow and Wi-Fi link test, then capture the consoles into a live report."""
 
 from __future__ import annotations
 
@@ -30,13 +30,14 @@ PROJECT = REPO / "fw" / "mradio"
 REPORT_TEMPLATE_PATH = ROOT / "report_template.html"
 RESULTS_DIR = ROOT / "results"
 ROLES = ("ap", "sta")
+LINKS = ("halow", "wifi_5", "wifi_2_4")
 SUB_BANDS = ("low", "mid", "high")
 WIDTHS_MHZ = (1, 2, 4, 8)
 CONSOLE_GLOB = "/dev/serial/by-id/usb-STMicroelectronics_STLINK*"
 CONSOLE_LOST_MARKER = "#harness: console lost"
 MARK_SOURCE = "mark"
 FLASH_RECORD_NAME = "link_test.json"
-# morselib at -Os or -O1 gave 4.5 to 5 Mbps on the bench and -O2 gave 10 to 11, the cause is not found yet
+# morselib's src/driver at -Os puts the receiver in a slow mode of about 4 Mbps on most boots
 MORSELIB_OPT = "-O2"
 STALE_DRAIN_S = 1.0
 LIVE_REFRESH_S = 5.0
@@ -45,9 +46,9 @@ COMMANDS = ("flash", "capture", "report")
 LIVE_REFRESH_TAG = f'<meta http-equiv="refresh" content="{LIVE_REFRESH_S:g}">'
 
 WINDOW_PATTERN = re.compile(
-    r"link test (ap|sta): t=(\d+)s tx (\d+) kbps rx (\d+) kbps pkts (\d+) lost (\d+) ooo (\d+) "
+    r"link test (?:(halow|wifi_5|wifi_2_4) )?(ap|sta): t=(\d+)s tx (\d+) kbps rx (\d+) kbps pkts (\d+) lost (\d+) ooo (\d+) "
     + r"ping (\d+)/(\d+) avg (\d+) ms rssi (na|-?\d+) rate (?:na|mcs(\d+) (\d+)MHz (sgi|lgi)) "
-    + r"att (\d+) ok (\d+) stall (\d+) err (\d+)"
+    + r"att (\d+) ok (\d+) stall (\d+) err (\d+)(?: cpu (\d+)%)?"
 )
 # older images printed "mradio halow demo", which past runs still contain
 BANNER_PATTERN = re.compile(r"mradio(?: halow demo)?, role (ap|sta)")
@@ -66,6 +67,7 @@ class FlashSettings:
     flood: bool
     rate_kbps: int
     flashed: str
+    wifi_rate_kbps: int = 0
 
 
 @dataclass
@@ -83,6 +85,7 @@ class RunMeta:
 class Window:
     t: float
     epoch: float
+    link: str
     role: str
     segment: str
     uptime_s: int
@@ -102,6 +105,7 @@ class Window:
     stalls: int
     errors: int
     loss_pct: float | None
+    cpu_pct: int | None
 
 
 @dataclass
@@ -117,6 +121,7 @@ class Segment:
     label: str
     start_t: float
     end_t: float
+    link: str
     role: str
     windows: int
     tx_mbps: float | None
@@ -127,6 +132,7 @@ class Segment:
     rtt_ms: float | None
     rssi_dbm: float | None
     top_mcs: int | None
+    cpu_pct: float | None
 
 
 @dataclass
@@ -169,6 +175,7 @@ def flash(settings: FlashSettings, probe_index: int) -> None:
             f"-DMORSELIB_OPT={MORSELIB_OPT}",
             f"-DLINK_TEST_FLOOD={'ON' if settings.flood else 'OFF'}",
             f"-DLINK_TEST_RATE_KBPS={settings.rate_kbps}",
+            f"-DLINK_TEST_WIFI_RATE_KBPS={settings.wifi_rate_kbps}",
         ],
         "cmake configure",
     )
@@ -190,9 +197,11 @@ def flash_settings_from(raw: object) -> FlashSettings | None:
     role, sub_band, flashed = fields.get("role"), fields.get("sub_band"), fields.get("flashed")
     bw_mhz, tx_power_dbm, rate_kbps = fields.get("bw_mhz"), fields.get("tx_power_dbm"), fields.get("rate_kbps")
     flood = fields.get("flood")
+    # records from before the separate wifi rate have none
+    wifi_rate_kbps = fields.get("wifi_rate_kbps", 0)
     if not (isinstance(role, str) and isinstance(sub_band, str) and isinstance(flashed, str)):
         return None
-    numbers = (bw_mhz, tx_power_dbm, rate_kbps)
+    numbers = (bw_mhz, tx_power_dbm, rate_kbps, wifi_rate_kbps)
     if any(isinstance(value, bool) or not isinstance(value, int) for value in numbers) or not isinstance(flood, bool):
         return None
     return FlashSettings(
@@ -203,6 +212,7 @@ def flash_settings_from(raw: object) -> FlashSettings | None:
         flood=flood,
         rate_kbps=cast(int, rate_kbps),
         flashed=flashed,
+        wifi_rate_kbps=cast(int, wifi_rate_kbps),
     )
 
 
@@ -409,13 +419,15 @@ def parse_window(epoch: float, t: float, text: str, segment: str) -> Window | No
     if match is None:
         return None
     groups = match.groups()
-    role = cast(str, groups[0])
-    uptime, tx, rx, pkts, lost, ooo, ping_recv, ping_total, rtt = (int(cast(str, value)) for value in groups[1:10])
-    rssi = optional_int(groups[10])
-    attempts, acked, stalls, errors = (int(cast(str, value)) for value in groups[14:18])
+    link = groups[0] or "halow"
+    role = cast(str, groups[1])
+    uptime, tx, rx, pkts, lost, ooo, ping_recv, ping_total, rtt = (int(cast(str, value)) for value in groups[2:11])
+    rssi = optional_int(groups[11])
+    attempts, acked, stalls, errors = (int(cast(str, value)) for value in groups[15:19])
     return Window(
         t=t,
         epoch=epoch,
+        link=link,
         role=role,
         segment=segment,
         uptime_s=uptime,
@@ -429,13 +441,14 @@ def parse_window(epoch: float, t: float, text: str, segment: str) -> Window | No
         rtt_ms=rtt if ping_recv > 0 else None,
         # a saturated receiver reports 0, which is not a reading
         rssi_dbm=rssi if rssi is not None and rssi < 0 else None,
-        mcs=optional_int(groups[11]),
-        rate_bw_mhz=optional_int(groups[12]),
+        mcs=optional_int(groups[12]),
+        rate_bw_mhz=optional_int(groups[13]),
         attempts=attempts,
         acked=acked,
         stalls=stalls,
         errors=errors,
         loss_pct=100 * lost / (pkts + lost) if pkts + lost > 0 else None,
+        cpu_pct=optional_int(groups[19]),
     )
 
 
@@ -452,7 +465,11 @@ def classify_event(text: str) -> str | None:
         return "station left"
     if text.startswith("halow: station") and "authorized" in text:
         return "station joined"
-    if "failed" in text and text.startswith(("halow:", "link test:")):
+    if text.startswith("wifi: peer down"):
+        return "wifi down"
+    if text.startswith("wifi: peer up"):
+        return "wifi up"
+    if "failed" in text and text.startswith(("halow:", "wifi:", "link test")):
         return "error"
     return None
 
@@ -485,7 +502,7 @@ def mean(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
-def summarize_windows(label: str, role: str, windows: list[Window], start_t: float, end_t: float) -> Segment:
+def summarize_windows(label: str, link: str, role: str, windows: list[Window], start_t: float, end_t: float) -> Segment:
     pkts = sum(window.pkts for window in windows)
     lost = sum(window.lost for window in windows)
     mcs_counts: dict[int, int] = {}
@@ -496,6 +513,7 @@ def summarize_windows(label: str, role: str, windows: list[Window], start_t: flo
         label=label,
         start_t=start_t,
         end_t=end_t,
+        link=link,
         role=role,
         windows=len(windows),
         tx_mbps=mean([window.tx_kbps / 1000 for window in windows]),
@@ -506,6 +524,7 @@ def summarize_windows(label: str, role: str, windows: list[Window], start_t: flo
         rtt_ms=mean([float(window.rtt_ms) for window in windows if window.rtt_ms is not None]),
         rssi_dbm=mean([float(window.rssi_dbm) for window in windows if window.rssi_dbm is not None]),
         top_mcs=max(mcs_counts, key=lambda mcs: mcs_counts[mcs]) if mcs_counts else None,
+        cpu_pct=mean([float(window.cpu_pct) for window in windows if window.cpu_pct is not None]),
     )
 
 
@@ -514,11 +533,15 @@ def segments(parsed: ParsedRun, captured_s: float) -> list[Segment]:
     result: list[Segment] = []
     for index, (label, start_t) in enumerate(bounds):
         end_t = bounds[index + 1][1] if index + 1 < len(bounds) else max(captured_s, start_t)
-        for role in ROLES:
-            # a 5 s window only belongs to a segment when it ended inside it
-            inside = [window for window in parsed.windows if window.role == role and start_t < window.t <= end_t]
-            if inside:
-                result.append(summarize_windows(label, role, inside, start_t, end_t))
+        for link in LINKS:
+            for role in ROLES:
+                # a 5 s window only belongs to a segment when it ended inside it
+                inside = [
+                    window for window in parsed.windows
+                    if window.link == link and window.role == role and start_t < window.t <= end_t
+                ]
+                if inside:
+                    result.append(summarize_windows(label, link, role, inside, start_t, end_t))
     return result
 
 
@@ -600,11 +623,12 @@ def format_optional(value: float | None, digits: int, unit: str) -> str:
 
 def segment_line(segment: Segment) -> str:
     return (
-        f"{segment.label:<12} {segment.role:<3} {segment.windows:>3} windows  "
+        f"{segment.label:<12} {segment.link:<8} {segment.role:<3} {segment.windows:>3} windows  "
         f"tx {format_optional(segment.tx_mbps, 2, ' Mbps'):>10}  rx {format_optional(segment.rx_mbps, 2, ' Mbps'):>10}  "
         f"loss {format_optional(segment.loss_pct, 1, '%'):>6}  ping {segment.ping_recv}/{segment.ping_total}  "
         f"rtt {format_optional(segment.rtt_ms, 0, ' ms'):>7}  rssi {format_optional(segment.rssi_dbm, 0, ' dBm'):>8}  "
-        f"mcs {'n/a' if segment.top_mcs is None else segment.top_mcs}"
+        f"mcs {'n/a' if segment.top_mcs is None else segment.top_mcs:<3}  "
+        f"cpu {format_optional(segment.cpu_pct, 0, '%'):>4}"
     )
 
 
@@ -647,7 +671,8 @@ def main(argv: list[str]) -> int:
     _ = flash_parser.add_argument("--tx-power", type=int, default=0, help="max TX power in dBm, 0 for the limit")
     _ = flash_parser.add_argument("--flood", action=argparse.BooleanOptionalAction, default=None,
                                   help="flood UDP at the peer, default on for the sta and off for the ap")
-    _ = flash_parser.add_argument("--rate", type=int, default=0, help="flood rate in kbps, 0 for unpaced")
+    _ = flash_parser.add_argument("--rate", type=int, default=0, help="HaLow flood rate in kbps, 0 for unpaced")
+    _ = flash_parser.add_argument("--wifi-rate", type=int, default=0, help="Wi-Fi flood rate in kbps, 0 for unpaced")
 
     capture_parser = commands.add_parser("capture", help="log every plugged-in console, the default command")
     _ = capture_parser.add_argument("--name", default=None, help="test name, asked for when not given")
@@ -669,10 +694,11 @@ def main(argv: list[str]) -> int:
             role = cast(str, arguments.role)
             tx_power = cast(int, arguments.tx_power)
             rate = cast(int, arguments.rate)
+            wifi_rate = cast(int, arguments.wifi_rate)
             if not 0 <= tx_power <= 30:
                 raise HarnessError("--tx-power must be 0 to 30 dBm")
-            if rate < 0:
-                raise HarnessError("--rate must not be negative")
+            if rate < 0 or wifi_rate < 0:
+                raise HarnessError("--rate and --wifi-rate must not be negative")
             flood_choice = cast(bool | None, arguments.flood)
             settings = FlashSettings(
                 role=role,
@@ -682,6 +708,7 @@ def main(argv: list[str]) -> int:
                 flood=role == "sta" if flood_choice is None else flood_choice,
                 rate_kbps=rate,
                 flashed=datetime.now().astimezone().isoformat(timespec="seconds"),
+                wifi_rate_kbps=wifi_rate,
             )
             flash(settings, cast(int, arguments.index))
             print(f"flashed {role}: {settings}")

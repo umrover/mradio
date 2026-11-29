@@ -1,11 +1,15 @@
 # Link test harness
 
-`harness.py` flashes a board with the HaLow link test, logs every plugged-in ST-LINK console with a host timestamp, and writes a report that updates while the run goes.
+`harness.py` flashes a board with the link test, which runs on HaLow and Wi-Fi at the same time, logs every plugged-in ST-LINK console with a host timestamp, and writes a report that updates while the run goes.
 
 - The firmware side is `CM7/Core/Src/link_test.cpp`, built in with `-DLINK_TEST=ON`.
-  - Every 5 s each board prints one `link test ap:` or `link test sta:` line.
-  - The line has tx and rx throughput, flood packets and loss, ping replies and RTT, and on the STA its RSSI and busiest MCS.
-- One board floods UDP at the other on port 5001. By default the STA floods and the AP receives, since video flows rover to base.
+  - Every 5 s each board prints one line per radio, such as `link test halow ap:` and `link test wifi_5 ap:`.
+  - The line has tx and rx throughput, flood packets and loss, ping replies and RTT, and on the STA its RSSI. HaLow lines also carry the busiest MCS.
+  - Every line ends with the board's CPU load over the window.
+- One board floods UDP at the other on port 5001 over each radio at once. By default the STA floods and the AP receives, since video flows rover to base.
+- Wi-Fi tx counts frames handed to the driver, which drops frames past its queue without telling lwIP. Read Wi-Fi throughput and loss at the receiver.
+- Wi-Fi pings come from its 1 s heartbeat, since the HaLow windows hold the one mmping session.
+  - An unpaced Wi-Fi flood fills the driver's 16 frame queue, so most heartbeats drop and the link can read down.
 
 ## Commands
 
@@ -28,9 +32,10 @@
 - `--sub-band low|mid|high` and `--bw 1|2|4|8`, default mid at 8 MHz. Both boards need the same values.
 - `--tx-power` caps the power in dBm. 0, the default, leaves it at the regulatory limit.
   - On the bench a few dBm is plenty. At full power the receiver saturates, RSSI reads 0 and the rate drops.
-  - Two boards flooding at full power tripped the bench supply's current limit once.
-- `--flood` or `--no-flood` overrides which side floods, and `--rate` paces the flood in kbps. 0 floods as fast as the link takes it.
-- Every build compiles morselib at `-O2`. At `-Os`, the normal firmware's level, the same boards carried 4.5 Mbps instead of 10 to 11. The cause is not found yet.
+  - Two boards flooding at full power tripped the bench supply's current limit once, and flooding both radios tripped it again. Wi-Fi power is not capped by `--tx-power`.
+- `--flood` or `--no-flood` overrides which side floods.
+- `--rate` paces the HaLow flood and `--wifi-rate` the Wi-Fi flood, both in kbps. 0 floods as fast as the link takes it.
+- Every build compiles morselib at `-O2`. At `-Os`, the normal firmware's level, the receiver comes up in a slow mode of about 4 Mbps on most boots.
 - Each build goes to `fw/mradio/build/link_test_<role>`, with the settings it flashed in `link_test.json`. Captures on the same PC copy those settings into the report header.
 
 ## In the field
@@ -49,4 +54,4 @@ Each run is a folder under `results/` named by start time and test name.
 - `capture.log` is every console line and stop mark, prefixed with Unix time and the console number.
 - `meta.json` has the start time, the test name and the last flash settings from this PC.
 - `windows.csv` is one row per 5 s window, with the stop it fell in.
-- `report.html` has the stop table, charts with the stop marks and link drops, the event list and every window.
+- `report.html` has the stop table, one set of charts per radio with the stop marks and link drops, the event list and every window.
