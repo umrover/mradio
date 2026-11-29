@@ -60,7 +60,10 @@
 /* WMM constants */
 #define MAX_8021P_PRIO 8
 #define MAX_WMM_AC     4
+/* mradio: set from wifi.cmake */
+#ifndef AC_QUEUE_SIZE
 #define AC_QUEUE_SIZE  64
+#endif
 
 /******************************************************
 *             Macros

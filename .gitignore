@@ -50,3 +50,5 @@ lib/**/.gitignore
 # CubeMX output that fw/mradio builds against, tracked so a fresh clone can build
 !/fw/mradio/Drivers/
 !/fw/mradio/Middlewares
+
+testing/results
