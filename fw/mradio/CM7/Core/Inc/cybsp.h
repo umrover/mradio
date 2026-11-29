@@ -28,10 +28,6 @@
 #define CYHAL_ISR_PRIORITY_DEFAULT 7
 #define SDMMC_CLK_FREQ_OVERRIDE 80000000
 
-// 1 for a board whose SDIO D1 to D3 lines fail 4-bit block writes, set by WIFI_SDIO_1BIT in CMake
-#ifndef CYBSP_WIFI_SDIO_1BIT
-#define CYBSP_WIFI_SDIO_1BIT 0
-#endif
 #define _CYHAL_SDIO_DMA_BUFFER_SIZE (1600 / 4)
 
 #define CY_WIFI_COUNTRY WHD_COUNTRY_UNITED_STATES
