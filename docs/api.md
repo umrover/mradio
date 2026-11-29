@@ -46,8 +46,8 @@ Base URL `http://<radio-ip>/api`
 | `local.system.mcu_temp_c`         | int or null   | MCU die temperature in °C, null if the ADC failed to start   |
 | `local.system.heap_free`          | int           | bytes free in the FreeRTOS heap, which malloc and new share  |
 | `local.system.heap_min`           | int           | bytes, lowest since boot to show max usage                   |
-| `local.system.cm7_idle_us`        | int           | idle time, for CPU utilization                               |
-| `local.system.cm4_idle_us`        | int           | idle time, for CPU utilization                               |
+| `local.system.cm7_load_pct`       | int or null   | percent of the last second the CM7 was busy, null until then |
+| `local.system.cm4_load_pct`       | null          | null until the CM4 runs firmware                             |
 | `local.system.eth`                | string        | `down`, `10H`, `10F`, `100H`, `100F`, detects bad hardware   |
 | `local.system.reset_reason`       | string        | `power_on`, `brownout`, `watchdog`, `software`, `pin`, `unknown` |
 

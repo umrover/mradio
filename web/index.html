@@ -289,7 +289,7 @@
       addStatusTable("Radio", ["role", "ip", "uptime_ms", "fw"], ["local"], (field) => `local.${field}`);
       addStatusTable(
         "System",
-        ["mcu_temp_c", "heap_free", "heap_min", "cm7_idle_us", "cm4_idle_us", "eth", "reset_reason"],
+        ["mcu_temp_c", "heap_free", "heap_min", "cm7_load_pct", "cm4_load_pct", "eth", "reset_reason"],
         ["local"],
         (field) => `local.system.${field}`,
       );

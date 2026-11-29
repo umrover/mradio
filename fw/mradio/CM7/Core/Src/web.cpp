@@ -56,6 +56,16 @@ std::vector<PostSlot> post_slots;
 std::unique_ptr<char[]> pending_post_response;
 std::string_view reset_reason = "unknown";
 
+constexpr uint32_t LOAD_SAMPLE_MS = 1000;
+// sampled on a timer so every client sees the same window, null until the first one ends
+uptime::LoadMark load_mark{};
+std::optional<uint32_t> cm7_load_pct;
+
+void sample_load(void * /*arg*/) {
+    cm7_load_pct = uptime::load_pct_since(load_mark);
+    sys_timeout(LOAD_SAMPLE_MS, sample_load, nullptr);
+}
+
 std::string_view index_html() {
     const auto start = reinterpret_cast<std::uintptr_t>(_binary_index_html_start);
     const auto end = reinterpret_cast<std::uintptr_t>(_binary_index_html_end);
@@ -214,8 +224,13 @@ void write_status(JsonDocument &json) {
     // the mmosal alloc shim routes malloc and new to this heap too
     system["heap_free"] = xPortGetFreeHeapSize();
     system["heap_min"] = xPortGetMinimumEverFreeHeapSize();
-    system["cm7_idle_us"] = nullptr;
-    system["cm4_idle_us"] = nullptr;
+    if (cm7_load_pct.has_value()) {
+        system["cm7_load_pct"] = *cm7_load_pct;
+    }
+    else {
+        system["cm7_load_pct"] = nullptr;
+    }
+    system["cm4_load_pct"] = nullptr;
     system["eth"] = eth_state();
     system["reset_reason"] = reset_reason;
 }
@@ -305,6 +320,7 @@ bool init(config::Net boot_net) {
 
     LOCK_TCPIP_CORE();
     httpd_init();
+    sample_load(nullptr);
     UNLOCK_TCPIP_CORE();
     std::printf("web: serving on http://%s\n", config::format_ipv4(net.ip).c_str());
     return true;
