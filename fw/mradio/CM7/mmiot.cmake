@@ -11,6 +11,8 @@ set(MORSELIB_PATCHES
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-tx-wake.patch
     # an AP restarted with mmwlan_shutdown() asserts on a NULL station once traffic resumes
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-null-connection.patch
+    # mmwlan_shutdown() waited forever on a chip that never confirmed the scan abort
+    ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-shutdown-timeout.patch
 )
 foreach(MORSELIB_PATCH IN LISTS MORSELIB_PATCHES)
     execute_process(COMMAND git apply --reverse --check ${MORSELIB_PATCH}
@@ -27,7 +29,8 @@ endforeach()
 # reapply on submodule reset
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MORSELIB_PATCHES}
     ${MMIOT_ROOT}/morselib/src/umac/datapath/umac_datapath.c
-    ${MMIOT_ROOT}/morselib/src/umac/interface/umac_interface.c)
+    ${MMIOT_ROOT}/morselib/src/umac/interface/umac_interface.c
+    ${MMIOT_ROOT}/morselib/src/umac/umac.c)
 
 # Replaced by mmosal_shim_libc_stubs.c and the SDK heap, which adds the realloc mmosal needs
 set_source_files_properties(
