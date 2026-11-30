@@ -22,7 +22,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 string(TOUPPER "${CMAKE_BUILD_TYPE}" BUILD_TYPE_UPPER)
 if(BUILD_TYPE_UPPER STREQUAL "DEBUG")
-    message(FATAL_ERROR "Debug builds break stuff,RelWithDebInfo or Release")
+    message(FATAL_ERROR "Debug builds break stuff, use RelWithDebInfo or Release")
 endif()
 
 message("Build type: " ${CMAKE_BUILD_TYPE})

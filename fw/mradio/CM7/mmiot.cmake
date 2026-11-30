@@ -257,5 +257,5 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     MORSE_LWIP_TIMERS_ON_DEMAND=0
 )
 
-# -Os like the radio stack, since a Debug build at -O0 overflows the bank once TCP and httpd are in
+# -Os to save flash, bank 1 is nearly full
 set_source_files_properties(${MMIOT_LWIP_SRCS} PROPERTIES COMPILE_OPTIONS "-Os;-Wno-unused-parameter")

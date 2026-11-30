@@ -44,7 +44,7 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     HTTPD_USE_CUSTOM_FSDATA=1
 )
 
-# ArduinoJson's templates take about 95K at -O0, which leaves a Debug build no room in the bank
+# -Os to save flash, bank 1 is nearly full
 set_source_files_properties(
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/web.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/config.cpp

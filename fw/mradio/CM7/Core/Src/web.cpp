@@ -135,18 +135,6 @@ std::unique_ptr<char[]> error_response(const config::ApiError &error) {
     return make_response(error.status, [&error](JsonDocument &json) { write_error(json, error); });
 }
 
-std::string_view eth_state() {
-    if (!netif_is_link_up(&eth::interface())) {
-        return "down";
-    }
-    const bool full_duplex = (ETH->MACCR & ETH_MACCR_DM) != 0;
-    const bool fast = (ETH->MACCR & ETH_MACCR_FES) != 0;
-    if (fast) {
-        return full_duplex ? "100F" : "100H";
-    }
-    return full_duplex ? "10F" : "10H";
-}
-
 void write_link_state(JsonObject link_json, const link_status::Snapshot &link,
                       std::uint32_t now_ms) {
     link_json["state"] = link.up ? "up" : "down";
@@ -231,7 +219,7 @@ void write_status(JsonDocument &json) {
         system["cm7_load_pct"] = nullptr;
     }
     system["cm4_load_pct"] = nullptr;
-    system["eth"] = eth_state();
+    system["eth"] = eth::link_state();
     system["reset_reason"] = reset_reason;
 }
 

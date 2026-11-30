@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "FreeRTOS.h"
 #include "cmsis_os2.h"
 #include "lwip/etharp.h"
 #include "lwip/pbuf.h"
@@ -24,10 +25,12 @@ namespace mrover::eth {
 namespace {
 
 constexpr size_t FRAME_BUFFER_BYTES = 1536;
+constexpr uint16_t MTU_BYTES = 1500;
 constexpr uint32_t TX_TIMEOUT_MS = 20;
 constexpr uint32_t LINK_POLL_MS = 500;
 constexpr uint32_t PHY_RESET_HOLD_MS = 10;
 constexpr uint32_t PHY_RESET_SETTLE_MS = 50;
+constexpr uint32_t MDIO_ADDRESS_COUNT = 32;
 
 constexpr uint32_t PHY_BMSR = 0x01;
 constexpr uint32_t PHY_ID1 = 0x02;
@@ -45,6 +48,7 @@ constexpr osThreadAttr_t ETH_TASK_ATTRIBUTES = {
 };
 
 using FrameBuffer = std::array<uint8_t, FRAME_BUFFER_BYTES>;
+using MacAddress = std::array<uint8_t, ETH_HWADDR_LEN>;
 
 // in SRAM3, which the MPU leaves uncached so the DMA and CPU agree, see eth.ld
 // frames are copied out at once, so the HAL refills descriptors in the order it drains them
@@ -52,13 +56,28 @@ using FrameBuffer = std::array<uint8_t, FRAME_BUFFER_BYTES>;
 [[gnu::section(".eth_buffers")]] FrameBuffer tx_buffer;
 size_t next_rx_buffer = 0;
 
-std::array<uint8_t, ETH_HWADDR_LEN> mac_address;
+MacAddress mac_address;
 netif eth_netif;
 uint32_t phy_address = 0;
 osSemaphoreId_t rx_ready = nullptr;
 
-bool read_phy(uint32_t reg, uint32_t &value) {
-    return HAL_ETH_ReadPHYRegister(&heth, phy_address, reg, &value) == HAL_OK;
+class TcpipCoreLock {
+public:
+    TcpipCoreLock() { LOCK_TCPIP_CORE(); }
+    ~TcpipCoreLock() { UNLOCK_TCPIP_CORE(); }
+    TcpipCoreLock(const TcpipCoreLock &) = delete;
+    TcpipCoreLock &operator=(const TcpipCoreLock &) = delete;
+};
+
+// locally administered, from the chip's unique ID so boards on one switch differ
+MacAddress make_mac_address() {
+    const uint32_t uid = HAL_GetUIDw0() ^ HAL_GetUIDw1() ^ HAL_GetUIDw2();
+    return {0x02,
+            0x80,
+            0xE1,
+            static_cast<uint8_t>(uid >> 16),
+            static_cast<uint8_t>(uid >> 8),
+            static_cast<uint8_t>(uid)};
 }
 
 // no power sequencing, so re-reset the PHY once rails are up, PA4 high pulls ~RST low via Q301
@@ -69,8 +88,23 @@ void reset_phy() {
     osDelay(PHY_RESET_SETTLE_MS);
 }
 
+bool init_mac() {
+    __HAL_RCC_D2SRAM3_CLK_ENABLE();
+    heth.Instance = ETH;
+    heth.Init.MACAddr = mac_address.data();
+    heth.Init.MediaInterface = HAL_ETH_RMII_MODE;
+    heth.Init.TxDesc = DMATxDscrTab;
+    heth.Init.RxDesc = DMARxDscrTab;
+    heth.Init.RxBuffLen = FRAME_BUFFER_BYTES;
+    return HAL_ETH_Init(&heth) == HAL_OK;
+}
+
+bool read_phy(uint32_t reg, uint32_t &value) {
+    return HAL_ETH_ReadPHYRegister(&heth, phy_address, reg, &value) == HAL_OK;
+}
+
 bool find_phy() {
-    for (uint32_t address = 0; address < 32; ++address) {
+    for (uint32_t address = 0; address < MDIO_ADDRESS_COUNT; ++address) {
         uint32_t id = 0;
         if (HAL_ETH_ReadPHYRegister(&heth, address, PHY_ID1, &id) == HAL_OK && id == TI_ID1) {
             phy_address = address;
@@ -89,34 +123,49 @@ bool phy_link_up() {
     return (status & BMSR_LINK) != 0 && (status & BMSR_AUTONEG_DONE) != 0;
 }
 
-void bring_link_up() {
+bool bring_link_up() {
     uint32_t status = 0;
     if (!read_phy(PHY_STS, status)) {
-        return;
+        return false;
     }
-    const bool fast = (status & STS_10_MBPS) == 0;
+    const bool is_100_mbps = (status & STS_10_MBPS) == 0;
     const bool full_duplex = (status & STS_FULL_DUPLEX) != 0;
     ETH_MACConfigTypeDef mac_config{};
     HAL_ETH_GetMACConfig(&heth, &mac_config);
-    mac_config.Speed = fast ? ETH_SPEED_100M : ETH_SPEED_10M;
+    mac_config.Speed = is_100_mbps ? ETH_SPEED_100M : ETH_SPEED_10M;
     mac_config.DuplexMode = full_duplex ? ETH_FULLDUPLEX_MODE : ETH_HALFDUPLEX_MODE;
     if (HAL_ETH_SetMACConfig(&heth, &mac_config) != HAL_OK || HAL_ETH_Start_IT(&heth) != HAL_OK) {
         std::printf("eth: mac start failed\n");
-        return;
+        return false;
     }
-    LOCK_TCPIP_CORE();
-    netif_set_link_up(&eth_netif);
-    UNLOCK_TCPIP_CORE();
-    std::printf("eth: link up %s %s duplex\n", fast ? "100M" : "10M",
+    {
+        const TcpipCoreLock lock;
+        netif_set_link_up(&eth_netif);
+    }
+    std::printf("eth: link up %s %s duplex\n", is_100_mbps ? "100M" : "10M",
                 full_duplex ? "full" : "half");
+    return true;
 }
 
 void take_link_down() {
-    LOCK_TCPIP_CORE();
-    netif_set_link_down(&eth_netif);
-    UNLOCK_TCPIP_CORE();
+    {
+        const TcpipCoreLock lock;
+        netif_set_link_down(&eth_netif);
+    }
     HAL_ETH_Stop_IT(&heth);
     std::printf("eth: link down\n");
+}
+
+bool sync_link_with_phy(bool link_up) {
+    const bool phy_up = phy_link_up();
+    if (phy_up == link_up) {
+        return link_up;
+    }
+    if (phy_up) {
+        return bring_link_up();
+    }
+    take_link_down();
+    return false;
 }
 
 void receive_frames() {
@@ -132,24 +181,15 @@ void receive_frames() {
 
 void eth_task(void *) {
     bool link_up = false;
-    uint32_t last_poll = osKernelGetTickCount() - LINK_POLL_MS;
+    uint32_t last_poll_ms = osKernelGetTickCount() - LINK_POLL_MS;
     for (;;) {
         static_cast<void>(osSemaphoreAcquire(rx_ready, LINK_POLL_MS));
         if (link_up) {
             receive_frames();
         }
-        if (osKernelGetTickCount() - last_poll < LINK_POLL_MS) {
-            continue;
-        }
-        last_poll = osKernelGetTickCount();
-        const bool phy_up = phy_link_up();
-        if (phy_up && !link_up) {
-            bring_link_up();
-            link_up = netif_is_link_up(&eth_netif);
-        }
-        else if (!phy_up && link_up) {
-            take_link_down();
-            link_up = false;
+        if (osKernelGetTickCount() - last_poll_ms >= LINK_POLL_MS) {
+            last_poll_ms = osKernelGetTickCount();
+            link_up = sync_link_with_phy(link_up);
         }
     }
 }
@@ -176,34 +216,29 @@ err_t init_netif(netif *interface) {
     interface->name[1] = 't';
     interface->output = etharp_output;
     interface->linkoutput = transmit;
-    interface->mtu = 1500;
+    interface->mtu = MTU_BYTES;
     interface->hwaddr_len = ETH_HWADDR_LEN;
     std::memcpy(interface->hwaddr, mac_address.data(), ETH_HWADDR_LEN);
     interface->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
     return ERR_OK;
 }
 
+bool add_netif(const ip4_addr_t &ip, const ip4_addr_t &mask) {
+    const TcpipCoreLock lock;
+    if (netif_add(&eth_netif, &ip, &mask, IP4_ADDR_ANY4, nullptr, init_netif, tcpip_input) ==
+        nullptr) {
+        return false;
+    }
+    netif_set_up(&eth_netif);
+    return true;
+}
+
 } // namespace
 
 bool init(const ip4_addr_t &ip, const ip4_addr_t &mask) {
-    // locally administered, from the chip's unique ID so boards on one switch differ
-    const uint32_t uid = HAL_GetUIDw0() ^ HAL_GetUIDw1() ^ HAL_GetUIDw2();
-    mac_address = {0x02,
-                   0x80,
-                   0xE1,
-                   static_cast<uint8_t>(uid >> 16),
-                   static_cast<uint8_t>(uid >> 8),
-                   static_cast<uint8_t>(uid)};
-
+    mac_address = make_mac_address();
     reset_phy();
-    __HAL_RCC_D2SRAM3_CLK_ENABLE();
-    heth.Instance = ETH;
-    heth.Init.MACAddr = mac_address.data();
-    heth.Init.MediaInterface = HAL_ETH_RMII_MODE;
-    heth.Init.TxDesc = DMATxDscrTab;
-    heth.Init.RxDesc = DMARxDscrTab;
-    heth.Init.RxBuffLen = FRAME_BUFFER_BYTES;
-    if (HAL_ETH_Init(&heth) != HAL_OK) {
+    if (!init_mac()) {
         std::printf("eth: mac init failed, likely no RMII clock from the PHY\n");
         return false;
     }
@@ -217,21 +252,13 @@ bool init(const ip4_addr_t &ip, const ip4_addr_t &mask) {
         std::printf("eth: rx semaphore create failed\n");
         return false;
     }
-    HAL_NVIC_SetPriority(ETH_IRQn, 5, 0);
+    HAL_NVIC_SetPriority(ETH_IRQn, configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY, 0);
     HAL_NVIC_EnableIRQ(ETH_IRQn);
 
-    LOCK_TCPIP_CORE();
-    const bool added = netif_add(&eth_netif, &ip, &mask, IP4_ADDR_ANY4, nullptr, init_netif,
-                                 tcpip_input) != nullptr;
-    if (added) {
-        netif_set_up(&eth_netif);
-    }
-    UNLOCK_TCPIP_CORE();
-    if (!added) {
+    if (!add_netif(ip, mask)) {
         std::printf("eth: netif add failed\n");
         return false;
     }
-
     if (osThreadNew(eth_task, nullptr, &ETH_TASK_ATTRIBUTES) == nullptr) {
         std::printf("eth: task create failed\n");
         return false;
@@ -243,6 +270,18 @@ bool init(const ip4_addr_t &ip, const ip4_addr_t &mask) {
 }
 
 netif &interface() { return eth_netif; }
+
+std::string_view link_state() {
+    if (!netif_is_link_up(&eth_netif)) {
+        return "down";
+    }
+    const bool full_duplex = (ETH->MACCR & ETH_MACCR_DM) != 0;
+    const bool is_100_mbps = (ETH->MACCR & ETH_MACCR_FES) != 0;
+    if (is_100_mbps) {
+        return full_duplex ? "100F" : "100H";
+    }
+    return full_duplex ? "10F" : "10H";
+}
 
 } // namespace mrover::eth
 

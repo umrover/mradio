@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string_view>
+
 #include "lwip/ip4_addr.h"
 #include "lwip/netif.h"
 
@@ -9,5 +11,8 @@ namespace mrover::eth {
 [[nodiscard]] bool init(const ip4_addr_t &ip, const ip4_addr_t &mask);
 
 netif &interface();
+
+// "down", or speed and duplex such as "100F"
+std::string_view link_state();
 
 } // namespace mrover::eth
