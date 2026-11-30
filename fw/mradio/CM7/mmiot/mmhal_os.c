@@ -5,6 +5,11 @@
  */
 
 #include <stdatomic.h>
+#include <stdbool.h>
+
+#include "FreeRTOS.h"
+#include "semphr.h"
+#include "task.h"
 
 #include "mmhal_os.h"
 #include "mmosal.h"
@@ -15,6 +20,9 @@
 
 const uint32_t mmhal_system_clock = 200000000;
 
+static StaticSemaphore_t log_lock_storage;
+static SemaphoreHandle_t log_lock = NULL;
+
 void mmhal_early_init(void)
 {
     mmosal_disable_interrupts();
@@ -24,6 +32,7 @@ void mmhal_init(void)
 {
     mmosal_enable_interrupts();
     mmhal_random_init();
+    log_lock = xSemaphoreCreateMutexStatic(&log_lock_storage);
 }
 
 enum mmhal_isr_state mmhal_get_isr_state(void)
@@ -132,6 +141,10 @@ static void mmhal_log_flush_uart(void)
 
 static void mmhal_log_write_uart(const uint8_t *data, size_t length)
 {
+    /* tasks racing on wr_idx garble each other's lines, an ISR cannot wait so it goes unlocked */
+    const bool locked = log_lock != NULL && mmhal_get_isr_state() == MMHAL_NOT_IN_ISR &&
+                        xTaskGetSchedulerState() == taskSCHEDULER_RUNNING &&
+                        xSemaphoreTake(log_lock, portMAX_DELAY) == pdTRUE;
     while (length > 0)
     {
         size_t rd_idx = log_buf.rd_idx;
@@ -168,6 +181,10 @@ static void mmhal_log_write_uart(const uint8_t *data, size_t length)
         /* Enable TX empty interrupt. */
         LL_USART_EnableIT_TXE_TXFNF(LOG_USART);
         NVIC_EnableIRQ(LOG_USART_IRQ);
+    }
+    if (locked)
+    {
+        (void)xSemaphoreGive(log_lock);
     }
 }
 

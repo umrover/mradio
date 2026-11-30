@@ -43,6 +43,9 @@ constexpr uint32_t PING_POLL_MS = 50;
 // come back, and three missed in a row take it down
 constexpr uint32_t LINK_STALE_MS = 3 * PING_INTERVAL_MS;
 
+// a rebooted AP keeps acking a STA it has forgotten, which only a chip reboot clears
+constexpr uint32_t REJOIN_AFTER_MS = 10 * PING_INTERVAL_MS;
+
 bool heard_recently(std::optional<uint32_t> last_reply_ms) {
     return last_reply_ms.has_value() && HAL_GetTick() - *last_reply_ms <= LINK_STALE_MS;
 }
@@ -55,6 +58,9 @@ constexpr const char *peer_ip() { return is_ap() ? STA_IP : AP_IP; }
 constexpr char WIFI_AP_IP[] = "192.168.3.1";
 constexpr char WIFI_STA_IP[] = "192.168.3.2";
 constexpr uint32_t WIFI_PING_TIMEOUT_MS = 500;
+
+constexpr const char *wifi_local_ip() { return is_ap() ? WIFI_AP_IP : WIFI_STA_IP; }
+constexpr const char *wifi_peer_ip() { return is_ap() ? WIFI_STA_IP : WIFI_AP_IP; }
 
 constexpr config::Net ETH_NET = {
     .ip = LWIP_MAKEU32(192, 168, 1, is_ap() ? 10 : 11),
@@ -82,7 +88,7 @@ constexpr WifiRadio::Config WIFI_CONFIG = {
             .role = is_ap() ? WifiRadio::Role::ap : WifiRadio::Role::sta,
             .ssid = "mradio_wifi",
             .passphrase = "12345678",
-            .local_ip = is_ap() ? WIFI_AP_IP : WIFI_STA_IP,
+            .local_ip = wifi_local_ip(),
             .gateway = WIFI_AP_IP,
         },
     .band = WifiRadio::Band::ghz5,
@@ -100,7 +106,7 @@ constexpr osThreadAttr_t HALOW_MONITOR_ATTRIBUTES = {
 constexpr osThreadAttr_t WIFI_MONITOR_ATTRIBUTES = {
     .name = "wifi_monitor",
     .stack_size = 1024 * 4,
-    .priority = osPriorityNormal,
+    .priority = static_cast<osPriority_t>(CY_WIFI_THREAD_PRIORITY),
 };
 
 HalowRadio radio;
@@ -124,10 +130,27 @@ void halow_monitor_task(void *) {
     uint32_t replies_seen = 0;
     uint32_t pings_seen = 0;
     std::optional<uint32_t> last_reply_ms;
+    std::optional<uint32_t> quiet_since_ms;
     struct mmping_stats stats{};
     for (;;) {
         mmosal_task_sleep(PING_POLL_MS);
-        link_test::set_peer_up(radio.is_peer_up());
+        if (!is_ap()) {
+            const uint32_t now_ms = HAL_GetTick();
+            // a STA with its link down is already scanning, and a reboot mid scan can hang
+            if (!quiet_since_ms.has_value() || heard_recently(last_reply_ms) ||
+                !radio.is_peer_up()) {
+                quiet_since_ms = now_ms;
+            }
+            if (now_ms - *quiet_since_ms > REJOIN_AFTER_MS) {
+                std::printf("halow: no replies for %lu ms, rebooting\n",
+                            static_cast<unsigned long>(now_ms - *quiet_since_ms));
+                quiet_since_ms.reset();
+                if (!radio.reboot()) {
+                    std::printf("halow: reboot failed\n");
+                }
+                continue;
+            }
+        }
         mmping_stats(&stats);
         // the link test starts a new ping session every window, which zeroes the counts
         if (stats.ping_total_count < pings_seen) {
@@ -158,7 +181,7 @@ void halow_monitor_task(void *) {
     }
 }
 void wifi_monitor_task(void *) {
-    const char *const peer = is_ap() ? WIFI_STA_IP : WIFI_AP_IP;
+    const char *const peer = wifi_peer_ip();
     uint32_t sent = 0;
     uint32_t replies = 0;
     std::optional<uint32_t> last_reply_ms;
@@ -173,6 +196,7 @@ void wifi_monitor_task(void *) {
         if (rtt_ms.has_value()) {
             last_reply_ms = HAL_GetTick();
         }
+        link_test::record_ping(WIFI_LINK, rtt_ms);
         const std::optional<int32_t> rssi = wifi.rssi_dbm();
         link_status::record_heartbeats(WIFI_LINK, sent, replies + (rtt_ms ? 1 : 0), rtt_ms);
         link_status::set_rssi(WIFI_LINK, rssi);
@@ -197,7 +221,9 @@ bool init_halow() {
     }
     // the link test pings in its own windows, and mmping runs one session at a time
     const bool pinging = LINK_TEST_ENABLED
-                             ? link_test::init({.local_ip = local_ip(),
+                             ? link_test::init({.link = config::Link::halow,
+                                                .radio = &radio,
+                                                .local_ip = local_ip(),
                                                 .peer_ip = peer_ip(),
                                                 .is_ap = is_ap(),
                                                 .flood = LINK_TEST_FLOOD != 0,
@@ -219,6 +245,15 @@ bool init_wifi() {
     // config validates the channel range, so it fits a byte
     wifi_config.channel = static_cast<uint8_t>(config::current().wifi_5.channel);
     if (!wifi.init(wifi_config)) {
+        return false;
+    }
+    if (LINK_TEST_ENABLED && !link_test::init({.link = WIFI_LINK,
+                                               .radio = &wifi,
+                                               .local_ip = wifi_local_ip(),
+                                               .peer_ip = wifi_peer_ip(),
+                                               .is_ap = is_ap(),
+                                               .flood = LINK_TEST_FLOOD != 0,
+                                               .flood_rate_kbps = LINK_TEST_WIFI_RATE_KBPS})) {
         return false;
     }
     if (osThreadNew(wifi_monitor_task, nullptr, &WIFI_MONITOR_ATTRIBUTES) == nullptr) {

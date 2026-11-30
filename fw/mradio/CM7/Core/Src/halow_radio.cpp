@@ -4,12 +4,13 @@
 #include <cstring>
 
 #include "c_string.hpp"
+#include "mmosal.h"
+#include "stm32h7xx_hal.h"
 
 namespace mrover {
 
 namespace {
 
-// abstraction over mmwlan_ap_args and mmwlan_sta_args, the SSID is length counted, not a C string
 template <typename LinkArgs>
 [[nodiscard]] bool fill_credentials(LinkArgs &args, const Radio::BaseConfig &base) {
     if (base.ssid.empty() || base.ssid.size() > MMWLAN_SSID_MAXLEN ||
@@ -40,6 +41,7 @@ bool HalowRadio::init(const Config &config) {
     }
     m_sub_band = config.sub_band;
     m_bandwidth = config.bandwidth;
+    m_max_tx_power_dbm = config.max_tx_power_dbm;
     bool credentials_fit = false;
     if (is_ap()) {
         mmwlan_ap_args ap_args = MMWLAN_AP_ARGS_INIT;
@@ -69,13 +71,7 @@ bool HalowRadio::init(const Config &config) {
     }
 
     mmwlan_init();
-    if (!succeeded(mmwlan_set_channel_list(&halow::channel_list(m_sub_band, m_bandwidth)),
-                   "set channel list")) {
-        return false;
-    }
-
-    const mmwlan_boot_args boot_args = MMWLAN_BOOT_ARGS_INIT;
-    if (!succeeded(mmwlan_boot(&boot_args), "boot")) {
+    if (!boot()) {
         return false;
     }
 
@@ -84,20 +80,13 @@ bool HalowRadio::init(const Config &config) {
         std::printf("halow: morselib %s fw %s chip %s\n", version.morselib_version,
                     version.morse_fw_version, version.morse_chip_id_string);
     }
-    if (config.max_tx_power_dbm != 0 &&
-        !succeeded(mmwlan_override_max_tx_power(config.max_tx_power_dbm), "max tx power")) {
-        return false;
-    }
-
     if (mmipal_init(&ip_args) != MMIPAL_SUCCESS) {
         std::printf("halow: ip init failed\n");
         return false;
     }
     mmipal_set_ext_link_status_callback(on_link_status, this);
 
-    // never sleep
-    if (!succeeded(mmwlan_set_power_save_mode(MMWLAN_PS_DISABLED), "power save disable") ||
-        !enable()) {
+    if (!start()) {
         return false;
     }
     finish_init();
@@ -112,19 +101,41 @@ bool HalowRadio::set_band(halow::SubBand sub_band, halow::Bandwidth bandwidth) {
         return true;
     }
 
-    if (!succeeded(mmwlan_shutdown(), "shutdown")) {
+    m_sub_band = sub_band;
+    m_bandwidth = bandwidth;
+    return reboot();
+}
+
+bool HalowRadio::reboot() {
+    if (!is_on()) {
         return false;
     }
+    set_peer_up(false);
+    const mmwlan_status shutdown_status = mmwlan_shutdown();
+    if (shutdown_status == MMWLAN_TIMED_OUT) {
+        // a timed out shutdown leaves morselib half torn down, which only an MCU reset recovers
+        std::printf("halow: shutdown timed out, rebooting the MCU\n");
+        mmosal_task_sleep(100);
+        NVIC_SystemReset();
+    }
+    return succeeded(shutdown_status, "shutdown") && boot() && start();
+}
 
-    if (!succeeded(mmwlan_set_channel_list(&halow::channel_list(sub_band, bandwidth)),
+// a shutdown drops the chip's settings, so every boot applies them again
+bool HalowRadio::boot() {
+    if (!succeeded(mmwlan_set_channel_list(&halow::channel_list(m_sub_band, m_bandwidth)),
                    "set channel list")) {
         return false;
     }
-
-    m_sub_band = sub_band;
-    m_bandwidth = bandwidth;
-
-    return enable(); // starts module again
+    const mmwlan_boot_args boot_args = MMWLAN_BOOT_ARGS_INIT;
+    if (!succeeded(mmwlan_boot(&boot_args), "boot")) {
+        return false;
+    }
+    if (m_max_tx_power_dbm != 0 &&
+        !succeeded(mmwlan_override_max_tx_power(m_max_tx_power_dbm), "max tx power")) {
+        return false;
+    }
+    return succeeded(mmwlan_set_power_save_mode(MMWLAN_PS_DISABLED), "power save disable");
 }
 
 halow::SubBand HalowRadio::sub_band() const { return m_sub_band; }
@@ -139,7 +150,7 @@ std::optional<int32_t> HalowRadio::read_rssi() const {
     return rssi;
 }
 
-bool HalowRadio::enable() {
+bool HalowRadio::start() {
     const mmwlan_s1g_channel &channel = halow::operating_channel(m_sub_band, m_bandwidth);
     mmwlan_status status = MMWLAN_ERROR;
     if (auto *const ap_args = std::get_if<mmwlan_ap_args>(&m_link_args)) {

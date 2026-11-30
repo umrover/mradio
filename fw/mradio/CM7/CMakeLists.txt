@@ -73,10 +73,13 @@ endif()
 
 set(LINK_TEST OFF CACHE BOOL "Run the HaLow link test, a UDP receiver with 5 s reports, instead of the plain ping")
 set(LINK_TEST_FLOOD OFF CACHE BOOL "With LINK_TEST, also flood UDP at the peer once it is up")
-set(LINK_TEST_RATE_KBPS 0 CACHE STRING "Flood payload rate in kbps, 0 for as fast as the link takes it")
-if(NOT LINK_TEST_RATE_KBPS MATCHES "^[0-9]+$")
-    message(FATAL_ERROR "LINK_TEST_RATE_KBPS must be a whole number, got '${LINK_TEST_RATE_KBPS}'")
-endif()
+set(LINK_TEST_RATE_KBPS 0 CACHE STRING "HaLow flood payload rate in kbps, 0 for as fast as the link takes it")
+set(LINK_TEST_WIFI_RATE_KBPS 0 CACHE STRING "Wi-Fi flood payload rate in kbps, 0 for as fast as the driver takes it")
+foreach(rate LINK_TEST_RATE_KBPS LINK_TEST_WIFI_RATE_KBPS)
+    if(NOT ${rate} MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "${rate} must be a whole number, got '${${rate}}'")
+    endif()
+endforeach()
 message("HaLow ${HALOW_SUB_BAND} sub-band at ${HALOW_BW_MHZ} MHz, link test ${LINK_TEST}, flood ${LINK_TEST_FLOOD}")
 
 # Add project symbols (macros)
@@ -88,6 +91,7 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     LINK_TEST=$<BOOL:${LINK_TEST}>
     LINK_TEST_FLOOD=$<BOOL:${LINK_TEST_FLOOD}>
     LINK_TEST_RATE_KBPS=${LINK_TEST_RATE_KBPS}U
+    LINK_TEST_WIFI_RATE_KBPS=${LINK_TEST_WIFI_RATE_KBPS}U
 )
 
 # Enable CMake support for ASM and C languages

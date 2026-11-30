@@ -32,7 +32,7 @@ constexpr uint32_t JOIN_RETRY_MS = 1000;
 constexpr osThreadAttr_t JOIN_TASK_ATTRIBUTES = {
     .name = "wifi_join",
     .stack_size = 1024 * 4,
-    .priority = osPriorityNormal,
+    .priority = static_cast<osPriority_t>(CY_WIFI_THREAD_PRIORITY),
 };
 
 // the connection manager's callback carries no argument, so it finds the radio here
@@ -128,14 +128,25 @@ bool WifiRadio::init(const Config &config) {
     m_connect_params.ap_credentials = credentials;
     m_connect_params.band = to_wcm_band(config.band);
     m_connect_params.static_ip_settings = &m_ip_settings;
-    if (!(is_ap() ? start_ap(config) : start_join_task(config))) {
+    if (!start(config)) {
         return false;
     }
     finish_init();
     return true;
 }
 
-bool WifiRadio::start_ap(const Config &config) {
+bool WifiRadio::start(const Config &config) {
+    const char *const band_name = config.band == Band::ghz5 ? "5 GHz" : "2.4 GHz";
+    const int ip_len = static_cast<int>(config.base.local_ip.size());
+    if (!is_ap()) {
+        if (osThreadNew(join_task, this, &JOIN_TASK_ATTRIBUTES) == nullptr) {
+            std::printf("wifi: join task create failed\n");
+            return false;
+        }
+        std::printf("wifi: sta %.*s joining on %s\n", ip_len, config.base.local_ip.data(),
+                    band_name);
+        return true;
+    }
     cy_wcm_ap_config_t ap_config{};
     ap_config.ap_credentials = m_connect_params.ap_credentials;
     ap_config.band = m_connect_params.band;
@@ -145,19 +156,8 @@ bool WifiRadio::start_ap(const Config &config) {
     if (!succeeded(cy_wcm_start_ap(&ap_config), "ap start")) {
         return false;
     }
-    std::printf("wifi: ap %.*s on %s channel %u\n", static_cast<int>(config.base.local_ip.size()),
-                config.base.local_ip.data(), config.band == Band::ghz5 ? "5 GHz" : "2.4 GHz",
-                static_cast<unsigned>(config.channel));
-    return true;
-}
-
-bool WifiRadio::start_join_task(const Config &config) {
-    if (osThreadNew(join_task, this, &JOIN_TASK_ATTRIBUTES) == nullptr) {
-        std::printf("wifi: join task create failed\n");
-        return false;
-    }
-    std::printf("wifi: sta %.*s joining on %s\n", static_cast<int>(config.base.local_ip.size()),
-                config.base.local_ip.data(), config.band == Band::ghz5 ? "5 GHz" : "2.4 GHz");
+    std::printf("wifi: ap %.*s on %s channel %u\n", ip_len, config.base.local_ip.data(),
+                band_name, static_cast<unsigned>(config.channel));
     return true;
 }
 

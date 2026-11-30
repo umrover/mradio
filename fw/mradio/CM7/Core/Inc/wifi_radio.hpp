@@ -10,7 +10,6 @@
 
 namespace mrover {
 
-// Ezurio Sona IF573 over SDIO, through Infineon's connection manager
 class WifiRadio final : public Radio {
 public:
     enum class Band : uint8_t { ghz2_4, ghz5 };
@@ -18,19 +17,17 @@ public:
     struct Config {
         BaseConfig base;
         Band band = Band::ghz5;
-        uint8_t channel = 36; // the AP picks the channel, the station follows it
+        uint8_t channel = 36;
     };
 
-    // needs the tcpip thread running, a station keeps joining in the background after this
+    // needs the tcpip thread running
     [[nodiscard]] bool init(const Config &config);
 
-    // round trip in ms, null on timeout or with no peer
     std::optional<uint32_t> ping(std::string_view peer_ip, uint32_t timeout_ms) const;
 
 private:
     std::optional<int32_t> read_rssi() const override;
-    [[nodiscard]] bool start_ap(const Config &config);
-    [[nodiscard]] bool start_join_task(const Config &config);
+    [[nodiscard]] bool start(const Config &config);
     static void join_task(void *argument);
     static void on_event(cy_wcm_event_t event, cy_wcm_event_data_t *event_data);
 
