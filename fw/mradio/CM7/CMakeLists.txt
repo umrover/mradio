@@ -18,7 +18,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Define the build type
 if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE "Debug")
+    set(CMAKE_BUILD_TYPE "RelWithDebInfo")
+endif()
+string(TOUPPER "${CMAKE_BUILD_TYPE}" BUILD_TYPE_UPPER)
+if(BUILD_TYPE_UPPER STREQUAL "DEBUG")
+    message(FATAL_ERROR "Debug builds break stuff,RelWithDebInfo or Release")
 endif()
 
 message("Build type: " ${CMAKE_BUILD_TYPE})

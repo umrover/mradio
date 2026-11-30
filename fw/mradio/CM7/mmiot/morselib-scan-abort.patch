@@ -1,0 +1,69 @@
+diff --git a/framework/morselib/src/umac/scan/hw_scan.c b/framework/morselib/src/umac/scan/hw_scan.c
+index 2eaa3a46..3b5bd319 100644
+--- a/framework/morselib/src/umac/scan/hw_scan.c
++++ b/framework/morselib/src/umac/scan/hw_scan.c
+@@ -15,6 +15,7 @@
+ #include "umac/frames/probe_request.h"
+ #include "umac/regdb/umac_regdb.h"
+ #include "umac/datapath/umac_datapath.h"
++#include "umac/core/umac_core.h"
+ #include "hw_scan.h"
+ 
+ #define HW_SCAN_FSM_LOG(format_str, ...) MMLOG_DBG(format_str, __VA_ARGS__)
+@@ -498,6 +499,21 @@ static void hw_scan_fsm_inactive_entry(struct hw_scan_fsm_instance *inst,
+ }
+ 
+ 
++/* mradio: the chip has been seen never to confirm an abort, so the host finishes it after this */
++#define HW_SCAN_ABORT_TIMEOUT_MS 2000
++
++static void hw_scan_abort_timeout(void *arg1, void *arg2)
++{
++    struct hw_scan_fsm_instance *inst = (struct hw_scan_fsm_instance *)arg1;
++    MM_UNUSED(arg2);
++
++    if (inst->current_state == HW_SCAN_FSM_STATE_ABORT_PENDING)
++    {
++        MMLOG_WRN("HW scan abort not confirmed, finishing it on the host\n");
++        hw_scan_fsm_handle_event(inst, HW_SCAN_FSM_EVENT_ABORT);
++    }
++}
++
+ static void hw_scan_fsm_req_abort(struct hw_scan_fsm_instance *inst, enum hw_scan_fsm_event event)
+ {
+     struct umac_data *umacd = (struct umac_data *)inst->arg;
+@@ -505,7 +521,17 @@ static void hw_scan_fsm_req_abort(struct hw_scan_fsm_instance *inst, enum hw_sca
+ 
+     data->hw_scan_data.abort_all = (event == HW_SCAN_FSM_EVENT_ABORT_ALL);
+ 
+-    (void)hw_scan_abort_scan(umacd);
++    if (hw_scan_abort_scan(umacd) != MMWLAN_SUCCESS)
++    {
++        /* mradio: no abort reached the chip, so no confirmation will come to leave abort pending */
++        hw_scan_fsm_handle_event(inst, HW_SCAN_FSM_EVENT_ABORT);
++        return;
++    }
++    (void)umac_core_register_timeout(umacd,
++                                     HW_SCAN_ABORT_TIMEOUT_MS,
++                                     hw_scan_abort_timeout,
++                                     inst,
++                                     NULL);
+ }
+ 
+ static void hw_scan_fsm_scan_aborted(struct hw_scan_fsm_instance *inst,
+@@ -518,6 +544,7 @@ static void hw_scan_fsm_scan_aborted(struct hw_scan_fsm_instance *inst,
+ 
+     MM_UNUSED(event);
+ 
++    (void)umac_core_cancel_timeout(umacd, hw_scan_abort_timeout, inst, NULL);
+     data->active_scan_req = NULL;
+     if (data->hw_scan_data.abort_all)
+     {
+@@ -546,6 +573,7 @@ static void hw_scan_fsm_scan_done(struct hw_scan_fsm_instance *inst, enum hw_sca
+ 
+     MM_UNUSED(event);
+ 
++    (void)umac_core_cancel_timeout(umacd, hw_scan_abort_timeout, inst, NULL);
+     data->prev_scan_completion_time = mmosal_get_time_ms();
+ 
+     if (data->hw_scan_data.abort_all)

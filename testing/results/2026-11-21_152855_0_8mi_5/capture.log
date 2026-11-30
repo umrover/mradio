@@ -1,6 +1,0 @@
-1795292936.854 0 #harness: console /dev/serial/by-id/usb-STMicroelectronics_STLINK-V3_0033002D3335510C35383531-if01
-1795292939.462 0 link test sta: t=91s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -93 rate na att 0 ok 0 stall 0 err 0
-1795292944.504 0 link test sta: t=96s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -93 rate na att 0 ok 0 stall 0 err 0
-1795292949.547 0 link test sta: t=101s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -93 rate na att 0 ok 0 stall 0 err 0
-1795292954.590 0 link test sta: t=106s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -93 rate na att 0 ok 0 stall 0 err 0
-1795292959.633 0 link test sta: t=111s tx 0 kbps rx 0 kbps pkts 0 lost 0 ooo 0 ping 0/2 avg 0 ms rssi -93 rate na att 0 ok 0 stall 0 err 0
