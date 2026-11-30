@@ -522,6 +522,10 @@ whd_result_t whd_sdpcm_get_packet_to_send(whd_driver_t whd_driver, whd_buffer_t 
     if (ac < 0)
     {
         WPRINT_WHD_ERROR( ("NO pkt available in queue, %s failed at %d\n", __func__, __LINE__) );
+        if (cy_rtos_set_semaphore(&sdpcm_info->send_queue_mutex, WHD_FALSE) != WHD_SUCCESS)
+        {
+            WPRINT_WHD_ERROR( ("Error setting semaphore in %s at %d \n", __func__, __LINE__) );
+        }
         return WHD_NO_PACKET_TO_SEND;
     }
     /* Pop the head off and set the new send_queue head */
@@ -636,7 +640,7 @@ whd_result_t whd_send_to_bus(whd_driver_t whd_driver, whd_buffer_t buffer,
     }
     ac = prio_to_ac[prio];
 
-    if ( (header_type == DATA_HEADER) && (sdpcm_info->npkt_in_q[ac] > AC_QUEUE_SIZE) )
+    if ( (header_type == DATA_HEADER) && (sdpcm_info->npkt_in_q[ac] >= AC_QUEUE_SIZE) )
     {
         result = whd_buffer_release(whd_driver, buffer, WHD_NETWORK_TX);
         if (result != WHD_SUCCESS)

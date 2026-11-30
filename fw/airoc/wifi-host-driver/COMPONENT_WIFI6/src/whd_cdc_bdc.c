@@ -424,7 +424,7 @@ whd_result_t whd_cdc_tx_queue_data(whd_interface_t ifp, whd_buffer_t buffer)
 
     packet = (data_header_t *)whd_buffer_get_current_piece_data_pointer(whd_driver, buffer);
     CHECK_PACKET_NULL(packet, WHD_NO_REGISTER_FUNCTION_POINTER);
-    if (ifp->bsscfgidx > WHD_INTERFACE_MAX)
+    if (ifp->bsscfgidx >= WHD_INTERFACE_MAX)
     {
         WPRINT_WHD_DEBUG( ("No interface for packet send\n") );
         result = whd_buffer_release(ifp->whd_driver, buffer, WHD_NETWORK_TX);
@@ -654,6 +654,15 @@ void whd_process_bdc(whd_driver_t whd_driver, whd_buffer_t buffer)
 
     WPRINT_WHD_DATA_LOG( ("Wcd:< Procd pkt 0x%08lX\n", (unsigned long)buffer) );
     bssid_index = (uint32_t)(bdc_header->flags2 & BDC_FLAG2_IF_MASK);
+    /* mradio: the index is 4 bits from the dongle and slot 1 is empty until an AP starts */
+    if ( (bssid_index >= WHD_INTERFACE_MAX) || (whd_driver->iflist[bssid_index] == NULL) )
+    {
+        WPRINT_WHD_ERROR( ("Dropping frame for unknown interface %lu\n", (unsigned long)bssid_index) );
+        result = whd_buffer_release(whd_driver, buffer, WHD_NETWORK_RX);
+        if (result != WHD_SUCCESS)
+            WPRINT_WHD_ERROR( ("buffer release failed in %s at %d \n", __func__, __LINE__) );
+        return;
+    }
     ifp = whd_driver->iflist[bssid_index];
 
     /* Send packet to bottom of network stack */
@@ -786,7 +795,8 @@ void whd_process_bdc_event(whd_driver_t whd_driver, whd_buffer_t buffer, uint16_
             for (j = 0; cdc_bdc_info->whd_event_list[i].events[j] != WLC_E_NONE; ++j)
             {
                 if ( (cdc_bdc_info->whd_event_list[i].events[j] == whd_event->event_type) &&
-                     (cdc_bdc_info->whd_event_list[i].ifidx == whd_event->ifidx) )
+                     (cdc_bdc_info->whd_event_list[i].ifidx == whd_event->ifidx) &&
+                     (whd_event->bsscfgidx < WHD_INTERFACE_MAX) )
                 {
                     /* Correct event type has been found - call the handler function and exit loop */
                     cdc_bdc_info->whd_event_list[i].handler_user_data =

@@ -48,6 +48,7 @@ extern "C"
 #include "stdio.h"
 #include "string.h"
 #include "cyabs_rtos.h"
+#include "cyhal_system.h"
 
 #if defined(HAL_SD_MODULE_ENABLED)
 
@@ -67,7 +68,7 @@ extern "C"
 #define SDMMC_R5_COM_CRC_ERROR                  ((uint32_t)0x00008000U)
 #define SDMMC_R5_ILLEGAL_COMMAND                ((uint32_t)0x00004000U)
 #define SDMMC_R5_IO_CURRENT_STATE               ((uint32_t)0x00003000U)
-#define SDMMC_R5_ERROR                          ((uint32_t)0x00000400U)
+#define SDMMC_R5_ERROR                          ((uint32_t)0x00000800U)
 #define SDMMC_R5_FUNCTION_NUMBER                ((uint32_t)0x00000200U)
 #define SDMMC_R5_OUT_OF_RANGE                   ((uint32_t)0x00000100U)
 #define SDMMC_R5_ERRORBITS                      (SDMMC_R5_COM_CRC_ERROR   | \
@@ -112,6 +113,15 @@ extern "C"
                                | SDMMC_STA_DCRCFAIL | SDMMC_STA_CTIMEOUT | SDMMC_STA_DTIMEOUT \
                                | SDMMC_STA_TXUNDERR | SDMMC_STA_RXOVERR)
 
+/* Interrupt sources unmasked only while a CMD53 is in flight */
+#define _CYHAL_SDIO_BULK_IT_MASK (SDMMC_IT_CCRCFAIL | SDMMC_IT_CTIMEOUT | SDMMC_IT_DCRCFAIL | \
+                                  SDMMC_IT_DTIMEOUT | SDMMC_IT_RXOVERR | SDMMC_IT_TXUNDERR | \
+                                  SDMMC_IT_DATAEND)
+
+/* mradio: a read DMAs whole 64-byte blocks, so a buffer that is not a multiple of 64 overruns */
+_Static_assert(((_CYHAL_SDIO_DMA_BUFFER_SIZE * 4u) % _CYHAL_SDIO_DATA_BLOCK_SIZE_64B) == 0u,
+               "_CYHAL_SDIO_DMA_BUFFER_SIZE must be a multiple of 64 bytes");
+
 
 //#define CYHAL_SDIO_DEBUG
 
@@ -127,6 +137,8 @@ extern "C"
 
 static SD_HandleTypeDef* _cyhal_sdio_handle = NULL;
 static cy_semaphore_t    sdio_transfer_sema;
+/* mradio: the ISR touches command and data flags only while set, so polled CMD52s keep theirs */
+static volatile bool     _cyhal_sdio_bulk_active = false;
 
 /***************************************************************************************************
  *      Private functions
@@ -148,6 +160,7 @@ static void _stm32_sdio_enable_irq(const SD_TypeDef* instance, uint32_t priority
 static void _stm32_sdio_enable_hw_block(cyhal_sdio_t* obj);
 static void _stm32_sdio_disable_hw_block(const cyhal_sdio_t* obj);
 static uint32_t _stm32_safe_divide(uint32_t num, uint32_t denom);
+static void _stm32_sdio_update_mask(SDMMC_TypeDef* sdmmc, uint32_t set_bits, uint32_t clear_bits);
 
 
 /***************************************************************************************************
@@ -412,11 +425,20 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
                                     (direction == CYHAL_SDIO_XFER_TYPE_READ));
         assert_param(!use_temp_dma_buffer || (length <= sizeof(_temp_dma_buffer)));
 
-        obj->hsd->ErrorCode = HAL_SD_ERROR_NONE;
         obj->hsd->State     = HAL_SD_STATE_BUSY;
+
+        /* mradio: a replayed CMD53 on the F2 FIFO reads the next bytes and reports success */
+        if (arg.cmd53.function_number == 2u)
+        {
+            retry_cycle = 1u;
+        }
 
         do
         {
+            obj->hsd->ErrorCode = HAL_SD_ERROR_NONE;
+            /* Drop a give left over from an attempt that timed out */
+            (void)cy_rtos_get_semaphore(&sdio_transfer_sema, 0u, false);
+
             /* Initialize data control register */
             obj->hsd->Instance->DCTRL = 0u;
 
@@ -451,9 +473,9 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
                 }
                 else
                 {
-                    /* Cache-Invalidate the output from DMA */
+                    /* mradio: exactly the DMA length, since one line more invalidates the next variable */
                     SCB_InvalidateDCache_by_Addr((uint32_t*)p_dma_buffer,
-                                                 length + __SCB_DCACHE_LINE_SIZE);
+                                                 (int32_t)(block_size * number_of_blocks));
                 }
             }
             #endif /* if defined(_CYHAL_DCACHE_MAINTENANCE) */
@@ -498,18 +520,17 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
 
             __SDMMC_CMDTRANS_ENABLE(obj->hsd->Instance);
 
+            _cyhal_sdio_bulk_active = true;
+            _stm32_sdio_update_mask(obj->hsd->Instance, _CYHAL_SDIO_BULK_IT_MASK, 0u);
+
             /* Call CMD53 (CYHAL_SDIO_CMD_IO_RW_EXTENDED) */
             (void)cyhal_sdio_send_cmd(obj, direction, CYHAL_SDIO_CMD_IO_RW_EXTENDED,
                                       arg.value, NULL);
 
-            /* Enable interrupt */
-            obj->hsd->Instance->MASK |= SDMMC_IT_DCRCFAIL | SDMMC_IT_DTIMEOUT | \
-                                        SDMMC_IT_RXOVERR | SDMMC_IT_TXUNDERR |
-                                        SDMMC_IT_DATAEND | SDMMC_ICR_SDIOITC;
-
             /* Wait for transfer complete */
             result = cy_rtos_get_semaphore(&sdio_transfer_sema, _CYHAL_SDIO_TRANSFER_SEMA_TIMEOUT,
                                            false);
+            _cyhal_sdio_bulk_active = false;
             if (result != CY_RSLT_SUCCESS)
             {
                 _CYHAL_SDIO_LOG("ERROR: cyhal_sdio_bulk_transfer: timeout \n");
@@ -517,7 +538,9 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
             }
             else
             {
-                if ((obj->hsd->Instance->STA & SDMMC_ERROR_MASK) != 0)
+                /* mradio: the ISR clears the flags it handles, so its record is what holds the error */
+                if (((obj->hsd->Instance->STA & SDMMC_ERROR_MASK) != 0) ||
+                    (obj->hsd->ErrorCode != HAL_SD_ERROR_NONE))
                 {
                     _CYHAL_SDIO_LOG("ERROR: cyhal_sdio_bulk_transfer: detect error flag "
                                     "in SDMMC status register: %x \n", obj->hsd->Instance->STA);
@@ -546,7 +569,7 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
                      (result == CY_RSLT_SUCCESS));
 
             /* Set SDIO to init state */
-            __HAL_SD_DISABLE_IT(obj->hsd, SDMMC_IT_IDMABTC);
+            _stm32_sdio_update_mask(obj->hsd->Instance, 0u, _CYHAL_SDIO_BULK_IT_MASK | SDMMC_IT_IDMABTC);
             __SDMMC_CMDTRANS_DISABLE(obj->hsd->Instance);
 
             obj->hsd->Instance->DLEN     = 0;
@@ -556,7 +579,7 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
             obj->hsd->Instance->DCTRL   |= SDMMC_DCTRL_FIFORST;
 
             /* Clear all the static flags */
-            __HAL_SD_CLEAR_FLAG(obj->hsd, SDMMC_STATIC_DATA_FLAGS);
+            __HAL_SD_CLEAR_FLAG(obj->hsd, SDMMC_STATIC_DATA_FLAGS | SDMMC_STATIC_CMD_FLAGS);
 
             retry_cycle--;
         } while (retry_cycle && (result != CY_RSLT_SUCCESS));
@@ -567,9 +590,8 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
             #if defined(_CYHAL_DCACHE_MAINTENANCE)
             if (SCB->CCR & SCB_CCR_DC_Msk)
             {
-                SCB_CleanInvalidateDCache_by_Addr(
-                    (uint32_t*)((uint32_t)_temp_dma_buffer & ~(__SCB_DCACHE_LINE_SIZE - 1U)),
-                    length + __SCB_DCACHE_LINE_SIZE);
+                SCB_CleanInvalidateDCache_by_Addr((uint32_t*)_temp_dma_buffer,
+                                                  (int32_t)(block_size * number_of_blocks));
             }
             #endif /* if defined(_CYHAL_DCACHE_MAINTENANCE) */
 
@@ -578,12 +600,6 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
 
         /* Set the SD state to ready to be able to start again the process */
         _cyhal_sdio_handle->State = HAL_SD_STATE_READY;
-
-        /* This interrupt is disabled in interrupt handler so need to enable it here */
-        if (0U != ((uint32_t)CYHAL_SDIO_CARD_INTERRUPT & obj->irq))
-        {
-            __HAL_SD_ENABLE_IT(obj->hsd, SDMMC_IT_SDIOIT);
-        }
     }
     else
     {
@@ -620,12 +636,12 @@ void cyhal_sdio_enable_event(cyhal_sdio_t* obj, cyhal_sdio_event_t event, uint8_
     (void)intr_priority;
     if (enable)
     {
-        __HAL_SD_ENABLE_IT(obj->hsd, SDMMC_IT_SDIOIT);
         obj->irq |= (uint32_t)event;
+        _stm32_sdio_update_mask(obj->hsd->Instance, SDMMC_IT_SDIOIT, 0u);
     }
     else
     {
-        __HAL_SD_DISABLE_IT(obj->hsd, SDMMC_IT_SDIOIT);
+        _stm32_sdio_update_mask(obj->hsd->Instance, 0u, SDMMC_IT_SDIOIT);
         obj->irq &= ~(uint32_t)event;
     }
 }
@@ -651,57 +667,62 @@ cy_rslt_t cyhal_sdio_set_io_voltage(cyhal_sdio_t* obj, cyhal_gpio_t io_volt_sel,
  **************************************************************************************************/
 void stm32_cyhal_sdio_irq_handler(void)
 {
-    uint32_t sta_reg = _cyhal_sdio_handle->Instance->STA;
-    cyhal_sdio_t* obj = (cyhal_sdio_t*)_cyhal_sdio_handle->Context;
-
-    if ((_cyhal_sdio_handle != NULL) &&
-        (__HAL_SD_GET_FLAG(_cyhal_sdio_handle, SDMMC_STA_SDIOIT) != RESET))
+    if (_cyhal_sdio_handle == NULL)
     {
-        ((cyhal_sdio_event_callback_t)obj->callback)(obj->callback_arg,
-                                                     CYHAL_SDIO_CARD_INTERRUPT);
-
-        /* Clear the interrupt */
-        __HAL_SD_CLEAR_FLAG(_cyhal_sdio_handle, SDMMC_FLAG_SDIOIT);
-
-        /* Mask interrupt, to be unmasked later by Tx Path */
-        __HAL_SD_DISABLE_IT(_cyhal_sdio_handle, SDMMC_IT_SDIOIT);
-
-        /* Set IRQ Flag which will be used for setting IRQ MASK back */
-        obj->irq |= (uint32_t)CYHAL_SDIO_CARD_INTERRUPT;
+        return;
     }
 
-    /* mradio: timeouts added, since an unhandled DTIMEOUT stays set and re-enters this ISR forever */
-    if ((sta_reg & (SDMMC_STA_CCRCFAIL | SDMMC_STA_DCRCFAIL |
-                    SDMMC_STA_TXUNDERR | SDMMC_STA_RXOVERR |
-                    SDMMC_STA_CTIMEOUT | SDMMC_STA_DTIMEOUT)) != 0)
+    SDMMC_TypeDef* sdmmc   = _cyhal_sdio_handle->Instance;
+    cyhal_sdio_t*  obj     = (cyhal_sdio_t*)_cyhal_sdio_handle->Context;
+    uint32_t       sta_reg = sdmmc->STA;
+
+    if (((sta_reg & SDMMC_STA_SDIOIT) != 0u) && ((sdmmc->MASK & SDMMC_IT_SDIOIT) != 0u))
     {
-        _cyhal_sdio_handle->ErrorCode = sta_reg;
-        _cyhal_sdio_handle->Instance->ICR = (uint32_t)0xffffffffu;
+        /* mradio: stays masked until WHD re-arms it before sleeping, since the card holds it until acked */
+        sdmmc->MASK &= ~SDMMC_IT_SDIOIT;
+        sdmmc->ICR   = SDMMC_FLAG_SDIOIT;
+        if ((obj != NULL) && (obj->callback != NULL))
+        {
+            ((cyhal_sdio_event_callback_t)obj->callback)(obj->callback_arg,
+                                                         CYHAL_SDIO_CARD_INTERRUPT);
+        }
+    }
+
+    if (!_cyhal_sdio_bulk_active)
+    {
+        /* Data flags can still land between the give below and the thread masking them */
+        sdmmc->ICR = sta_reg & (SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT | SDMMC_STA_TXUNDERR |
+                                SDMMC_STA_RXOVERR | SDMMC_STA_DATAEND);
+        return;
+    }
+
+    bool transfer_done = false;
+    if ((sta_reg & SDMMC_ERROR_MASK) != 0u)
+    {
+        _cyhal_sdio_handle->ErrorCode = sta_reg & SDMMC_ERROR_MASK;
+        sdmmc->ICR    = sta_reg & SDMMC_ERROR_MASK;
+        transfer_done = true;
+    }
+    else if (((sta_reg & SDMMC_STA_CMDREND) != 0u) && ((sdmmc->RESP1 & SDMMC_R5_ERROR) != 0u))
+    {
+        _cyhal_sdio_handle->ErrorCode = SDMMC_ERROR_GENERAL_UNKNOWN_ERR;
+        sdmmc->ICR    = SDMMC_STA_CMDREND;
+        transfer_done = true;
+    }
+    else if ((sta_reg & SDMMC_STA_DATAEND) != 0u)
+    {
+        sdmmc->ICR      = SDMMC_STA_DATAEND;
+        sdmmc->DLEN     = 0;
+        sdmmc->DCTRL    = SDMMC_DCTRL_SDIOEN;
+        sdmmc->IDMACTRL = SDMMC_DISABLE_IDMA;
+        sdmmc->CMD      = 0;
+        transfer_done   = true;
+    }
+
+    if (transfer_done)
+    {
+        _cyhal_sdio_bulk_active = false;
         (void)cy_rtos_set_semaphore(&sdio_transfer_sema, true);
-    }
-    else
-    {
-        if ((sta_reg & (SDMMC_STA_CMDREND | SDMMC_STA_CMDSENT)) != 0)
-        {
-            if ((_cyhal_sdio_handle->Instance->RESP1 & 0x800) != 0)
-            {
-                _cyhal_sdio_handle->ErrorCode = sta_reg;
-                (void)cy_rtos_set_semaphore(&sdio_transfer_sema, true);
-            }
-
-            /* Clear all command/response interrupts */
-            _cyhal_sdio_handle->Instance->ICR = (SDMMC_STA_CMDREND | SDMMC_STA_CMDSENT);
-        }
-
-        if (sta_reg & SDMMC_STA_DATAEND)
-        {
-            _cyhal_sdio_handle->Instance->ICR      = SDMMC_STA_DATAEND;
-            _cyhal_sdio_handle->Instance->DLEN     = 0;
-            _cyhal_sdio_handle->Instance->DCTRL    = SDMMC_DCTRL_SDIOEN;
-            _cyhal_sdio_handle->Instance->IDMACTRL = SDMMC_DISABLE_IDMA;
-            _cyhal_sdio_handle->Instance->CMD      = 0;
-            (void)cy_rtos_set_semaphore(&sdio_transfer_sema, true);
-        }
     }
 }
 
@@ -709,6 +730,18 @@ void stm32_cyhal_sdio_irq_handler(void)
 /***************************************************************************************************
  * Private Functions
  **************************************************************************************************/
+
+/***************************************************************************************************
+ * _stm32_sdio_update_mask
+ **************************************************************************************************/
+static void _stm32_sdio_update_mask(SDMMC_TypeDef* sdmmc, uint32_t set_bits, uint32_t clear_bits)
+{
+    /* The ISR clears SDIOIT in MASK, so a thread read-modify-write must not interleave with it */
+    uint32_t saved_state = cyhal_system_critical_section_enter();
+    sdmmc->MASK = (sdmmc->MASK & ~clear_bits) | set_bits;
+    cyhal_system_critical_section_exit(saved_state);
+}
+
 
 /***************************************************************************************************
  * _stm32_safe_divide

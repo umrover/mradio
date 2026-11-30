@@ -137,9 +137,8 @@ whd_result_t cy_buffer_set_size(whd_buffer_t buffer, uint16_t size)
     CY_ASSERT(buffer != NULL);
     struct pbuf* pbuffer = (struct pbuf*)buffer;
 
-    if (size > ((uint16_t)WHD_LINK_MTU +
-                LWIP_MEM_ALIGN_SIZE(LWIP_MEM_ALIGN_SIZE(sizeof(struct pbuf))) +
-                LWIP_MEM_ALIGN_SIZE(size)))
+    /* mradio: a pbuf does not record its capacity, so only shrinking one unchained pbuf is safe */
+    if ((pbuffer->next != NULL) || (size > pbuffer->len))
     {
         return WHD_BUFFER_SIZE_SET_ERROR;
     }

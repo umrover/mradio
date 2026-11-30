@@ -270,6 +270,9 @@ whd_result_t whd_bus_sdio_wait_for_wlan_event(whd_driver_t whd_driver, cy_semaph
 
     REFERENCE_DEBUG_ONLY_VARIABLE(result);
 
+    /* mradio: the HAL ISR masks the card interrupt until here, so a still-pending one wakes us at once */
+    (void)whd_bus_sdio_irq_enable(whd_driver, WHD_TRUE);
+
     delayed_release_timeout_ms = whd_bus_handle_delayed_release(whd_driver);
     if (delayed_release_timeout_ms != 0)
     {
@@ -1088,6 +1091,7 @@ whd_result_t whd_bus_sdio_cmd53(whd_driver_t whd_driver, whd_bus_transfer_direct
         if (NULL == local_buffer)
         {
             WPRINT_WHD_ERROR( ("%s:%d whd_mem_malloc failed\n", __func__, __LINE__) );
+            result = WHD_MALLOC_FAILURE;
             goto done;
         }
         aligned_local_buffer = (uint8_t*)((size_t)local_buffer + ((size_t)32 - ((size_t)local_buffer & 0x1F)));
