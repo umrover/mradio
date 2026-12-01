@@ -152,8 +152,14 @@
         <h3>Wifi 2.4 GHz Settings</h3>
 
         <form data-section="wifi_2_4">
-          <p>channel <input name="channel" type="number" required /></p>
-          <p>bw_mhz <input name="bw_mhz" type="number" required /></p>
+          <p>channel <select name="channel" data-options="1 2 3 4 5 6 7 8 9 10 11"></select></p>
+          <p>
+            bw_mhz
+            <select name="bw_mhz">
+              <option>20</option>
+              <option>40</option>
+            </select>
+          </p>
           <p>tx_power_dbm <input name="tx_power_dbm" type="number" required /></p>
           <button>Apply</button><output></output>
         </form>
@@ -161,8 +167,21 @@
         <h3>Wifi 5 GHz Settings</h3>
 
         <form data-section="wifi_5">
-          <p>channel <input name="channel" type="number" required /></p>
-          <p>bw_mhz <input name="bw_mhz" type="number" required /></p>
+          <p>
+            channel
+            <select
+              name="channel"
+              data-options="36 40 44 48 52 56 60 64 100 104 108 112 116 120 124 128 132 136 140 144 149 153 157 161 165"
+            ></select>
+          </p>
+          <p>
+            bw_mhz
+            <select name="bw_mhz">
+              <option>20</option>
+              <option>40</option>
+              <option>80</option>
+            </select>
+          </p>
           <p>tx_power_dbm <input name="tx_power_dbm" type="number" required /></p>
           <button>Apply</button><output></output>
         </form>
@@ -174,6 +193,8 @@
 
     <script>
       const configForms = document.querySelectorAll("form[data-section]");
+      for (const select of document.querySelectorAll("select[data-options]"))
+        for (const value of select.dataset.options.split(" ")) select.add(new Option(value));
       const statusSection = document.getElementById("status");
       const statusOutputs = statusSection.querySelectorAll("h2 output");
       const linkNames = ["halow", "wifi_2_4", "wifi_5"];
@@ -264,6 +285,7 @@
           else if (
             field.type === "number" ||
             field.name === "mcs" ||
+            field.name === "channel" ||
             field.name === "bw_mhz"
           )
             values[field.name] = Number(field.value);
