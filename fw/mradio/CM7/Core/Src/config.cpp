@@ -7,6 +7,9 @@
 #include <initializer_list>
 #include <utility>
 
+#include "cmsis_os2.h"
+#include "link_status.hpp"
+#include "mutex_lock.hpp"
 #include "storage.hpp"
 
 namespace mrover::config {
@@ -21,17 +24,30 @@ constexpr std::int32_t TX_POWER_MAX_DBM = 30;
 constexpr std::int32_t UNII_1_2_TX_POWER_MAX_DBM = 24;
 constexpr std::int32_t LAST_UNII_2_CHANNEL = 144;
 
+constexpr std::string_view DEFAULT_PASSPHRASE = "12345678";
+
+constexpr std::uint32_t ipv4(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t d) {
+    return (a << 24) | (b << 16) | (c << 8) | d;
+}
+
+constexpr Role FACTORY_ROLE = HALOW_DEFAULT_ROLE_AP != 0 ? Role::base : Role::rover;
 const Config DEFAULT_CONFIG{
-    .role = Role::base,
-    .net = {},
+    .role = FACTORY_ROLE,
+    .net = {.ip = ipv4(192, 168, 1, FACTORY_ROLE == Role::base ? 10 : 11),
+            .mask = ipv4(255, 255, 255, 0)},
     .passphrase_set = false,
-    .halow = {.sub_band = SubBand::mid, .bw_mhz = 8, .tx_power_dbm = 20, .mcs = std::nullopt},
+    .halow = {.sub_band = static_cast<SubBand>(HALOW_SUB_BAND_INDEX),
+              .bw_mhz = HALOW_BW_MHZ,
+              .tx_power_dbm = HALOW_TX_POWER_DBM != 0 ? HALOW_TX_POWER_DBM : TX_POWER_MAX_DBM,
+              .mcs = std::nullopt},
     .wifi_2_4 = {.channel = 6, .bw_mhz = 20, .tx_power_dbm = 20},
     .wifi_5 = {.channel = 149, .bw_mhz = 80, .tx_power_dbm = 20},
 };
+// only the control task writes these, and it reads them without the lock
 Config current_config = DEFAULT_CONFIG;
 std::string current_passphrase;
-Role booted_role = Role::base;
+osMutexId_t current_mutex = nullptr;
+Role booted_role = FACTORY_ROLE;
 
 std::string field_path(std::string_view parent, std::string_view key) {
     std::string path{parent};
@@ -328,12 +344,10 @@ std::optional<ApiError> validate_wifi(std::string_view section, const Wifi &wifi
 
 bool other_link_up(Link retuned_link) {
     const auto links = {Link::halow, Link::wifi_2_4, Link::wifi_5};
-    return std::any_of(links.begin(), links.end(),
-                       [retuned_link](Link link) { return link != retuned_link && link_up(link); });
+    return std::any_of(links.begin(), links.end(), [retuned_link](Link link) {
+        return link != retuned_link && link_status::snapshot(link).up;
+    });
 }
-
-// TODO: not implemented
-bool peer_reachable() { return false; }
 
 // parses body and checks every changed field, without the link rules that only apply at runtime
 std::optional<ApiError> read_valid_patch(std::string_view body, const Config &previous,
@@ -394,12 +408,46 @@ std::optional<ApiError> read_valid_patch(std::string_view body, const Config &pr
     return std::nullopt;
 }
 
-void commit(Config candidate, std::optional<std::string> new_passphrase) {
+void make_current(Config candidate, std::optional<std::string> new_passphrase) {
+    const MutexLock lock{current_mutex};
     if (new_passphrase) {
         current_passphrase = std::move(*new_passphrase);
         candidate.passphrase_set = true;
     }
     current_config = candidate;
+}
+
+void find_retuned_link(Change &change, const Config &previous) {
+    const Config &candidate = change.config;
+    if (retuned(candidate.halow, previous.halow)) {
+        change.retuned_link = Link::halow;
+        change.retuned_field = retuned_field(candidate.halow, previous.halow);
+    }
+    else if (retuned(candidate.wifi_2_4, previous.wifi_2_4)) {
+        change.retuned_link = Link::wifi_2_4;
+        change.retuned_field = retuned_field("wifi_2_4", candidate.wifi_2_4, previous.wifi_2_4);
+    }
+    else if (retuned(candidate.wifi_5, previous.wifi_5)) {
+        change.retuned_link = Link::wifi_5;
+        change.retuned_field = retuned_field("wifi_5", candidate.wifi_5, previous.wifi_5);
+    }
+}
+
+void write_tuning(ArduinoJson::JsonDocument &document, const Config &config, Link link) {
+    switch (link) {
+    case Link::halow:
+        document["halow"]["sub_band"] = sub_band_name(config.halow.sub_band);
+        document["halow"]["bw_mhz"] = config.halow.bw_mhz;
+        break;
+    case Link::wifi_2_4:
+        document["wifi_2_4"]["channel"] = config.wifi_2_4.channel;
+        document["wifi_2_4"]["bw_mhz"] = config.wifi_2_4.bw_mhz;
+        break;
+    case Link::wifi_5:
+        document["wifi_5"]["channel"] = config.wifi_5.channel;
+        document["wifi_5"]["bw_mhz"] = config.wifi_5.bw_mhz;
+        break;
+    }
 }
 
 // the API never returns the passphrase, and a patch cannot set the read only passphrase_set
@@ -425,67 +473,99 @@ ApiError make_error(int status, std::string_view code, std::string_view field,
                     .reason = std::string{reason}};
 }
 
-void init(Net boot_net) {
-    current_config = DEFAULT_CONFIG;
-    current_config.net = boot_net;
-    current_passphrase.clear();
+void init() {
+    current_mutex = osMutexNew(nullptr);
     if (const auto stored = storage::load()) {
-        Config candidate;
-        std::optional<std::string> passphrase;
-        const auto error = read_valid_patch(*stored, current_config, candidate, passphrase);
-        if (!error) {
-            commit(std::move(candidate), std::move(passphrase));
+        Change change;
+        if (const auto error =
+                read_valid_patch(*stored, current_config, change.config, change.new_passphrase)) {
+            std::printf("config: saved config rejected at %s, using defaults\n",
+                        error->field.c_str());
+        }
+        else {
+            make_current(std::move(change.config), std::move(change.new_passphrase));
         }
     }
     booted_role = current_config.role;
 }
 
-const Config &current() { return current_config; }
+Config current() {
+    const MutexLock lock{current_mutex};
+    return current_config;
+}
 
 Role boot_role() { return booted_role; }
 
-std::optional<ApiError> apply_patch(std::string_view body) {
+std::string passphrase() {
+    const MutexLock lock{current_mutex};
+    return current_passphrase.empty() ? std::string{DEFAULT_PASSPHRASE} : current_passphrase;
+}
+
+std::optional<ApiError> plan_patch(std::string_view body, Change &change) {
     const Config &previous = current_config;
-    Config candidate;
-    std::optional<std::string> new_passphrase;
-    if (auto error = read_valid_patch(body, previous, candidate, new_passphrase)) {
+    if (auto error = read_valid_patch(body, previous, change.config, change.new_passphrase)) {
         return error;
     }
-    const bool passphrase_changed = new_passphrase.has_value();
-
-    const bool halow_retuned = retuned(candidate.halow, previous.halow);
-    const bool wifi_2_4_retuned = retuned(candidate.wifi_2_4, previous.wifi_2_4);
-    const bool wifi_5_retuned = retuned(candidate.wifi_5, previous.wifi_5);
-    if (int{halow_retuned} + int{wifi_2_4_retuned} + int{wifi_5_retuned} > 1) {
+    const int retuned_count = int{retuned(change.config.halow, previous.halow)} +
+                              int{retuned(change.config.wifi_2_4, previous.wifi_2_4)} +
+                              int{retuned(change.config.wifi_5, previous.wifi_5)};
+    if (retuned_count > 1) {
         return make_error(400, "multiple_links_changed", "", "retune one link at a time");
     }
-    std::optional<Link> retuned_link;
-    std::string retuned_path;
-    if (halow_retuned) {
-        retuned_link = Link::halow;
-        retuned_path = retuned_field(candidate.halow, previous.halow);
+    find_retuned_link(change, previous);
+    if (change.retuned_link && !other_link_up(*change.retuned_link)) {
+        return make_error(409, "other_link_down", change.retuned_field, "no other link is up");
     }
-    else if (wifi_2_4_retuned) {
-        retuned_link = Link::wifi_2_4;
-        retuned_path = retuned_field("wifi_2_4", candidate.wifi_2_4, previous.wifi_2_4);
-    }
-    else if (wifi_5_retuned) {
-        retuned_link = Link::wifi_5;
-        retuned_path = retuned_field("wifi_5", candidate.wifi_5, previous.wifi_5);
-    }
-    if (retuned_link && !other_link_up(*retuned_link)) {
-        return make_error(409, "other_link_down", retuned_path, "no other link is up");
-    }
-    if ((retuned_link || passphrase_changed) && !peer_reachable()) {
-        return make_error(502, "peer_unreachable", retuned_link ? retuned_path : "link.passphrase",
-                          "no peer protocol yet");
-    }
-
-    if (!storage::save(stored_json(candidate, new_passphrase.value_or(current_passphrase)))) {
-        return make_error(500, "internal", "", "config not saved to flash");
-    }
-    commit(std::move(candidate), std::move(new_passphrase));
     return std::nullopt;
+}
+
+std::optional<ApiError> plan_peer_patch(std::string_view body, Change &change) {
+    if (auto error = read_valid_patch(body, current_config, change.config, change.new_passphrase)) {
+        return error;
+    }
+    find_retuned_link(change, current_config);
+    return std::nullopt;
+}
+
+std::string peer_patch(const Change &change) {
+    ArduinoJson::JsonDocument document;
+    if (change.new_passphrase) {
+        document["link"]["passphrase"] = *change.new_passphrase;
+    }
+    if (change.retuned_link) {
+        write_tuning(document, change.config, *change.retuned_link);
+    }
+    std::string json;
+    serializeJson(document, json);
+    return json;
+}
+
+std::string shared_patch() {
+    Config config;
+    std::string set_passphrase;
+    {
+        const MutexLock lock{current_mutex};
+        config = current_config;
+        set_passphrase = current_passphrase;
+    }
+    ArduinoJson::JsonDocument document;
+    if (!set_passphrase.empty()) {
+        document["link"]["passphrase"] = set_passphrase;
+    }
+    for (const Link link : {Link::halow, Link::wifi_2_4, Link::wifi_5}) {
+        write_tuning(document, config, link);
+    }
+    std::string json;
+    serializeJson(document, json);
+    return json;
+}
+
+bool commit(Change change) {
+    if (!storage::save(stored_json(change.config, change.new_passphrase.value_or(current_passphrase)))) {
+        return false;
+    }
+    make_current(std::move(change.config), std::move(change.new_passphrase));
+    return true;
 }
 
 std::optional<std::uint32_t> parse_ipv4(std::string_view text) {

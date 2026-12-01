@@ -1,13 +1,17 @@
 #include "wifi_radio.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
+#include <iterator>
 
 #include "c_string.hpp"
 #include "config.hpp"
 #include "lwip/def.h"
 #include "lwip/netif.h"
-#include "lwip/tcpip.h"
+#include "mutex_lock.hpp"
 #include "stm32h7xx_hal.h"
+#include "tcpip_lock.hpp"
 #include "whd_types.h"
 #include "whd_wifi_api.h"
 #include "wifi_bt_if.h"
@@ -18,6 +22,8 @@ extern SD_HandleTypeDef hsd1;
 void stm32_cyhal_sdio_irq_handler(void);
 // defined in cy_wcm.c but missing from its public header
 cy_rslt_t cy_wcm_get_whd_interface(cy_wcm_interface_t interface_type, whd_interface_t *whd_iface);
+// public in WHD but declared in its internal header
+whd_result_t whd_wifi_set_iovar_value(whd_interface_t ifp, const char *iovar, uint32_t value);
 }
 
 static_assert(PBUF_LINK_ENCAPSULATION_HLEN >= WHD_LINK_HEADER,
@@ -28,6 +34,9 @@ namespace mrover {
 namespace {
 
 constexpr uint32_t JOIN_RETRY_MS = 1000;
+constexpr uint8_t MAX_AP_CLIENTS = 8;
+// about a second of beacons, so a station hears the move even if it misses a few
+constexpr uint8_t CHANNEL_SWITCH_BEACONS = 10;
 
 constexpr osThreadAttr_t JOIN_TASK_ATTRIBUTES = {
     .name = "wifi_join",
@@ -61,18 +70,35 @@ cy_wcm_wifi_band_t to_wcm_band(WifiRadio::Band band) {
     return band == WifiRadio::Band::ghz2_4 ? CY_WCM_WIFI_BAND_2_4GHZ : CY_WCM_WIFI_BAND_5GHZ;
 }
 
+// the control channel goes in the low byte, then the width and which 20 MHz slice it is
+uint16_t chanspec_5ghz(const WifiRadio::Tuning &tuning) {
+    constexpr uint16_t BAND_5GHZ = 0xC000;
+    constexpr uint16_t BW_20 = 0x1000;
+    constexpr uint16_t BW_40 = 0x1800;
+    constexpr uint16_t BW_80 = 0x2000;
+    constexpr uint8_t SIDEBAND_SHIFT = 8;
+    if (tuning.bw_mhz == 20) {
+        return BAND_5GHZ | BW_20 | tuning.channel;
+    }
+    const unsigned first_channel = tuning.channel >= 149 ? 149 : 36;
+    const unsigned slices = tuning.bw_mhz / 20U;
+    const unsigned slice = ((tuning.channel - first_channel) / 4U) % slices;
+    const unsigned lowest_channel = tuning.channel - 4U * slice;
+    const unsigned center_channel = lowest_channel + 2U * (slices - 1U);
+    const uint16_t width = tuning.bw_mhz == 40 ? BW_40 : BW_80;
+    return static_cast<uint16_t>(BAND_5GHZ | width | (slice << SIDEBAND_SHIFT) | center_channel);
+}
+
 // cy_network_mw_core makes each new Wi-Fi netif the default, which would pull HaLow's route
 class DefaultNetifKeeper {
 public:
     DefaultNetifKeeper() {
-        LOCK_TCPIP_CORE();
+        const TcpipCoreLock lock;
         m_saved = netif_default;
-        UNLOCK_TCPIP_CORE();
     }
     ~DefaultNetifKeeper() {
-        LOCK_TCPIP_CORE();
+        const TcpipCoreLock lock;
         netif_set_default(m_saved);
-        UNLOCK_TCPIP_CORE();
     }
     DefaultNetifKeeper(const DefaultNetifKeeper &) = delete;
     DefaultNetifKeeper &operator=(const DefaultNetifKeeper &) = delete;
@@ -88,6 +114,11 @@ bool WifiRadio::init(const Config &config) {
     if (instance != nullptr || !begin_init(base.role)) {
         return false;
     }
+    m_band = config.band;
+    m_channel = config.tuning.channel;
+    m_bw_mhz = config.tuning.bw_mhz;
+    m_tx_power_dbm = config.tx_power_dbm;
+    m_local_ip = base.local_ip;
 
     cy_wcm_ap_credentials_t credentials{};
     credentials.security = CY_WCM_SECURITY_WPA2_AES_PSK;
@@ -101,13 +132,18 @@ bool WifiRadio::init(const Config &config) {
         return false;
     }
     m_ip_settings = {.ip_address = *local, .gateway = *gateway, .netmask = *netmask};
+    m_wcm_mutex = osMutexNew(nullptr);
+    if (m_wcm_mutex == nullptr) {
+        std::printf("wifi: mutex create failed\n");
+        return false;
+    }
 
     hsd1.Instance = SDMMC1;
     if (!succeeded(stm32_cypal_wifi_sdio_init(&hsd1), "sdio init")) {
         return false;
     }
     cy_wcm_config_t wcm_config{};
-    wcm_config.interface = is_ap() ? CY_WCM_INTERFACE_TYPE_AP : CY_WCM_INTERFACE_TYPE_STA;
+    wcm_config.interface = interface_type();
     if (!succeeded(cy_wcm_init(&wcm_config), "init")) {
         return false;
     }
@@ -126,39 +162,135 @@ bool WifiRadio::init(const Config &config) {
     }
 
     m_connect_params.ap_credentials = credentials;
-    m_connect_params.band = to_wcm_band(config.band);
+    m_connect_params.band = to_wcm_band(m_band);
     m_connect_params.static_ip_settings = &m_ip_settings;
-    if (!start(config)) {
-        return false;
+    const char *const band_name = m_band == Band::ghz5 ? "5 GHz" : "2.4 GHz";
+    const int ip_len = static_cast<int>(m_local_ip.size());
+    if (is_ap()) {
+        if (!start_ap()) {
+            return false;
+        }
+    }
+    else {
+        if (!apply_tx_power()) {
+            return false;
+        }
+        if (osThreadNew(join_task, this, &JOIN_TASK_ATTRIBUTES) == nullptr) {
+            std::printf("wifi: join task create failed\n");
+            return false;
+        }
+        std::printf("wifi: sta %.*s joining on %s\n", ip_len, m_local_ip.data(), band_name);
     }
     finish_init();
     return true;
 }
 
-bool WifiRadio::start(const Config &config) {
-    const char *const band_name = config.band == Band::ghz5 ? "5 GHz" : "2.4 GHz";
-    const int ip_len = static_cast<int>(config.base.local_ip.size());
+bool WifiRadio::retune(const Tuning &tuning) {
+    if (!is_on()) {
+        return false;
+    }
+    const bool width_changed = tuning.bw_mhz != m_bw_mhz;
+    m_channel = tuning.channel;
+    m_bw_mhz = tuning.bw_mhz;
     if (!is_ap()) {
-        if (osThreadNew(join_task, this, &JOIN_TASK_ATTRIBUTES) == nullptr) {
-            std::printf("wifi: join task create failed\n");
-            return false;
-        }
-        std::printf("wifi: sta %.*s joining on %s\n", ip_len, config.base.local_ip.data(),
-                    band_name);
         return true;
     }
+    // an announced width change stalls a station's firmware, so the AP restarts instead
+    if (width_changed) {
+        return restart_ap();
+    }
+    const MutexLock lock{m_wcm_mutex};
+    whd_interface_t interface = nullptr;
+    if (!succeeded(cy_wcm_get_whd_interface(interface_type(), &interface), "get whd interface")) {
+        return false;
+    }
+    const wl_chanspec_t chanspec = m_band == Band::ghz5
+                                       ? chanspec_5ghz(tuning)
+                                       : static_cast<wl_chanspec_t>(0x1000U | tuning.channel);
+    if (!succeeded(whd_wifi_switch_ap_chanspec(interface, chanspec, CHANNEL_SWITCH_BEACONS),
+                   "channel switch")) {
+        return false;
+    }
+    std::printf("wifi: ap moving to channel %u at %u MHz\n", static_cast<unsigned>(tuning.channel),
+                static_cast<unsigned>(tuning.bw_mhz));
+    return true;
+}
+
+bool WifiRadio::set_tx_power(uint8_t dbm) {
+    if (!is_on()) {
+        return false;
+    }
+    const MutexLock lock{m_wcm_mutex};
+    m_tx_power_dbm = dbm;
+    return apply_tx_power();
+}
+
+bool WifiRadio::start_ap() {
     cy_wcm_ap_config_t ap_config{};
     ap_config.ap_credentials = m_connect_params.ap_credentials;
     ap_config.band = m_connect_params.band;
-    ap_config.channel = config.channel;
+    ap_config.channel = m_channel;
     ap_config.ip_settings = m_ip_settings;
-    const DefaultNetifKeeper keep_halow_default;
-    if (!succeeded(cy_wcm_start_ap(&ap_config), "ap start")) {
+    if (m_band == Band::ghz5) {
+        ap_config.chanspec = chanspec_5ghz(tuning());
+    }
+    {
+        const DefaultNetifKeeper keep_halow_default;
+        if (!succeeded(cy_wcm_start_ap(&ap_config), "ap start")) {
+            return false;
+        }
+    }
+    std::printf("wifi: ap %.*s on %s channel %u at %u MHz\n", static_cast<int>(m_local_ip.size()),
+                m_local_ip.data(), m_band == Band::ghz5 ? "5 GHz" : "2.4 GHz",
+                static_cast<unsigned>(m_channel), static_cast<unsigned>(m_bw_mhz));
+    return apply_tx_power();
+}
+
+bool WifiRadio::restart_ap() {
+    const MutexLock lock{m_wcm_mutex};
+    set_peer_up(false);
+    {
+        const DefaultNetifKeeper keep_halow_default;
+        if (!succeeded(cy_wcm_deinit(), "deinit")) {
+            return false;
+        }
+    }
+    cy_wcm_config_t wcm_config{};
+    wcm_config.interface = interface_type();
+    return succeeded(cy_wcm_init(&wcm_config), "init") &&
+           succeeded(cy_wcm_register_event_callback(on_event), "event callback") && start_ap();
+}
+
+bool WifiRadio::apply_tx_power() {
+    whd_interface_t interface = nullptr;
+    if (!succeeded(cy_wcm_get_whd_interface(interface_type(), &interface), "get whd interface")) {
         return false;
     }
-    std::printf("wifi: ap %.*s on %s channel %u\n", ip_len, config.base.local_ip.data(),
-                band_name, static_cast<unsigned>(config.channel));
-    return true;
+    constexpr uint32_t QUARTER_DBM_PER_DBM = 4;
+    return succeeded(whd_wifi_set_iovar_value(interface, "qtxpower",
+                                              uint32_t{m_tx_power_dbm} * QUARTER_DBM_PER_DBM),
+                     "tx power");
+}
+
+void WifiRadio::poll_peer() {
+    if (!is_on() || !is_ap()) {
+        return;
+    }
+    const MutexLock lock{m_wcm_mutex};
+    std::array<cy_wcm_mac_t, MAX_AP_CLIENTS> clients{};
+    if (cy_wcm_get_associated_client_list(clients.data(), MAX_AP_CLIENTS) != CY_RSLT_SUCCESS) {
+        return;
+    }
+    const auto client = std::find_if(clients.begin(), clients.end(), [](const cy_wcm_mac_t &mac) {
+        return std::any_of(std::begin(mac), std::end(mac), [](uint8_t octet) { return octet != 0; });
+    });
+    m_client_mac.reset();
+    if (client != clients.end()) {
+        whd_mac_t mac{};
+        std::copy(std::begin(*client), std::end(*client), std::begin(mac.octet));
+        m_client_mac = mac;
+    }
+    set_peer_up(m_client_mac.has_value());
 }
 
 void WifiRadio::join_task(void *argument) {
@@ -179,7 +311,43 @@ void WifiRadio::join_task(void *argument) {
     osThreadExit();
 }
 
+cy_wcm_interface_t WifiRadio::interface_type() const {
+    return is_ap() ? CY_WCM_INTERFACE_TYPE_AP : CY_WCM_INTERFACE_TYPE_STA;
+}
+
+WifiRadio::Band WifiRadio::band() const { return m_band; }
+
+WifiRadio::Tuning WifiRadio::tuning() const {
+    return {.channel = m_channel, .bw_mhz = m_bw_mhz};
+}
+
+link_status::TxStats WifiRadio::sample_tx_stats() {
+    link_status::TxStats tx{.mcs = std::nullopt,
+                            .packets = std::nullopt,
+                            .failed = std::nullopt,
+                            .queue_drops = std::nullopt};
+    // only a station has counters, and an ioctl racing the join's netif setup hangs the join
+    cy_wcm_wlan_statistics_t stats{};
+    const MutexLock lock{m_wcm_mutex};
+    if (is_on() && !is_ap() && is_peer_up() &&
+        cy_wcm_get_wlan_statistics(interface_type(), &stats) == CY_RSLT_SUCCESS) {
+        tx.packets = m_tx_packets.add(stats.tx_packets);
+        tx.failed = m_tx_failed.add(stats.tx_failed);
+    }
+    return tx;
+}
+
 std::optional<int32_t> WifiRadio::read_rssi() const {
+    const MutexLock lock{m_wcm_mutex};
+    if (is_ap()) {
+        whd_interface_t interface = nullptr;
+        int32_t rssi = 0;
+        if (!m_client_mac || cy_wcm_get_whd_interface(interface_type(), &interface) != CY_RSLT_SUCCESS ||
+            whd_wifi_get_ap_client_rssi(interface, &rssi, &*m_client_mac) != WHD_SUCCESS) {
+            return std::nullopt;
+        }
+        return rssi;
+    }
     cy_wcm_associated_ap_info_t info{};
     if (cy_wcm_get_associated_ap_info(&info) != CY_RSLT_SUCCESS) {
         return std::nullopt;
@@ -193,9 +361,8 @@ std::optional<uint32_t> WifiRadio::ping(std::string_view peer_ip, uint32_t timeo
         return std::nullopt;
     }
     uint32_t elapsed_ms = 0;
-    const cy_wcm_interface_t interface =
-        is_ap() ? CY_WCM_INTERFACE_TYPE_AP : CY_WCM_INTERFACE_TYPE_STA;
-    if (cy_wcm_ping(interface, &*address, timeout_ms, &elapsed_ms) != CY_RSLT_SUCCESS) {
+    const MutexLock lock{m_wcm_mutex};
+    if (cy_wcm_ping(interface_type(), &*address, timeout_ms, &elapsed_ms) != CY_RSLT_SUCCESS) {
         return std::nullopt;
     }
     return elapsed_ms;
@@ -213,9 +380,11 @@ void WifiRadio::on_event(cy_wcm_event_t event, cy_wcm_event_data_t * /*event_dat
         std::printf("wifi: peer up\n");
         break;
     case CY_WCM_EVENT_DISCONNECTED:
-    case CY_WCM_EVENT_STA_LEFT_SOFTAP:
         instance->set_peer_up(false);
         std::printf("wifi: peer down\n");
+        break;
+    case CY_WCM_EVENT_STA_LEFT_SOFTAP:
+        std::printf("wifi: a station left\n");
         break;
     default:
         break;

@@ -1,0 +1,14 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+namespace mrover {
+
+enum class Link : std::uint8_t { halow, wifi_2_4, wifi_5 };
+inline constexpr std::size_t LINK_COUNT = 3;
+
+// competition sub-bands: 902 to 910, 911 to 919, 920 to 928 MHz
+enum class SubBand : std::uint8_t { low, mid, high };
+
+} // namespace mrover

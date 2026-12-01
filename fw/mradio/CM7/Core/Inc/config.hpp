@@ -7,13 +7,11 @@
 #include <string_view>
 
 #include "ArduinoJson.hpp"
+#include "links.hpp"
 
 namespace mrover::config {
 
 enum class Role : std::uint8_t { base, rover };
-enum class Link : std::uint8_t { halow, wifi_2_4, wifi_5 };
-// competition sub-bands: 902 to 910, 911 to 919, 920 to 928 MHz
-enum class SubBand : std::uint8_t { low, mid, high };
 
 struct Net {
     std::uint32_t ip = 0;
@@ -49,16 +47,33 @@ struct ApiError {
     std::string reason;
 };
 
+struct Change {
+    Config config;
+    std::optional<std::string> new_passphrase;
+    std::optional<Link> retuned_link;
+    std::string retuned_field;
+
+    bool shared() const { return retuned_link.has_value() || new_passphrase.has_value(); }
+};
+
 ApiError make_error(int status, std::string_view code, std::string_view field,
                     std::string_view reason);
 
-void init(Net boot_net);
-const Config &current();
+// call before the radios start
+void init();
+// copies, since the control task commits while other tasks read
+Config current();
 Role boot_role();
-// defined in link_status.cpp, which the radio monitor tasks keep current
-bool link_up(Link link);
+std::string passphrase();
 
-[[nodiscard]] std::optional<ApiError> apply_patch(std::string_view body);
+[[nodiscard]] std::optional<ApiError> plan_patch(std::string_view body, Change &change);
+// skips the link rules, the sender already checked them
+[[nodiscard]] std::optional<ApiError> plan_peer_patch(std::string_view body, Change &change);
+std::string peer_patch(const Change &change);
+// the base resends this so a sync that lost its ack still converges
+std::string shared_patch();
+// only the control task commits
+[[nodiscard]] bool commit(Change change);
 
 void write_json(ArduinoJson::JsonVariant out, const Config &config);
 std::optional<std::uint32_t> parse_ipv4(std::string_view text);

@@ -1,16 +1,21 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 
+#include "links.hpp"
 #include "mmwlan.h"
 
 namespace mrover::halow {
 
-// URC sub-bands, 902 to 910, 911 to 919 and 920 to 928 MHz
-enum class SubBand : uint8_t { low, mid, high };
 enum class Bandwidth : uint8_t { mhz1, mhz2, mhz4, mhz8 };
+
+// takes 1, 2, 4 or 8
+constexpr Bandwidth bandwidth_from_mhz(uint32_t mhz) {
+    return static_cast<Bandwidth>(std::countr_zero(mhz));
+}
 
 namespace detail {
 

@@ -5,14 +5,15 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 
 #include "FreeRTOS.h"
 #include "cmsis_os2.h"
 #include "lwip/etharp.h"
 #include "lwip/pbuf.h"
-#include "lwip/tcpip.h"
 #include "main.h"
 #include "stm32h7xx_hal.h"
+#include "tcpip_lock.hpp"
 
 extern "C" {
 // main.c keeps these but no longer calls MX_ETH_Init, whose failure would halt the board
@@ -61,14 +62,6 @@ netif eth_netif;
 uint32_t phy_address = 0;
 osSemaphoreId_t rx_ready = nullptr;
 
-class TcpipCoreLock {
-public:
-    TcpipCoreLock() { LOCK_TCPIP_CORE(); }
-    ~TcpipCoreLock() { UNLOCK_TCPIP_CORE(); }
-    TcpipCoreLock(const TcpipCoreLock &) = delete;
-    TcpipCoreLock &operator=(const TcpipCoreLock &) = delete;
-};
-
 // locally administered, from the chip's unique ID so boards on one switch differ
 MacAddress make_mac_address() {
     const uint32_t uid = HAL_GetUIDw0() ^ HAL_GetUIDw1() ^ HAL_GetUIDw2();
@@ -114,11 +107,12 @@ bool find_phy() {
     return false;
 }
 
-bool phy_link_up() {
+// empty when MDIO fails, so one bad read leaves the link as it was
+std::optional<bool> phy_link_up() {
     uint32_t status = 0;
     // the link bit latches low, so the first read clears an old drop
     if (!read_phy(PHY_BMSR, status) || !read_phy(PHY_BMSR, status)) {
-        return false;
+        return std::nullopt;
     }
     return (status & BMSR_LINK) != 0 && (status & BMSR_AUTONEG_DONE) != 0;
 }
@@ -157,11 +151,11 @@ void take_link_down() {
 }
 
 bool sync_link_with_phy(bool link_up) {
-    const bool phy_up = phy_link_up();
-    if (phy_up == link_up) {
+    const std::optional<bool> phy_up = phy_link_up();
+    if (!phy_up || *phy_up == link_up) {
         return link_up;
     }
-    if (phy_up) {
+    if (*phy_up) {
         return bring_link_up();
     }
     take_link_down();

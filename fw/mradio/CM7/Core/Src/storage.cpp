@@ -13,16 +13,15 @@ namespace mrover::storage {
 namespace {
 
 // last sector of bank 2
-// running out of flash
 constexpr std::uint32_t SECTOR = FLASH_SECTOR_TOTAL - 1;
 constexpr std::uintptr_t SECTOR_ADDRESS = FLASH_BANK2_BASE + SECTOR * FLASH_SECTOR_SIZE;
 
-constexpr std::uint32_t MAGIC = 0x4;
+constexpr std::uint32_t FORMAT_VERSION = 4;
 constexpr std::size_t FLASH_WORD_BYTES = 32;
 constexpr std::size_t MAX_JSON_BYTES = FLASH_SECTOR_SIZE - FLASH_WORD_BYTES;
 
 struct Header {
-    std::uint32_t magic;
+    std::uint32_t version;
     std::uint32_t length;
     std::uint32_t crc;
 };
@@ -74,7 +73,7 @@ std::optional<std::string> load() {
 
     Header header{};
     std::memcpy(&header, reinterpret_cast<const void *>(SECTOR_ADDRESS), sizeof header);
-    if (header.magic != MAGIC || header.length > MAX_JSON_BYTES) {
+    if (header.version != FORMAT_VERSION || header.length > MAX_JSON_BYTES) {
         return std::nullopt;
     }
     const std::string_view json{reinterpret_cast<const char *>(SECTOR_ADDRESS + FLASH_WORD_BYTES),
@@ -123,7 +122,7 @@ bool save(std::string_view json) {
 
     // header last, so a save cut short leaves no valid header
     const Header header{
-        .magic = MAGIC,
+        .version = FORMAT_VERSION,
         .length = static_cast<std::uint32_t>(json.size()),
         .crc = crc32(json),
     };

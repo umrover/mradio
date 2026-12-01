@@ -4,13 +4,13 @@
 #include <optional>
 #include <string_view>
 
-#include "config.hpp"
+#include "links.hpp"
 #include "radio.hpp"
 
 namespace mrover::link_test {
 
 struct Config {
-    config::Link link = config::Link::halow;
+    Link link = Link::halow;
     const Radio *radio = nullptr;
     std::string_view local_ip;
     std::string_view peer_ip;
@@ -24,6 +24,6 @@ struct Config {
 [[nodiscard]] bool init(const Config &config);
 
 // wifi heartbeats come from its monitor, since mmping runs one session and halow windows hold it
-void record_ping(config::Link link, std::optional<uint32_t> rtt_ms);
+void record_ping(Link link, std::optional<uint32_t> rtt_ms);
 
 } // namespace mrover::link_test

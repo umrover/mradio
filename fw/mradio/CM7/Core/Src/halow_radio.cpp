@@ -1,10 +1,13 @@
 #include "halow_radio.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
 #include "c_string.hpp"
 #include "mmosal.h"
+#include "mmwlan_stats.h"
+#include "mutex_lock.hpp"
 #include "stm32h7xx_hal.h"
 
 namespace mrover {
@@ -32,6 +35,10 @@ bool succeeded(mmwlan_status status, const char *step) {
     return true;
 }
 
+mmwlan_mcs to_mmwlan_mcs(std::optional<uint8_t> mcs) {
+    return mcs ? static_cast<mmwlan_mcs>(*mcs) : MMWLAN_MCS_NONE;
+}
+
 } // namespace
 
 bool HalowRadio::init(const Config &config) {
@@ -39,9 +46,10 @@ bool HalowRadio::init(const Config &config) {
     if (!begin_init(base.role)) {
         return false;
     }
-    m_sub_band = config.sub_band;
-    m_bandwidth = config.bandwidth;
-    m_max_tx_power_dbm = config.max_tx_power_dbm;
+    m_sub_band = config.tuning.sub_band;
+    m_bandwidth = config.tuning.bandwidth;
+    m_max_tx_power_dbm = config.tuning.max_tx_power_dbm;
+    m_mcs = config.tuning.mcs;
     bool credentials_fit = false;
     if (is_ap()) {
         mmwlan_ap_args ap_args = MMWLAN_AP_ARGS_INIT;
@@ -69,6 +77,11 @@ bool HalowRadio::init(const Config &config) {
         std::printf("halow: config has an empty or oversized field\n");
         return false;
     }
+    m_mutex = osMutexNew(nullptr);
+    if (m_mutex == nullptr) {
+        std::printf("halow: mutex create failed\n");
+        return false;
+    }
 
     mmwlan_init();
     if (!boot()) {
@@ -93,23 +106,27 @@ bool HalowRadio::init(const Config &config) {
     return true;
 }
 
-bool HalowRadio::set_band(halow::SubBand sub_band, halow::Bandwidth bandwidth) {
+bool HalowRadio::retune(const Tuning &tuning) {
     if (!is_on()) {
         return false;
     }
-    if (sub_band == m_sub_band && bandwidth == m_bandwidth) {
-        return true;
-    }
-
-    m_sub_band = sub_band;
-    m_bandwidth = bandwidth;
-    return reboot();
+    const MutexLock lock{m_mutex};
+    m_sub_band = tuning.sub_band;
+    m_bandwidth = tuning.bandwidth;
+    m_max_tx_power_dbm = tuning.max_tx_power_dbm;
+    m_mcs = tuning.mcs;
+    return restart();
 }
 
 bool HalowRadio::reboot() {
     if (!is_on()) {
         return false;
     }
+    const MutexLock lock{m_mutex};
+    return restart();
+}
+
+bool HalowRadio::restart() {
     set_peer_up(false);
     const mmwlan_status shutdown_status = mmwlan_shutdown();
     if (shutdown_status == MMWLAN_TIMED_OUT) {
@@ -131,18 +148,61 @@ bool HalowRadio::boot() {
     if (!succeeded(mmwlan_boot(&boot_args), "boot")) {
         return false;
     }
-    if (m_max_tx_power_dbm != 0 &&
-        !succeeded(mmwlan_override_max_tx_power(m_max_tx_power_dbm), "max tx power")) {
-        return false;
-    }
-    return succeeded(mmwlan_set_power_save_mode(MMWLAN_PS_DISABLED), "power save disable");
+    // zero turns morselib's cap off rather than meaning 0 dBm
+    const uint16_t max_tx_power_dbm = std::max<uint16_t>(m_max_tx_power_dbm, 1);
+    return succeeded(mmwlan_override_max_tx_power(max_tx_power_dbm), "max tx power") &&
+           succeeded(mmwlan_ate_override_rate_control(to_mmwlan_mcs(m_mcs), MMWLAN_BW_NONE,
+                                                      MMWLAN_GI_NONE),
+                     "mcs override") &&
+           succeeded(mmwlan_set_power_save_mode(MMWLAN_PS_DISABLED), "power save disable");
 }
 
-halow::SubBand HalowRadio::sub_band() const { return m_sub_band; }
+SubBand HalowRadio::sub_band() const { return m_sub_band; }
 
 halow::Bandwidth HalowRadio::bandwidth() const { return m_bandwidth; }
 
+link_status::TxStats HalowRadio::sample_tx_stats() {
+    link_status::TxStats tx{.mcs = std::nullopt,
+                            .packets = std::nullopt,
+                            .failed = std::nullopt,
+                            .queue_drops = std::nullopt};
+    mmwlan_stats_umac_data umac_stats{};
+    if (mmwlan_get_umac_stats(&umac_stats) == MMWLAN_SUCCESS) {
+        tx.queue_drops = m_queue_drops.add(umac_stats.datapath_txq_frames_dropped);
+    }
+    mmwlan_rc_stats *const rc_stats = mmwlan_get_rc_stats();
+    if (rc_stats == nullptr) {
+        return tx;
+    }
+    const uint32_t entries = std::min<uint32_t>(rc_stats->n_entries, m_rate_sent_seen.size());
+    uint32_t sent = 0;
+    uint32_t success = 0;
+    uint32_t busiest_sent = 0;
+    for (uint32_t index = 0; index < entries; ++index) {
+        sent += rc_stats->total_sent[index];
+        success += rc_stats->total_success[index];
+        const uint32_t seen = m_rate_sent_seen[index];
+        const uint32_t now = rc_stats->total_sent[index];
+        const uint32_t window_sent = now >= seen ? now - seen : now;
+        m_rate_sent_seen[index] = now;
+        if (window_sent > busiest_sent) {
+            busiest_sent = window_sent;
+            m_busiest_mcs = static_cast<uint8_t>(
+                (rc_stats->rate_info[index] >> MMWLAN_RC_STATS_RATE_INFO_RATE_OFFSET) & 0xFU);
+        }
+    }
+    mmwlan_free_rc_stats(rc_stats);
+    tx.mcs = m_busiest_mcs;
+    tx.packets = m_tx_packets.add(sent);
+    tx.failed = m_tx_failed.add(sent - success);
+    return tx;
+}
+
 std::optional<int32_t> HalowRadio::read_rssi() const {
+    // morselib takes RSSI from beacons only, which an AP never receives
+    if (is_ap()) {
+        return std::nullopt;
+    }
     const int32_t rssi = mmwlan_get_rssi();
     if (rssi == INT32_MIN) {
         return std::nullopt;
@@ -164,9 +224,10 @@ bool HalowRadio::start() {
     if (!succeeded(status, is_ap() ? "ap enable" : "sta enable")) {
         return false;
     }
-    std::printf("halow: %s on %lu kHz at %u MHz, channel %u\n", is_ap() ? "ap" : "sta",
-                static_cast<unsigned long>(channel.centre_freq_hz / 1000),
-                static_cast<unsigned>(channel.bw_mhz), static_cast<unsigned>(channel.s1g_chan_num));
+    std::printf("halow: %s on %lu kHz at %u MHz, channel %u, power cap %u dBm\n",
+                is_ap() ? "ap" : "sta", static_cast<unsigned long>(channel.centre_freq_hz / 1000),
+                static_cast<unsigned>(channel.bw_mhz), static_cast<unsigned>(channel.s1g_chan_num),
+                static_cast<unsigned>(m_max_tx_power_dbm));
     return true;
 }
 

@@ -10,12 +10,12 @@
 #include "lwip/def.h"
 #include "lwip/ip_addr.h"
 #include "lwip/pbuf.h"
-#include "lwip/tcpip.h"
 #include "lwip/udp.h"
 #include "mmosal.h"
 #include "mmping.h"
 #include "mmwlan.h"
 #include "mmwlan_stats.h"
+#include "tcpip_lock.hpp"
 #include "uptime.hpp"
 
 namespace mrover::link_test {
@@ -34,7 +34,6 @@ constexpr uint32_t TASK_STACK_WORDS = 1024;
 constexpr int64_t REORDER_WINDOW = 64;
 constexpr uint32_t MAX_RATES = 64;
 constexpr std::size_t ADDRESS_CAPACITY = 16;
-constexpr std::size_t LINK_COUNT = 3;
 
 struct LinkState {
     std::array<char, ADDRESS_CAPACITY> local_addr{};
@@ -60,23 +59,23 @@ struct LinkState {
 
     uptime::LoadMark load_mark{};
 
-    bool is_halow() const { return settings.link == config::Link::halow; }
+    bool is_halow() const { return settings.link == Link::halow; }
 };
 
 std::array<LinkState, LINK_COUNT> links{};
 
-LinkState *state_of(config::Link link) {
+LinkState *state_of(Link link) {
     const auto index = static_cast<std::size_t>(link);
     return index < links.size() ? &links[index] : nullptr;
 }
 
-const char *link_name(config::Link link) {
+const char *link_name(Link link) {
     switch (link) {
-    case config::Link::halow:
+    case Link::halow:
         return "halow";
-    case config::Link::wifi_2_4:
+    case Link::wifi_2_4:
         return "wifi_2_4";
-    case config::Link::wifi_5:
+    case Link::wifi_5:
         return "wifi_5";
     }
     return "unknown";
@@ -154,9 +153,11 @@ void flood_task(void *arg) {
         std::printf("link test: bad peer %s\n", state.peer_addr.data());
         return;
     }
-    LOCK_TCPIP_CORE();
-    udp_pcb *const pcb = udp_new();
-    UNLOCK_TCPIP_CORE();
+    udp_pcb *pcb = nullptr;
+    {
+        const TcpipCoreLock lock;
+        pcb = udp_new();
+    }
     if (pcb == nullptr) {
         std::printf("link test: flood pcb alloc failed\n");
         return;
@@ -179,16 +180,17 @@ void flood_task(void *arg) {
             continue;
         }
         err_t err = ERR_MEM;
-        LOCK_TCPIP_CORE();
-        pbuf *const packet = pbuf_alloc(PBUF_TRANSPORT, FLOOD_PAYLOAD, PBUF_RAM);
-        if (packet != nullptr) {
-            std::memset(packet->payload, 0, FLOOD_PAYLOAD);
-            const uint32_t id_network_order = lwip_htonl(next_id);
-            std::memcpy(packet->payload, &id_network_order, sizeof id_network_order);
-            err = udp_sendto(pcb, packet, &peer, FLOOD_PORT);
-            pbuf_free(packet);
+        {
+            const TcpipCoreLock lock;
+            pbuf *const packet = pbuf_alloc(PBUF_TRANSPORT, FLOOD_PAYLOAD, PBUF_RAM);
+            if (packet != nullptr) {
+                std::memset(packet->payload, 0, FLOOD_PAYLOAD);
+                const uint32_t id_network_order = lwip_htonl(next_id);
+                std::memcpy(packet->payload, &id_network_order, sizeof id_network_order);
+                err = udp_sendto(pcb, packet, &peer, FLOOD_PORT);
+                pbuf_free(packet);
+            }
         }
-        UNLOCK_TCPIP_CORE();
         if (err == ERR_OK) {
             state.tx_bytes.fetch_add(FLOOD_PAYLOAD, std::memory_order_relaxed);
             ++next_id;
@@ -198,6 +200,18 @@ void flood_task(void *arg) {
             mmosal_task_sleep(1);
         }
     }
+}
+
+using RateText = std::array<char, 32>;
+
+// rate_info packs the width as a power of two, then the MCS, then the guard interval
+RateText format_rate(uint32_t info) {
+    RateText text{};
+    std::snprintf(text.data(), text.size(), "mcs%u %uMHz %s",
+                  static_cast<unsigned>((info >> MMWLAN_RC_STATS_RATE_INFO_RATE_OFFSET) & 0xFU),
+                  1U << ((info >> MMWLAN_RC_STATS_RATE_INFO_BW_OFFSET) & 0xFU),
+                  ((info >> MMWLAN_RC_STATS_RATE_INFO_GUARD_OFFSET) & 1U) != 0 ? "sgi" : "lgi");
+    return text;
 }
 
 struct RateWindow {
@@ -232,10 +246,8 @@ RateWindow sample_rates() {
         window.sent += sent;
         window.success += success;
         if (same_table && sent >= 20) {
-            const uint32_t info = stats->rate_info[i];
-            std::printf("link test rate: mcs%u %uMHz %s sent %lu ok %lu\n",
-                        static_cast<unsigned>((info >> 4) & 0xFU), 1U << (info & 0xFU),
-                        ((info >> 8) & 1U) != 0 ? "sgi" : "lgi", static_cast<unsigned long>(sent),
+            std::printf("link test rate: %s sent %lu ok %lu\n",
+                        format_rate(stats->rate_info[i]).data(), static_cast<unsigned long>(sent),
                         static_cast<unsigned long>(success));
         }
         if (sent > busiest_sent) {
@@ -286,13 +298,7 @@ void print_window(LinkState &state, uint32_t window_ms, const PingWindow &ping,
     if (rssi.has_value()) {
         std::snprintf(rssi_text.data(), rssi_text.size(), "%ld", static_cast<long>(*rssi));
     }
-    std::array<char, 32> rate_text{"na"};
-    if (rates.known) {
-        std::snprintf(rate_text.data(), rate_text.size(), "mcs%u %uMHz %s",
-                      static_cast<unsigned>((rates.busiest_info >> 4) & 0xFU),
-                      1U << (rates.busiest_info & 0xFU),
-                      ((rates.busiest_info >> 8) & 1U) != 0 ? "sgi" : "lgi");
-    }
+    const RateText rate_text = rates.known ? format_rate(rates.busiest_info) : RateText{"na"};
 
     std::printf(
         "link test %s %s: t=%lus tx %lu kbps rx %lu kbps pkts %lu lost %lu ooo %lu ping %lu/%lu "
@@ -373,7 +379,7 @@ bool start_flood_receiver(LinkState &state) {
     if (ipaddr_aton(state.local_addr.data(), &local) == 0) {
         return false;
     }
-    LOCK_TCPIP_CORE();
+    const TcpipCoreLock lock;
     udp_pcb *const pcb = udp_new();
     // bound to the link's own address so each link's receiver only counts its own flood
     const bool bound = pcb != nullptr && udp_bind(pcb, &local, FLOOD_PORT) == ERR_OK;
@@ -383,13 +389,12 @@ bool start_flood_receiver(LinkState &state) {
     else if (pcb != nullptr) {
         udp_remove(pcb);
     }
-    UNLOCK_TCPIP_CORE();
     return bound;
 }
 
 } // namespace
 
-void record_ping(config::Link link, std::optional<uint32_t> rtt_ms) {
+void record_ping(Link link, std::optional<uint32_t> rtt_ms) {
     LinkState *const state = state_of(link);
     if (state == nullptr) {
         return;

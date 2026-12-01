@@ -419,6 +419,9 @@ extern whd_result_t whd_wifi_set_chanspec(whd_interface_t ifp, wl_chanspec_t cha
  */
 extern whd_result_t whd_wifi_set_channel(whd_interface_t ifp, uint32_t channel);
 
+/** mradio: moves a running AP to chanspec, width included, after beacon_count beacons announce it */
+extern whd_result_t whd_wifi_switch_ap_chanspec(whd_interface_t ifp, wl_chanspec_t chanspec, uint8_t beacon_count);
+
 /** Get the current channel on the WLAN radio
  *
  *  @note On most WLAN devices this will get the channel for both AP *AND* STA

@@ -2,25 +2,56 @@
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
-#include "config.hpp"
+#include "links.hpp"
 
-// written by the radio monitor tasks, read by the status page and config::link_up
 namespace mrover::link_status {
 
+struct TxStats {
+    std::optional<std::uint8_t> mcs;
+    std::optional<std::uint64_t> packets;
+    std::optional<std::uint64_t> failed;
+    std::optional<std::uint64_t> queue_drops;
+};
+
+// turns a driver counter that restarts at zero into a total since boot
+class RunningTotal {
+public:
+    std::uint64_t add(std::uint32_t count) {
+        m_total += count >= m_last ? count - m_last : count;
+        m_last = count;
+        return m_total;
+    }
+
+private:
+    std::uint32_t m_last = 0;
+    std::uint64_t m_total = 0;
+};
+
 struct Snapshot {
+    bool active = false; // the radio runs and is trying to link
     bool up = false;
-    std::uint32_t changed_ms = 0; // tick of the last up or down change
+    std::uint32_t changed_ms = 0;
     std::optional<std::uint32_t> rtt_ms;
     std::uint32_t heartbeats_sent = 0;
     std::uint32_t heartbeats_acked = 0;
     std::optional<std::int32_t> rssi_dbm;
+    std::uint64_t tx_bytes = 0;
+    std::uint64_t rx_bytes = 0;
+    TxStats tx;
 };
 
-void set_up(config::Link link, bool up);
-void record_heartbeats(config::Link link, std::uint32_t sent, std::uint32_t acked,
+void set_active(Link link, bool active);
+void set_up(Link link, bool up);
+void record_heartbeats(Link link, std::uint32_t sent, std::uint32_t acked,
                        std::optional<std::uint32_t> rtt_ms);
-void set_rssi(config::Link link, std::optional<std::int32_t> rssi_dbm);
-Snapshot snapshot(config::Link link);
+void set_rssi(Link link, std::optional<std::int32_t> rssi_dbm);
+void set_tx_stats(Link link, const TxStats &tx);
+Snapshot snapshot(Link link);
+std::string_view state_name(const Snapshot &link);
+
+// call again whenever the driver may have recreated the netif
+void count_traffic(Link link, std::string_view local_ip);
 
 } // namespace mrover::link_status

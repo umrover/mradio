@@ -5,7 +5,7 @@ namespace mrover {
 bool Radio::is_peer_up() const { return m_peer_up; }
 
 std::optional<int32_t> Radio::rssi_dbm() const {
-    if (is_ap() || !is_peer_up()) {
+    if (!is_peer_up()) {
         return std::nullopt;
     }
     return read_rssi();

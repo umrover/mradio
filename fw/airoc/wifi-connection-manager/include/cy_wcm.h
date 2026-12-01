@@ -634,6 +634,7 @@ typedef struct
     uint8_t                  channel;             /**< Radio channel of the AP. */
     cy_wcm_ip_setting_t      ip_settings;         /**< IP settings of the AP interface. */
     cy_wcm_custom_ie_info_t  *ie_info;            /**< Optional custom IE information to be added to the SoftAP. */
+    uint16_t                 chanspec;            /**< mradio: full chanspec with width, overrides band and channel when nonzero. */
 } cy_wcm_ap_config_t;
 
 /** \} group_wcm_structures */

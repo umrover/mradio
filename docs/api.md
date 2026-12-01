@@ -35,14 +35,14 @@ Base URL `http://<radio-ip>/api`
 | `local.ip`                        | string        | IPv4                                                         |
 | `local.uptime_ms`                 | int           |                                                              |
 | `local.fw`                        | string        | fw version                                                   |
-| `local.links.<link>.rssi_dbm`     | int or null   |                                                              |
-| `local.links.<link>.mcs`          | int or null   |                                                              |
-| `local.links.<link>.tx_bytes`     | int           |                                                              |
-| `local.links.<link>.rx_bytes`     | int           |                                                              |
-| `local.links.<link>.tx_packets`   | int or null   | packets sent                                                 |
-| `local.links.<link>.tx_failed`    | int or null   | packets not acked after all retries                          |
-| `local.links.<link>.txq_depth`    | int           | packets queued                                               |
-| `local.links.<link>.txq_drops`    | int           | packets dropped from the queue                               |
+| `local.links.<link>.rssi_dbm`     | int or null   | the peer's signal, null on a HaLow AP                        |
+| `local.links.<link>.mcs`          | int or null   | busiest MCS since the last poll, HaLow station only          |
+| `local.links.<link>.tx_bytes`     | int           | IP bytes handed to the radio                                 |
+| `local.links.<link>.rx_bytes`     | int           | IP bytes taken from the radio                                |
+| `local.links.<link>.tx_packets`   | int or null   | packets sent, null on a HaLow AP                             |
+| `local.links.<link>.tx_failed`    | int or null   | packets not acked after all retries, null on a HaLow AP      |
+| `local.links.<link>.txq_depth`    | null          | neither driver exposes its queue depth                       |
+| `local.links.<link>.txq_drops`    | int or null   | packets dropped from the queue, HaLow only                   |
 | `local.system.mcu_temp_c`         | int or null   | MCU die temperature in °C, null if the ADC failed to start   |
 | `local.system.heap_free`          | int           | bytes free in the FreeRTOS heap, which malloc and new share  |
 | `local.system.heap_min`           | int           | bytes, lowest since boot to show max usage                   |
@@ -95,6 +95,11 @@ Any subset* of config, as well as:
 | `wifi_<band>.tx_power_dbm`                  | this radio only | immediately    |
 
 - both radios must share a frequency and width for a link to come up, so those fields are synced
+- the sync goes to the peer over UDP port 5002 on every link that is up, and only radio links accept it
+- the base also resends its shared fields every 10 s, so the rover converges on them after a sync whose ack was lost
+- `base` runs the HaLow and Wi-Fi access points and `rover` the stations
+- the IF573 runs one band at a time, 5 GHz, so `wifi_2_4` is stored and synced but not run
+- a fresh board takes its role, HaLow band, width and power cap from the build, and `harness.py flash` erases the saved config
 - transmit power and MCS is scoped only to the local radio
 - to change the other radio's own fields, send the request to its Ethernet IP
 
@@ -103,6 +108,7 @@ Any subset* of config, as well as:
 - a field sent with its current value is not a change, and none of these rules apply to it
 - reject `net` values that are invalid with `400 out_of_range`
 - if it's a both radio change, and the peer is unreachable, reject with `502 peer_unreachable`
+  - the peer may still have taken the change, and within 10 s the rover follows whatever the base holds
 - a link's shared fields change only while another link is up, otherwise `409 other_link_down`
   - a failed retune on the only working link would leave the radios unable to reach each other
 - do not allow changes to the shared fields of more than one link at a time, reject with `400 multiple_links_changed`

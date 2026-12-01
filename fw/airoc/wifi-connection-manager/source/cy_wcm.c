@@ -2762,6 +2762,10 @@ cy_rslt_t cy_wcm_start_ap(const cy_wcm_ap_config_t *ap_config)
 
     /* Add channel info */
     chanspec = ((chanspec << 8) | ap_config->channel);
+    if (ap_config->chanspec != 0)
+    {
+        chanspec = ap_config->chanspec;
+    }
 
     /* set up the AP info */
     res = whd_wifi_init_ap(whd_ifs[CY_WCM_INTERFACE_TYPE_AP], &ssid, security, (const uint8_t *)key,
@@ -4619,9 +4623,10 @@ cy_rslt_t cy_wcm_get_whd_interface(cy_wcm_interface_t interface_type, whd_interf
         return CY_RSLT_WCM_NOT_INITIALIZED;
     }
 
-    if((interface_type != CY_WCM_INTERFACE_TYPE_STA) || (current_interface == CY_WCM_INTERFACE_TYPE_AP))
+    /* mradio: an AP-only interface is WHD's primary one, so it is as usable as the STA */
+    if((interface_type >= MAX_WHD_INTERFACE) || (whd_ifs[interface_type] == NULL))
     {
-        cy_wcm_log_msg(CYLF_MIDDLEWARE, CY_LOG_ERR, "Supported only for STA interface !!\n");
+        cy_wcm_log_msg(CYLF_MIDDLEWARE, CY_LOG_ERR, "Interface is not up !!\n");
         return CY_RSLT_WCM_INTERFACE_NOT_SUPPORTED;
     }
 

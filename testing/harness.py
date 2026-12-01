@@ -33,6 +33,7 @@ ROLES = ("ap", "sta")
 LINKS = ("halow", "wifi_5", "wifi_2_4")
 SUB_BANDS = ("low", "mid", "high")
 WIDTHS_MHZ = (1, 2, 4, 8)
+CONFIG_SECTOR = 15
 CONSOLE_GLOB = "/dev/serial/by-id/usb-STMicroelectronics_STLINK*"
 CONSOLE_LOST_MARKER = "#harness: console lost"
 MARK_SOURCE = "mark"
@@ -183,6 +184,8 @@ def flash(settings: FlashSettings, probe_index: int) -> None:
     run(
         [
             "STM32_Programmer_CLI", "-c", "port=SWD", f"index={probe_index}", "mode=UR", "reset=HWrst",
+            # a saved config overrides the build's defaults, so drop it, bank 2 sector 7
+            "-e", str(CONFIG_SECTOR),
             "-w", str(directory / "mradio_CM7.elf"), "-v", "-rst",
         ],
         "flash",

@@ -38,6 +38,8 @@ set_source_files_properties(${MMIOT_HTTPD_SRCS} PROPERTIES COMPILE_OPTIONS
 
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     LWIP_HTTPD_SUPPORT_POST=1
+    # holds a POST open until the control task answers, see web.cpp
+    LWIP_HTTPD_POST_MANUAL_WND=1
     LWIP_HTTPD_DYNAMIC_HEADERS=1
     # every route is served by fs_open_custom in web.cpp
     LWIP_HTTPD_CUSTOM_FILES=1

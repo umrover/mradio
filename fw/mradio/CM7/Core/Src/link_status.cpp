@@ -1,20 +1,24 @@
 #include "link_status.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 
 #include "FreeRTOS.h"
+#include "config.hpp"
+#include "lwip/def.h"
+#include "lwip/netif.h"
 #include "stm32h7xx_hal.h"
 #include "task.h"
+#include "tcpip_lock.hpp"
 
 namespace mrover::link_status {
 
 namespace {
 
-std::array<Snapshot, 3> links;
+std::array<Snapshot, LINK_COUNT> links;
 
-// the monitor tasks and the tcpip thread touch these, so each access holds a short critical
-// section, which keeps a snapshot from mixing two updates
+// the monitor tasks, the drivers and the tcpip thread all touch these
 class CriticalSection {
 public:
     CriticalSection() { taskENTER_CRITICAL(); }
@@ -23,21 +27,75 @@ public:
     CriticalSection &operator=(const CriticalSection &) = delete;
 };
 
-Snapshot &entry(config::Link link) { return links[static_cast<std::size_t>(link)]; }
+Snapshot &entry(Link link) { return links[static_cast<std::size_t>(link)]; }
 
-} // namespace
+struct Tap {
+    netif *interface = nullptr;
+    netif_input_fn input = nullptr;
+    netif_linkoutput_fn linkoutput = nullptr;
+};
 
-void set_up(config::Link link, bool up) {
-    const std::uint32_t now = HAL_GetTick();
-    const CriticalSection lock;
-    Snapshot &state = entry(link);
-    if (state.up != up) {
+std::array<Tap, LINK_COUNT> taps;
+
+std::optional<Link> tapped_link(const netif *interface) {
+    for (std::size_t index = 0; index < taps.size(); ++index) {
+        if (taps[index].interface == interface) {
+            return static_cast<Link>(index);
+        }
+    }
+    return std::nullopt;
+}
+
+err_t counted_input(pbuf *packet, netif *interface) {
+    const std::optional<Link> link = tapped_link(interface);
+    if (!link) {
+        return ERR_IF;
+    }
+    const std::uint16_t length = packet->tot_len;
+    const err_t result = taps[static_cast<std::size_t>(*link)].input(packet, interface);
+    if (result == ERR_OK) {
+        const CriticalSection lock;
+        entry(*link).rx_bytes += length;
+    }
+    return result;
+}
+
+err_t counted_linkoutput(netif *interface, pbuf *packet) {
+    const std::optional<Link> link = tapped_link(interface);
+    if (!link) {
+        return ERR_IF;
+    }
+    const err_t result = taps[static_cast<std::size_t>(*link)].linkoutput(interface, packet);
+    if (result == ERR_OK) {
+        const CriticalSection lock;
+        entry(*link).tx_bytes += packet->tot_len;
+    }
+    return result;
+}
+
+void set_state(Snapshot &state, bool active, bool up) {
+    if (state.active != active || state.up != up) {
+        state.active = active;
         state.up = up;
-        state.changed_ms = now;
+        state.changed_ms = HAL_GetTick();
     }
 }
 
-void record_heartbeats(config::Link link, std::uint32_t sent, std::uint32_t acked,
+} // namespace
+
+void set_active(Link link, bool active) {
+    const CriticalSection lock;
+    Snapshot &state = entry(link);
+    set_state(state, active, active && state.up);
+}
+
+void set_up(Link link, bool up) {
+    const CriticalSection lock;
+    Snapshot &state = entry(link);
+    set_state(state, state.active, state.active && up);
+}
+
+void record_heartbeats(Link link, std::uint32_t sent, std::uint32_t acked,
                        std::optional<std::uint32_t> rtt_ms) {
     const CriticalSection lock;
     Snapshot &state = entry(link);
@@ -46,20 +104,49 @@ void record_heartbeats(config::Link link, std::uint32_t sent, std::uint32_t acke
     state.rtt_ms = rtt_ms;
 }
 
-void set_rssi(config::Link link, std::optional<std::int32_t> rssi_dbm) {
+void set_rssi(Link link, std::optional<std::int32_t> rssi_dbm) {
     const CriticalSection lock;
     entry(link).rssi_dbm = rssi_dbm;
 }
 
-Snapshot snapshot(config::Link link) {
+void set_tx_stats(Link link, const TxStats &tx) {
+    const CriticalSection lock;
+    entry(link).tx = tx;
+}
+
+Snapshot snapshot(Link link) {
     const CriticalSection lock;
     return entry(link);
 }
 
+std::string_view state_name(const Snapshot &link) {
+    if (link.up) {
+        return "up";
+    }
+    return link.active ? "associating" : "down";
+}
+
+void count_traffic(Link link, std::string_view local_ip) {
+    const std::optional<std::uint32_t> address = config::parse_ipv4(local_ip);
+    if (!address) {
+        return;
+    }
+    Tap &tap = taps[static_cast<std::size_t>(link)];
+    const TcpipCoreLock lock;
+    netif *interface = nullptr;
+    NETIF_FOREACH(interface) {
+        if (lwip_ntohl(ip4_addr_get_u32(netif_ip4_addr(interface))) == *address) {
+            break;
+        }
+    }
+    if (interface == nullptr || interface->linkoutput == counted_linkoutput) {
+        return;
+    }
+    tap = {.interface = interface, .input = interface->input, .linkoutput = interface->linkoutput};
+    // the drivers call input outside the core lock, so the tap has to land first
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    interface->input = counted_input;
+    interface->linkoutput = counted_linkoutput;
+}
+
 } // namespace mrover::link_status
-
-namespace mrover::config {
-
-bool link_up(Link link) { return link_status::snapshot(link).up; }
-
-} // namespace mrover::config

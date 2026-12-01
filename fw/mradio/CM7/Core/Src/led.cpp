@@ -29,14 +29,14 @@ struct Led {
 
 const Led SYSTEM_LED = {LED_SYSTEM_GPIO_Port, LED_SYSTEM_Pin};
 
-const std::array<Led, 3> LINK_LEDS = {{
+const std::array<Led, LINK_COUNT> LINK_LEDS = {{
     {LED_HALOW_GPIO_Port, LED_HALOW_Pin},
     {LED_WIFI_2_4_GPIO_Port, LED_WIFI_2_4_Pin},
     {LED_WIFI_5_GPIO_Port, LED_WIFI_5_Pin},
 }};
 
 std::atomic<bool> system_ready{false};
-std::array<std::atomic<bool>, 3> link_initialized{};
+std::array<std::atomic<bool>, LINK_COUNT> link_initialized{};
 
 void set_led(const Led &led, bool on) {
     if (on) {
@@ -48,14 +48,14 @@ void set_led(const Led &led, bool on) {
 }
 
 void led_task(void *) {
-    std::array<std::uint32_t, 3> acked_seen{};
-    std::array<std::optional<std::uint32_t>, 3> last_ack_ms{};
+    std::array<std::uint32_t, LINK_COUNT> acked_seen{};
+    std::array<std::optional<std::uint32_t>, LINK_COUNT> last_ack_ms{};
     for (;;) {
         const std::uint32_t now = HAL_GetTick();
         set_led(SYSTEM_LED, system_ready);
         for (std::size_t index = 0; index < LINK_LEDS.size(); ++index) {
             const std::uint32_t acked =
-                link_status::snapshot(static_cast<config::Link>(index)).heartbeats_acked;
+                link_status::snapshot(static_cast<Link>(index)).heartbeats_acked;
             if (acked != acked_seen[index]) {
                 acked_seen[index] = acked;
                 last_ack_ms[index] = now;
@@ -72,7 +72,7 @@ void led_task(void *) {
 
 bool init() { return osThreadNew(led_task, nullptr, &TASK_ATTRIBUTES) != nullptr; }
 
-void mark_initialized(config::Link link) {
+void mark_initialized(Link link) {
     link_initialized[static_cast<std::size_t>(link)] = true;
 }
 

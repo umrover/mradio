@@ -39,6 +39,7 @@
 #include "lwip/api.h"
 #include "lwip/netif.h"
 #include "lwip/netifapi.h"
+#include "lwip/tcpip.h"
 
 #if LWIP_IPV4
 
@@ -961,8 +962,10 @@ static cy_rslt_t internal_udp_send(struct netconn* handler, cy_lwip_packet_t* pa
     /* Call the wifi-mw-core network activity function to resume the network stack */
     cy_network_activity_notify(CY_NETWORK_ACTIVITY_TX);
 
-    /* Bind the interface to the socket */
+    /* Bind the interface to the socket, mradio: raw API calls from this thread need the core lock */
+    LOCK_TCPIP_CORE();
     udp_bind_netif(handler->pcb.udp, cy_network_get_nw_interface(type, index));
+    UNLOCK_TCPIP_CORE();
 
     /* Send a packet */
     packet->p->len = packet->p->tot_len;

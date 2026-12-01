@@ -418,8 +418,12 @@ whd_result_t whd_wifi_init_ap(whd_interface_t ifp, whd_ssid_t *ssid, whd_securit
         CHECK_RETURN_WITH_SEMAPHORE(whd_proto_set_iovar(prim_ifp, buffer, 0), &ap->whd_wifi_sleep_flag);
     }
 
-    /* Set the chanspec */
-    CHECK_RETURN_WITH_SEMAPHORE(whd_wifi_set_chanspec(ifp, CH20MHZ_CHSPEC(chanspec) ), &ap->whd_wifi_sleep_flag);
+    /* Set the chanspec, mradio: keeping a width the caller set instead of forcing 20 MHz */
+    if ( (chanspec & GET_C_VAR(whd_driver, CHANSPEC_BW_MASK) ) == 0 )
+    {
+        chanspec = CH20MHZ_CHSPEC(chanspec);
+    }
+    CHECK_RETURN_WITH_SEMAPHORE(whd_wifi_set_chanspec(ifp, chanspec), &ap->whd_wifi_sleep_flag);
 
     data = (uint32_t *)whd_proto_get_iovar_buffer(whd_driver, &buffer, (uint16_t)8, "bsscfg:" IOVAR_STR_WSEC);
     CHECK_IOCTL_BUFFER_WITH_SEMAPHORE(data, &ap->whd_wifi_sleep_flag);

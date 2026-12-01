@@ -1,10 +1,8 @@
 #pragma once
 
 #include <atomic>
-#include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <string_view>
 
 namespace mrover {
@@ -25,13 +23,10 @@ public:
     Radio(const Radio &) = delete;
     Radio &operator=(const Radio &) = delete;
 
+    bool is_on() const;
     bool is_peer_up() const;
     // station only
     std::optional<int32_t> rssi_dbm() const;
-
-    // TODO: not implemented
-    bool send(std::span<const std::byte> payload, uint32_t timeout_ms);
-    std::optional<size_t> recv(std::span<std::byte> buffer, uint32_t timeout_ms);
 
 protected:
     Radio() = default;
@@ -39,7 +34,6 @@ protected:
 
     [[nodiscard]] bool begin_init(Role role);
     void finish_init();
-    bool is_on() const;
     bool is_ap() const;
     void set_peer_up(bool up);
 

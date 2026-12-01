@@ -606,6 +606,27 @@ whd_result_t whd_wifi_set_channel(whd_interface_t ifp, uint32_t channel)
     return WHD_SUCCESS;
 }
 
+whd_result_t whd_wifi_switch_ap_chanspec(whd_interface_t ifp, wl_chanspec_t chanspec, uint8_t beacon_count)
+{
+    whd_buffer_t buffer;
+    wl_chan_switch_t *chan_switch;
+    whd_driver_t whd_driver;
+
+    CHECK_IFP_NULL(ifp);
+    whd_driver = ifp->whd_driver;
+    CHECK_DRIVER_NULL(whd_driver);
+
+    chan_switch = (wl_chan_switch_t *)whd_proto_get_iovar_buffer(whd_driver, &buffer, sizeof(wl_chan_switch_t),
+                                                                 IOVAR_STR_CSA);
+    CHECK_IOCTL_BUFFER(chan_switch);
+    chan_switch->chspec = htod16(chanspec);
+    chan_switch->count = beacon_count;
+    chan_switch->mode = 1;
+    chan_switch->reg = 0;
+    CHECK_RETURN(whd_proto_set_iovar(ifp, buffer, 0) );
+    return WHD_SUCCESS;
+}
+
 whd_result_t whd_wifi_get_channel(whd_interface_t ifp, uint32_t *channel)
 {
     whd_buffer_t buffer;

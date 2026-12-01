@@ -16,6 +16,7 @@
 
 #include "FreeRTOS.h"
 #include "config.hpp"
+#include "control.hpp"
 #include "eth.hpp"
 #include "link_status.hpp"
 #include "lwip/apps/fs.h"
@@ -26,8 +27,10 @@
 #include "lwip/tcpip.h"
 #include "lwip/timeouts.h"
 #include "mcu_temp.hpp"
+#include "mradio.hpp"
 #include "portable.h"
 #include "stm32h7xx_hal.h"
+#include "tcpip_lock.hpp"
 #include "uptime.hpp"
 
 extern "C" {
@@ -39,19 +42,27 @@ namespace mrover::web {
 namespace {
 
 constexpr std::size_t MAX_POST_BODY_BYTES = 1024;
+constexpr std::size_t MAX_POSTS_IN_FLIGHT = 2;
 constexpr std::string_view POST_RESPONSE_URI = "/api/.post";
+// long enough for the reboot response to leave the TCP send buffer first
+constexpr std::uint32_t REBOOT_DELAY_MS = 500;
 
 using ArduinoJson::JsonDocument;
 using ArduinoJson::JsonObject;
 
+// httpd answers a POST only once every body byte is acknowledged, so holding them back defers it
 struct PostSlot {
     void *connection = nullptr;
+    std::uint32_t tag = 0;
     bool reboot = false;
     std::size_t content_length = 0;
+    std::size_t unacknowledged_bytes = 0;
     std::string body;
+    std::unique_ptr<char[]> response;
 };
 
 std::vector<PostSlot> post_slots;
+std::uint32_t next_post_tag = 1;
 // httpd opens the response file inside the same httpd_post_finished call, so one slot suffices
 std::unique_ptr<char[]> pending_post_response;
 std::string_view reset_reason = "unknown";
@@ -135,52 +146,51 @@ std::unique_ptr<char[]> error_response(const config::ApiError &error) {
     return make_response(error.status, [&error](JsonDocument &json) { write_error(json, error); });
 }
 
+template <typename Value> void write_optional(JsonObject json, const char *key, const std::optional<Value> &value) {
+    if (value) {
+        json[key] = *value;
+    }
+    else {
+        json[key] = nullptr;
+    }
+}
+
 void write_link_state(JsonObject link_json, const link_status::Snapshot &link,
                       std::uint32_t now_ms) {
-    link_json["state"] = link.up ? "up" : "down";
+    link_json["state"] = link_status::state_name(link);
     link_json["state_s"] = (now_ms - link.changed_ms) / 1000;
 }
 
 void write_heartbeats(JsonObject link_json, const link_status::Snapshot &link) {
-    if (link.rtt_ms) {
-        link_json["rtt_ms"] = *link.rtt_ms;
-    }
-    else {
-        link_json["rtt_ms"] = nullptr;
-    }
+    write_optional(link_json, "rtt_ms", link.rtt_ms);
     link_json["heartbeats_sent"] = link.heartbeats_sent;
     link_json["heartbeats_acked"] = link.heartbeats_acked;
 }
 
 void write_local_link(JsonObject link_json, const link_status::Snapshot &link) {
-    if (link.rssi_dbm) {
-        link_json["rssi_dbm"] = *link.rssi_dbm;
-    }
-    else {
-        link_json["rssi_dbm"] = nullptr;
-    }
-    link_json["mcs"] = nullptr;
-    link_json["tx_bytes"] = 0;
-    link_json["rx_bytes"] = 0;
-    link_json["tx_packets"] = nullptr;
-    link_json["tx_failed"] = nullptr;
-    link_json["txq_depth"] = 0;
-    link_json["txq_drops"] = 0;
+    write_optional(link_json, "rssi_dbm", link.rssi_dbm);
+    write_optional(link_json, "mcs", link.tx.mcs);
+    link_json["tx_bytes"] = link.tx_bytes;
+    link_json["rx_bytes"] = link.rx_bytes;
+    write_optional(link_json, "tx_packets", link.tx.packets);
+    write_optional(link_json, "tx_failed", link.tx.failed);
+    link_json["txq_depth"] = nullptr;
+    write_optional(link_json, "txq_drops", link.tx.queue_drops);
 }
 
 void write_status(JsonDocument &json) {
-    const config::Config &current = config::current();
+    const config::Config running = running_config();
     const std::uint32_t now_ms = HAL_GetTick();
-    const link_status::Snapshot halow_link = link_status::snapshot(config::Link::halow);
+    const link_status::Snapshot halow_link = link_status::snapshot(Link::halow);
 
     const JsonObject halow = json["links"]["halow"].to<JsonObject>();
     write_link_state(halow, halow_link, now_ms);
-    halow["sub_band"] = config::sub_band_name(current.halow.sub_band);
-    halow["bw_mhz"] = current.halow.bw_mhz;
+    halow["sub_band"] = config::sub_band_name(running.halow.sub_band);
+    halow["bw_mhz"] = running.halow.bw_mhz;
     write_heartbeats(halow, halow_link);
 
-    const auto wifi_links = {std::tuple{"wifi_2_4", config::Link::wifi_2_4, current.wifi_2_4},
-                             std::tuple{"wifi_5", config::Link::wifi_5, current.wifi_5}};
+    const auto wifi_links = {std::tuple{"wifi_2_4", Link::wifi_2_4, running.wifi_2_4},
+                             std::tuple{"wifi_5", Link::wifi_5, running.wifi_5}};
     for (const auto &[name, link, settings] : wifi_links) {
         const link_status::Snapshot wifi_link = link_status::snapshot(link);
         const JsonObject wifi = json["links"][name].to<JsonObject>();
@@ -198,26 +208,16 @@ void write_status(JsonDocument &json) {
     local["fw"] = MRADIO_FW_VERSION;
     write_local_link(local["links"]["halow"].to<JsonObject>(), halow_link);
     write_local_link(local["links"]["wifi_2_4"].to<JsonObject>(),
-                     link_status::snapshot(config::Link::wifi_2_4));
+                     link_status::snapshot(Link::wifi_2_4));
     write_local_link(local["links"]["wifi_5"].to<JsonObject>(),
-                     link_status::snapshot(config::Link::wifi_5));
+                     link_status::snapshot(Link::wifi_5));
 
     const JsonObject system = local["system"].to<JsonObject>();
-    if (const std::optional<int32_t> mcu_temp_c = mcu_temp::read_c()) {
-        system["mcu_temp_c"] = *mcu_temp_c;
-    }
-    else {
-        system["mcu_temp_c"] = nullptr;
-    }
+    write_optional(system, "mcu_temp_c", mcu_temp::read_c());
     // the mmosal alloc shim routes malloc and new to this heap too
     system["heap_free"] = xPortGetFreeHeapSize();
     system["heap_min"] = xPortGetMinimumEverFreeHeapSize();
-    if (cm7_load_pct.has_value()) {
-        system["cm7_load_pct"] = *cm7_load_pct;
-    }
-    else {
-        system["cm7_load_pct"] = nullptr;
-    }
+    write_optional(system, "cm7_load_pct", cm7_load_pct);
     system["cm4_load_pct"] = nullptr;
     system["eth"] = eth::link_state();
     system["reset_reason"] = reset_reason;
@@ -254,18 +254,39 @@ void capture_reset_reason() {
 
 void reboot_now(void * /*arg*/) { NVIC_SystemReset(); }
 
-std::unique_ptr<char[]> handle_post(bool reboot, std::string_view body) {
-    if (reboot) {
-        // Long enough for the reboot response to leave the TCP send buffer first
-        sys_timeout(500, reboot_now, nullptr);
-        return make_response(200, [](JsonDocument &json) { json["ok"] = true; });
-    }
-    if (const auto error = config::apply_patch(body)) {
-        return error_response(*error);
-    }
+std::unique_ptr<char[]> config_response() {
     return make_response(200, [](JsonDocument &json) {
         config::write_json(json.to<ArduinoJson::JsonVariant>(), config::current());
     });
+}
+
+// call with the core lock held
+void respond(std::vector<PostSlot>::iterator slot, std::unique_ptr<char[]> response) {
+    slot->response = std::move(response);
+    void *const connection = slot->connection;
+    const auto acknowledged = static_cast<u16_t>(slot->unacknowledged_bytes);
+    slot->unacknowledged_bytes = 0;
+    // httpd_post_finished erases the slot from inside this call
+    httpd_post_data_recved(connection, acknowledged);
+}
+
+void on_patch_done(std::uint32_t tag, std::optional<config::ApiError> error) {
+    const auto slot = std::ranges::find(post_slots, tag, &PostSlot::tag);
+    if (slot == post_slots.end()) {
+        return;
+    }
+    respond(slot, error ? error_response(*error) : config_response());
+}
+
+void start_post(std::vector<PostSlot>::iterator slot) {
+    if (slot->reboot) {
+        sys_timeout(REBOOT_DELAY_MS, reboot_now, nullptr);
+        respond(slot, make_response(200, [](JsonDocument &json) { json["ok"] = true; }));
+        return;
+    }
+    if (!control::submit_patch(slot->body, slot->tag, on_patch_done)) {
+        respond(slot, error_response(config::make_error(503, "busy", "", "a change is in progress")));
+    }
 }
 
 void set_response_uri(char *response_uri, u16_t response_uri_len) {
@@ -292,12 +313,10 @@ int open_response(fs_file *file, std::unique_ptr<char[]> response) {
 
 } // namespace
 
-bool init(config::Net boot_net) {
+bool init() {
     capture_reset_reason();
-    config::init(boot_net);
 
-    // a net saved to config takes precedence
-    const config::Net &net = config::current().net;
+    const config::Net net = config::current().net;
     ip4_addr_t ip;
     ip4_addr_t mask;
     ip4_addr_set_u32(&ip, lwip_htonl(net.ip));
@@ -306,10 +325,11 @@ bool init(config::Net boot_net) {
         return false;
     }
 
-    LOCK_TCPIP_CORE();
-    httpd_init();
-    sample_load(nullptr);
-    UNLOCK_TCPIP_CORE();
+    {
+        const TcpipCoreLock lock;
+        httpd_init();
+        sample_load(nullptr);
+    }
     std::printf("web: serving on http://%s\n", config::format_ipv4(net.ip).c_str());
     return true;
 }
@@ -374,20 +394,25 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
                            response_uri, response_uri_len);
     }
     if (content_len < 0 || static_cast<std::size_t>(content_len) > MAX_POST_BODY_BYTES) {
-        return reject_post(
-            mrover::config::make_error(413, "too_large", "", "body larger than 1024 bytes"),
-            response_uri, response_uri_len);
+        return reject_post(mrover::config::make_error(413, "too_large", "",
+                                                      "body larger than " +
+                                                          std::to_string(MAX_POST_BODY_BYTES) +
+                                                          " bytes"),
+                           response_uri, response_uri_len);
     }
-    if (post_slots.size() >= 2) {
+    if (post_slots.size() >= MAX_POSTS_IN_FLIGHT) {
         return reject_post(
             mrover::config::make_error(503, "busy", "", "too many requests in flight"),
             response_uri, response_uri_len);
     }
     post_slots.push_back(PostSlot{.connection = connection,
+                                  .tag = next_post_tag++,
                                   .reboot = reboot,
                                   .content_length = static_cast<std::size_t>(content_len),
-                                  .body = {}});
-    *post_auto_wnd = 1;
+                                  .unacknowledged_bytes = 0,
+                                  .body = {},
+                                  .response = nullptr});
+    *post_auto_wnd = 0;
     return ERR_OK;
 }
 
@@ -397,17 +422,20 @@ err_t httpd_post_receive_data(void *connection, struct pbuf *p) {
     }
     using namespace mrover::web;
     const auto slot = std::ranges::find(post_slots, connection, &PostSlot::connection);
-    err_t result = ERR_VAL;
-    if (slot != post_slots.end()) {
-        const std::size_t received = slot->body.size();
-        const std::size_t count =
-            std::min<std::size_t>(p->tot_len, slot->content_length - received);
-        slot->body.resize(received + count);
-        pbuf_copy_partial(p, slot->body.data() + received, static_cast<u16_t>(count), 0);
-        result = ERR_OK;
+    if (slot == post_slots.end()) {
+        pbuf_free(p);
+        return ERR_VAL;
     }
+    slot->unacknowledged_bytes += p->tot_len;
+    const std::size_t received = slot->body.size();
+    const std::size_t count = std::min<std::size_t>(p->tot_len, slot->content_length - received);
+    slot->body.resize(received + count);
+    pbuf_copy_partial(p, slot->body.data() + received, static_cast<u16_t>(count), 0);
     pbuf_free(p);
-    return result;
+    if (slot->body.size() == slot->content_length) {
+        start_post(slot);
+    }
+    return ERR_OK;
 }
 
 void httpd_post_finished(void *connection, char *response_uri, u16_t response_uri_len) {
@@ -416,11 +444,11 @@ void httpd_post_finished(void *connection, char *response_uri, u16_t response_ur
     if (slot == post_slots.end()) {
         return;
     }
-    const PostSlot finished = std::move(*slot);
+    PostSlot finished = std::move(*slot);
     post_slots.erase(slot);
-    // httpd also calls this when the client disconnects mid body, and then nobody reads a response
-    if (finished.body.size() == finished.content_length) {
-        pending_post_response = handle_post(finished.reboot, finished.body);
+    // httpd also calls this when the client disconnects first, and then nobody reads a response
+    if (finished.response) {
+        pending_post_response = std::move(finished.response);
         set_response_uri(response_uri, response_uri_len);
     }
 }
