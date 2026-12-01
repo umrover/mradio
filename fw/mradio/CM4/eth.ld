@@ -10,6 +10,7 @@ SECTIONS
   {
     *(.RxDescripSection)
     *(.TxDescripSection)
+    *(.Rx_PoolSection)
     *(.eth_buffers)
   } >RAM_D2_SRAM3
 }

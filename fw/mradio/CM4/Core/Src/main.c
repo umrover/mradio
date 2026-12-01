@@ -271,7 +271,12 @@ static void MX_GPIO_Init(void)
 void StartDefaultTask(void *argument)
 {
   /* USER CODE BEGIN 5 */
-  eth_port_run();
+  ethInit();
+
+  for(;;)
+  {
+    osDelay(osWaitForever);
+  }
   /* USER CODE END 5 */
 }
 

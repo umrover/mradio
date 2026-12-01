@@ -112,6 +112,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${USER_SOURCES}
     ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/eth_bridge.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/RingBuffer.cpp
 )
 
 include("mmiot.cmake")

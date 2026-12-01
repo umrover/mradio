@@ -5,6 +5,8 @@
 #include <cstring>
 
 #include "FreeRTOS.h"
+#include "PacketHandler.hpp"
+#include "RingBuffer.hpp"
 #include "cmsis_os2.h"
 #include "eth_bridge.hpp"
 #include "lwip/etharp.h"
@@ -14,7 +16,6 @@
 namespace mrover::eth {
 namespace {
 
-using eth_bridge::Frame;
 using eth_bridge::PortState;
 
 constexpr uint16_t MTU_BYTES = 1500;
@@ -47,16 +48,28 @@ PortState wait_for_port() {
     return PortState::starting;
 }
 
+void input_frame(const uint8_t *bytes, uint16_t length) {
+    pbuf *const packet = pbuf_alloc(PBUF_RAW, length, PBUF_POOL);
+    if (packet == nullptr) {
+        return;
+    }
+    pbuf_take(packet, bytes, length);
+    if (eth_netif.input(packet, &eth_netif) != ERR_OK) {
+        pbuf_free(packet);
+    }
+}
+
+// ponytail: groups are unwrapped for lwIP here until the radio tunnel carries them whole
 void receive_frames() {
-    while (const Frame *const frame = eth_bridge::shared.for_cm7.front()) {
-        pbuf *const packet = pbuf_alloc(PBUF_RAW, frame->length, PBUF_POOL);
-        if (packet != nullptr) {
-            pbuf_take(packet, frame->bytes.data(), frame->length);
+    PacketHandler packet_handler;
+    while (const BufferSlot *const slot = tx_ring_buf.front()) {
+        if (slot->slot_type == SlotType::GROUPED_PACKET) {
+            packet_handler.degroupPackets(slot->packet.data(), slot->len, input_frame);
         }
-        eth_bridge::shared.for_cm7.pop();
-        if (packet != nullptr && eth_netif.input(packet, &eth_netif) != ERR_OK) {
-            pbuf_free(packet);
+        else {
+            input_frame(slot->packet.data(), slot->len);
         }
+        tx_ring_buf.pop();
     }
 }
 
@@ -98,15 +111,16 @@ void eth_task(void *) {
 
 // lwIP calls this only under the core lock, so this is the ring's one producer
 err_t transmit(netif * /*interface*/, pbuf *packet) {
-    Frame *const slot = eth_bridge::shared.for_cm4.reserve();
-    if (slot == nullptr || packet->tot_len > slot->bytes.size()) {
-        eth_bridge::shared.dropped_for_cm4.fetch_add(1, std::memory_order_relaxed);
+    BufferSlot *const buf_slot = rx_ring_buf.reserve();
+    if (buf_slot == nullptr || packet->tot_len > buf_slot->packet.size()) {
+        eth_bridge::shared.rx_ring_dropped.fetch_add(1, std::memory_order_relaxed);
         return ERR_MEM;
     }
-    pbuf_copy_partial(packet, slot->bytes.data(), packet->tot_len, 0);
-    slot->length = packet->tot_len;
-    eth_bridge::shared.for_cm4.commit();
-    eth_bridge::notify(eth_bridge::HSEM_FRAMES_FOR_CM4);
+    pbuf_copy_partial(packet, buf_slot->packet.data(), packet->tot_len, 0);
+    buf_slot->len = packet->tot_len;
+    buf_slot->slot_type = SlotType::SINGLE_FRAME;
+    rx_ring_buf.push();
+    eth_bridge::notify(eth_bridge::HSEM_RX_RING);
     return ERR_OK;
 }
 
@@ -159,7 +173,7 @@ bool init(const ip4_addr_t &ip, const ip4_addr_t &mask) {
         std::printf("eth: netif add failed\n");
         return false;
     }
-    eth_bridge::listen(eth_bridge::HSEM_FRAMES_FOR_CM7, HSEM1_IRQn);
+    eth_bridge::listen(eth_bridge::HSEM_TX_RING, HSEM1_IRQn);
     if (osThreadNew(eth_task, nullptr, &ETH_TASK_ATTRIBUTES) == nullptr) {
         std::printf("eth: task create failed\n");
         return false;
@@ -194,7 +208,7 @@ extern "C" {
 void HSEM1_IRQHandler(void) { HAL_HSEM_IRQHandler(); }
 
 void HAL_HSEM_FreeCallback(uint32_t mask) {
-    if (mrover::eth_bridge::take_notification(mrover::eth_bridge::HSEM_FRAMES_FOR_CM7, mask)) {
+    if (mrover::eth_bridge::take_notification(mrover::eth_bridge::HSEM_TX_RING, mask)) {
         osSemaphoreRelease(mrover::eth::frames_ready);
     }
 }

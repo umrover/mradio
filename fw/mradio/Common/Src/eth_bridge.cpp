@@ -1,40 +1,12 @@
 #include "eth_bridge.hpp"
 
 #include "FreeRTOS.h"
+#include "RingBuffer.hpp"
 
 namespace mrover::eth_bridge {
 
 // constant initialized, so neither core's startup code writes it, see sram4.ld
 [[gnu::section(".eth_bridge")]] constinit Shared shared;
-
-void FrameRing::reset() {
-    m_head.store(0);
-    m_tail.store(0);
-}
-
-Frame *FrameRing::reserve() {
-    const std::uint32_t head = m_head.load(std::memory_order_relaxed);
-    if (head - m_tail.load(std::memory_order_acquire) == RING_SLOTS) {
-        return nullptr;
-    }
-    return &m_slots[head % RING_SLOTS];
-}
-
-void FrameRing::commit() {
-    m_head.store(m_head.load(std::memory_order_relaxed) + 1, std::memory_order_release);
-}
-
-const Frame *FrameRing::front() const {
-    const std::uint32_t tail = m_tail.load(std::memory_order_relaxed);
-    if (m_head.load(std::memory_order_acquire) == tail) {
-        return nullptr;
-    }
-    return &m_slots[tail % RING_SLOTS];
-}
-
-void FrameRing::pop() {
-    m_tail.store(m_tail.load(std::memory_order_relaxed) + 1, std::memory_order_release);
-}
 
 namespace {
 
@@ -55,10 +27,10 @@ void reset() {
     shared.mac_address = board_mac_address();
     shared.port_state.store(PortState::starting);
     shared.phy_address.store(0);
-    shared.dropped_for_cm7.store(0);
-    shared.dropped_for_cm4.store(0);
-    shared.for_cm7.reset();
-    shared.for_cm4.reset();
+    shared.tx_ring_dropped.store(0);
+    shared.rx_ring_dropped.store(0);
+    tx_ring_buf.init();
+    rx_ring_buf.init();
 }
 
 void notify(std::uint32_t semaphore) {

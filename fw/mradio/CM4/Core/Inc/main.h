@@ -67,7 +67,9 @@ extern "C" {
 void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
-void eth_port_run(void);
+void ethInit(void);
+void checkRxBuf(void);
+void handleEthRx(const uint8_t* frame, uint16_t len);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/

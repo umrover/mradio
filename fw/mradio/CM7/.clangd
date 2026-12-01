@@ -1,0 +1,3 @@
+# the harness builds here on every flash, CM7/build is the stale top-level CubeMX build
+CompileFlags:
+  CompilationDatabase: ../build/link_test_ap
