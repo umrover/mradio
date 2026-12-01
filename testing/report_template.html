@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-__REFRESH__
 <title>__TITLE__</title>
 <style>
 :root {
@@ -53,7 +52,7 @@ summary { cursor: pointer; }
     <h2>Stops</h2>
     <div class="scroll"><table id="segments"></table></div>
   </div>
-  <div class="readout" id="readout">Hover a chart to read the 5 s windows at that time.</div>
+  <div class="readout" id="readout">Hover a chart to read the windows at that time.</div>
   <div id="charts" style="display:flex;flex-direction:column;gap:12px"></div>
   <div class="panel">
     <h2>Events</h2>
@@ -115,6 +114,9 @@ const ALL_CHARTS = links.flatMap(link => {
 });
 // every line a board prints carries the same load, so one link's windows stand for the board
 const cpuLink = links[0];
+if (cpuLink) ALL_CHARTS.push({ title: "Distance from base", unit: "m", digits: 0, zero: true, series: [
+  { name: "car", board: board(cpuLink, "sta"), color: "var(--s1)", value: w => w.distance_m },
+] });
 if (cpuLink) ALL_CHARTS.push({ title: "CPU load", unit: "%", digits: 0, zero: true, series: [
   { name: "AP", board: board(cpuLink, "ap"), color: "var(--s1)", value: w => w.cpu_pct },
   { name: "STA", board: board(cpuLink, "sta"), color: "var(--s2)", value: w => w.cpu_pct },
@@ -250,8 +252,8 @@ function draw(chart) {
 function nearest(list, t) {
   let best = null;
   for (const w of list) if (best === null || Math.abs(w.t - t) < Math.abs(best.t - t)) best = w;
-  // a window more than one window away is a gap, not a reading
-  return best !== null && Math.abs(best.t - t) <= 5 ? best : null;
+  // a window more than a couple of windows away is a gap, not a reading
+  return best !== null && Math.abs(best.t - t) <= 2.5 ? best : null;
 }
 
 let hoveredT = null;
@@ -265,14 +267,14 @@ function showTime(t) {
     line.style.visibility = t === null ? "hidden" : "visible";
     if (t !== null) { line.setAttribute("x1", chart.X(t).toFixed(1)); line.setAttribute("x2", chart.X(t).toFixed(1)); }
   }
-  if (t === null) { readout.textContent = "Hover a chart to read the 5 s windows at that time."; return; }
+  if (t === null) { readout.textContent = "Hover a chart to read the windows at that time."; return; }
   const text = [clock(t)];
   for (const link of links) for (const role of ["ap", "sta"]) {
     const w = nearest(boardWindows[board(link, role)] ?? [], t);
     if (w === null) continue;
     text.push(`${boardName(link, role)} [${w.segment}] tx ${fmt(w.tx_kbps / 1000, 2, "")} rx ${fmt(w.rx_kbps / 1000, 2, "")} Mbps ` +
       `loss ${fmt(w.loss_pct, 1, "%")} ping ${w.ping_recv}/${w.ping_total} ${fmt(w.rtt_ms, 0, " ms")}` +
-      (role === "sta" ? ` rssi ${fmt(w.rssi_dbm, 0, " dBm")} mcs ${w.mcs ?? "n/a"}` : ""));
+      (role === "sta" ? ` rssi ${fmt(w.rssi_dbm, 0, " dBm")} mcs ${w.mcs ?? "n/a"} at ${fmt(w.distance_m, 0, " m")}` : ""));
   }
   readout.textContent = text.join("  ");
 }
@@ -306,18 +308,20 @@ window.addEventListener("resize", () => {
 });
 
 fillTable("segments",
-  [["stop", "text"], ["board", "text"], ["start"], ["length"], ["windows"], ["tx Mbps"], ["rx Mbps"], ["loss"], ["ping"], ["rtt ms"], ["rssi dBm"], ["mcs"], ["cpu"]],
+  [["stop", "text"], ["board", "text"], ["start"], ["length"], ["windows"], ["tx Mbps"], ["rx Mbps"], ["loss"], ["ping"], ["rtt ms"], ["rssi dBm"], ["mcs"], ["cpu"], ["dist m"]],
   run.segments.map(s => [s.label, boardName(s.link, s.role), clock(s.start_t), `${(s.end_t - s.start_t).toFixed(0)} s`, String(s.windows),
     fmt(s.tx_mbps, 2, ""), fmt(s.rx_mbps, 2, ""), fmt(s.loss_pct, 1, "%"), `${s.ping_recv}/${s.ping_total}`,
-    fmt(s.rtt_ms, 0, ""), fmt(s.rssi_dbm, 0, ""), s.top_mcs === null ? "n/a" : String(s.top_mcs), fmt(s.cpu_pct, 0, "%")]));
+    fmt(s.rtt_ms, 0, ""), fmt(s.rssi_dbm, 0, ""), s.top_mcs === null ? "n/a" : String(s.top_mcs), fmt(s.cpu_pct, 0, "%"),
+    fmt(s.distance_m, 0, "")]));
 fillTable("events", [["time"], ["board", "text"], ["event", "text"], ["line", "text"]],
   [...run.events, ...run.marks].sort((a, b) => a.t - b.t).map(e => [clock(e.t), e.board.toUpperCase(), e.kind, e.text]));
 fillTable("windows",
-  [["time"], ["board", "text"], ["stop", "text"], ["uptime"], ["tx kbps"], ["rx kbps"], ["pkts"], ["lost"], ["ooo"], ["ping"], ["rtt ms"], ["rssi dBm"], ["mcs"], ["att"], ["ok"], ["stall"], ["err"], ["cpu"]],
+  [["time"], ["board", "text"], ["stop", "text"], ["uptime"], ["tx kbps"], ["rx kbps"], ["pkts"], ["lost"], ["ooo"], ["ping"], ["rtt ms"], ["rssi dBm"], ["mcs"], ["att"], ["ok"], ["stall"], ["err"], ["cpu"], ["dist m"], ["via", "text"]],
   windows.map(w => [clock(w.t), boardName(w.link, w.role), w.segment, `${w.uptime_s}s`, String(w.tx_kbps), String(w.rx_kbps), String(w.pkts),
     String(w.lost), String(w.ooo), `${w.ping_recv}/${w.ping_total}`, w.rtt_ms === null ? "" : String(w.rtt_ms),
     w.rssi_dbm === null ? "" : String(w.rssi_dbm), w.mcs === null ? "" : String(w.mcs), String(w.attempts), String(w.acked),
-    String(w.stalls), String(w.errors), w.cpu_pct === null ? "" : `${w.cpu_pct}%`]));
+    String(w.stalls), String(w.errors), w.cpu_pct === null ? "" : `${w.cpu_pct}%`,
+    w.distance_m === null ? "" : w.distance_m.toFixed(0), w.relayed ? "relay" : "console"]));
 </script>
 </body>
 </html>

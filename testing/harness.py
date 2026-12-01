@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Link test harness: flash a board with the HaLow and Wi-Fi link test, then capture the consoles into a live report."""
+"""Link test harness: flash a board with the HaLow and Wi-Fi link test, then capture the consoles behind a live dashboard."""
 
 from __future__ import annotations
 
 import argparse
+import bisect
 import csv
 import glob
 import html
 import json
+import math
 import os
+import queue
 import re
 import select
 import subprocess
@@ -18,16 +21,18 @@ import threading
 import time
 import tty
 import webbrowser
-from collections.abc import Callable
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TextIO, cast
+from typing import TextIO, cast, override
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parent
 PROJECT = REPO / "fw" / "mradio"
 REPORT_TEMPLATE_PATH = ROOT / "report_template.html"
+DASHBOARD_PATH = ROOT / "dashboard.html"
 RESULTS_DIR = ROOT / "results"
 ROLES = ("ap", "sta")
 LINKS = ("halow", "wifi_5", "wifi_2_4")
@@ -35,16 +40,26 @@ SUB_BANDS = ("low", "mid", "high")
 WIDTHS_MHZ = (1, 2, 4, 8)
 CONFIG_SECTOR = 15
 CONSOLE_GLOB = "/dev/serial/by-id/usb-STMicroelectronics_STLINK*"
+GPS_GLOB = "/dev/serial/by-id/usb-u-blox*"
 CONSOLE_LOST_MARKER = "#harness: console lost"
 MARK_SOURCE = "mark"
+GPS_SOURCE = "gps"
+BASE_SOURCE = "base"
+# the base relays its windows over the radios, so the rover's console carries both ends
+RELAY_PREFIX = "peer "
 FLASH_RECORD_NAME = "link_test.json"
 # morselib's src/driver at -Os puts the receiver in a slow mode of about 4 Mbps on most boots
 MORSELIB_OPT = "-O2"
 STALE_DRAIN_S = 1.0
-LIVE_REFRESH_S = 5.0
 DEFAULT_MINUTES = 1.0
 COMMANDS = ("flash", "capture", "report")
-LIVE_REFRESH_TAG = f'<meta http-equiv="refresh" content="{LIVE_REFRESH_S:g}">'
+DASHBOARD_PORT = 8765
+# a page that opens late replays this much, about 15 minutes at 1 s windows on two radios
+DASHBOARD_HISTORY = 8000
+DASHBOARD_KEEPALIVE_S = 10.0
+EARTH_RADIUS_M = 6_371_000.0
+# a window takes its distance from a fix this close in time, GPS reports once a second
+FIX_MATCH_S = 1.5
 
 WINDOW_PATTERN = re.compile(
     r"link test (?:(halow|wifi_5|wifi_2_4) )?(ap|sta): t=(\d+)s tx (\d+) kbps rx (\d+) kbps pkts (\d+) lost (\d+) ooo (\d+) "
@@ -107,6 +122,26 @@ class Window:
     errors: int
     loss_pct: float | None
     cpu_pct: int | None
+    relayed: bool = False
+    distance_m: float | None = None
+
+
+@dataclass
+class GpsFix:
+    t: float
+    epoch: float
+    quality: int
+    satellites: int
+    hdop: float | None
+    lat: float | None
+    lon: float | None
+
+
+@dataclass
+class BasePoint:
+    t: float
+    lat: float
+    lon: float
 
 
 @dataclass
@@ -134,6 +169,7 @@ class Segment:
     rssi_dbm: float | None
     top_mcs: int | None
     cpu_pct: float | None
+    distance_m: float | None = None
 
 
 @dataclass
@@ -141,13 +177,16 @@ class ParsedRun:
     windows: list[Window] = field(default_factory=lambda: list[Window]())
     events: list[Event] = field(default_factory=lambda: list[Event]())
     marks: list[Event] = field(default_factory=lambda: list[Event]())
+    fixes: list[GpsFix] = field(default_factory=lambda: list[GpsFix]())
+    bases: list[BasePoint] = field(default_factory=lambda: list[BasePoint]())
 
 
 @dataclass
 class Console:
-    index: int
+    source: str
     path: str
     fd: int
+    is_board: bool = True
     pending: bytes = b""
     lost: bool = False
 
@@ -159,6 +198,9 @@ def run(command: list[str], description: str) -> None:
 
 def build_dir(role: str) -> Path:
     return PROJECT / "build" / f"link_test_{role}"
+
+
+CM4_BUILD_DIR = PROJECT / "build" / "cm4"
 
 
 def flash(settings: FlashSettings, probe_index: int) -> None:
@@ -181,15 +223,29 @@ def flash(settings: FlashSettings, probe_index: int) -> None:
         "cmake configure",
     )
     run(["cmake", "--build", str(directory)], "build")
+    # CM4 runs the Ethernet port, which does not depend on the role or the link test
     run(
         [
-            "STM32_Programmer_CLI", "-c", "port=SWD", f"index={probe_index}", "mode=UR", "reset=HWrst",
+            "cmake", "-S", str(PROJECT / "CM4"), "-B", str(CM4_BUILD_DIR), "-G", "Ninja",
+            f"-DCMAKE_TOOLCHAIN_FILE={PROJECT / 'gcc-arm-none-eabi.cmake'}",
+            "-DCMAKE_BUILD_TYPE=Release",
+        ],
+        "cm4 cmake configure",
+    )
+    run(["cmake", "--build", str(CM4_BUILD_DIR)], "cm4 build")
+    probe = ["STM32_Programmer_CLI", "-c", "port=SWD", f"index={probe_index}", "mode=UR"]
+    run(
+        [
+            *probe,
             # a saved config overrides the build's defaults, so drop it, bank 2 sector 7
             "-e", str(CONFIG_SECTOR),
-            "-w", str(directory / "mradio_CM7.elf"), "-v", "-rst",
+            "-w", str(directory / "mradio_CM7.elf"), "-v",
+            "-w", str(CM4_BUILD_DIR / "mradio_CM4.elf"), "-v",
         ],
         "flash",
     )
+    # a reset in the same session leaves the cores in the flash loader, so it gets its own
+    run([*probe, "reset=HWrst", "-hardRst"], "reset")
     _ = (directory / FLASH_RECORD_NAME).write_text(json.dumps(asdict(settings), indent=2) + "\n")
 
 
@@ -248,22 +304,31 @@ def reset_probes(count: int, failures: list[str]) -> None:
 
 
 class CaptureLog:
-    def __init__(self, log: TextIO) -> None:
+    def __init__(self, log: TextIO, dashboard: Dashboard | None = None) -> None:
         self.log: TextIO = log
+        self.dashboard: Dashboard | None = dashboard
         self.stops: int = 0
+        # the dashboard's buttons write from the server's threads
+        self.lock: threading.Lock = threading.Lock()
 
-    def write(self, source: str, text: str) -> None:
-        now = time.time()
-        _ = self.log.write(f"{now:.3f} {source} {text}\n")
-        self.log.flush()
-        print(f"[{datetime.fromtimestamp(now):%H:%M:%S} {source}] {text}", flush=True)
+    def write(self, source: str, text: str, echo: bool = True) -> None:
+        with self.lock:
+            now = time.time()
+            _ = self.log.write(f"{now:.3f} {source} {text}\n")
+            self.log.flush()
+            if echo:
+                print(f"[{datetime.fromtimestamp(now):%H:%M:%S} {source}] {text}", flush=True)
+            if self.dashboard is not None:
+                self.dashboard.handle(now, source, text)
 
-    def mark(self, typed: str) -> None:
+    def mark(self, typed: str) -> str:
         label = typed.strip()
         if not label:
-            self.stops += 1
-            label = f"stop {self.stops}"
+            with self.lock:
+                self.stops += 1
+                label = f"stop {self.stops}"
         self.write(MARK_SOURCE, label)
+        return label
 
 
 def feed(console: Console, chunk: bytes, capture_log: CaptureLog) -> None:
@@ -271,23 +336,22 @@ def feed(console: Console, chunk: bytes, capture_log: CaptureLog) -> None:
     *complete, console.pending = console.pending.split(b"\n")
     for raw_line in complete:
         text = raw_line.decode("utf-8", errors="replace").strip("\r\x00 ")
-        if text:
-            capture_log.write(str(console.index), text)
+        if not text:
+            continue
+        if console.is_board:
+            capture_log.write(console.source, text)
+        elif text[3:6] == "GGA":
+            # GGA alone carries the fix, and the receiver's other sentences would bury the log
+            capture_log.write(console.source, text, echo=False)
 
 
-def pump(
-    consoles: list[Console], capture_log: CaptureLog, until: float | None, refresh: Callable[[], None]
-) -> None:
+def pump(consoles: list[Console], capture_log: CaptureLog, until: float | None) -> None:
     stdin_fd = sys.stdin.fileno()
     watch_stdin = True
-    refreshed_at = time.monotonic()
     while True:
-        if time.monotonic() - refreshed_at >= LIVE_REFRESH_S:
-            refresh()
-            refreshed_at = time.monotonic()
         active = [console for console in consoles if not console.lost]
-        if not active:
-            print("every console is gone, stopping", file=sys.stderr)
+        if not any(console.is_board for console in active):
+            print("every board console is gone, stopping", file=sys.stderr)
             return
         timeout = 0.5 if until is None else min(until - time.monotonic(), 0.5)
         if timeout <= 0:
@@ -297,7 +361,7 @@ def pump(
         if watch_stdin and stdin_fd in ready:
             typed = sys.stdin.readline()
             if typed:
-                capture_log.mark(typed)
+                _ = capture_log.mark(typed)
             else:
                 # stdin closed, e.g. run from a script, so marks can no longer come in
                 watch_stdin = False
@@ -313,9 +377,9 @@ def pump(
             if chunk:
                 feed(console, chunk, capture_log)
             else:
-                # the ST-LINK dropping off USB ends its tty
+                # a USB serial device dropping off ends its tty
                 console.lost = True
-                capture_log.write(str(console.index), CONSOLE_LOST_MARKER)
+                capture_log.write(console.source, CONSOLE_LOST_MARKER)
 
 
 def drain(consoles: list[Console], seconds: float) -> None:
@@ -335,14 +399,234 @@ def run_dir_name(started: datetime, name: str) -> str:
     return f"{started:%Y-%m-%d_%H%M%S}" + (f"_{slug}" if slug else "")
 
 
-def capture(minutes: float, name: str, reset: bool, open_report: bool) -> Path:
+class Dashboard:
+    """Turns captured lines into JSON messages for every open dashboard page."""
+
+    def __init__(self, name: str, started_epoch: float) -> None:
+        self.started_epoch: float = started_epoch
+        self.lock: threading.Lock = threading.Lock()
+        # a page that opens late replays this to catch up
+        self.history: deque[str] = deque(maxlen=DASHBOARD_HISTORY)
+        self.subscribers: list[queue.Queue[str | None]] = []
+        self.direct_roles: set[str] = set()
+        self.roles: dict[str, str] = {}
+        self.segment: str = "start"
+        self.fix: GpsFix | None = None
+        self.base: BasePoint | None = None
+        # sent ahead of the history on every connect, so a reconnecting page knows to start over
+        self.meta: str = json.dumps({"kind": "meta", "name": name, "started_epoch": started_epoch})
+
+    def publish(self, message: dict[str, object]) -> None:
+        text = json.dumps(message)
+        with self.lock:
+            self.history.append(text)
+            for subscriber in self.subscribers:
+                try:
+                    subscriber.put_nowait(text)
+                except queue.Full:
+                    continue
+
+    def subscribe(self) -> queue.Queue[str | None]:
+        subscriber: queue.Queue[str | None] = queue.Queue(maxsize=2 * DASHBOARD_HISTORY)
+        with self.lock:
+            subscriber.put_nowait(self.meta)
+            for text in self.history:
+                subscriber.put_nowait(text)
+            self.subscribers.append(subscriber)
+        return subscriber
+
+    def unsubscribe(self, subscriber: queue.Queue[str | None]) -> None:
+        with self.lock:
+            if subscriber in self.subscribers:
+                self.subscribers.remove(subscriber)
+
+    def close(self) -> None:
+        self.publish({"kind": "end"})
+        with self.lock:
+            for subscriber in self.subscribers:
+                try:
+                    subscriber.put_nowait(None)
+                except queue.Full:
+                    continue
+
+    def latest_fix(self) -> GpsFix | None:
+        with self.lock:
+            return self.fix
+
+    def handle(self, epoch: float, source: str, text: str) -> None:
+        t = epoch - self.started_epoch
+        if source == MARK_SOURCE:
+            with self.lock:
+                self.segment = text
+            self.publish({"kind": "mark", "t": t, "text": text})
+            return
+        if source == BASE_SOURCE:
+            base = parse_base(t, text)
+            if base is not None:
+                with self.lock:
+                    self.base = base
+                self.publish({"kind": "base", **asdict(base)})
+            return
+        if source == GPS_SOURCE and (fix := parse_gga(epoch, t, text)) is not None:
+            with self.lock:
+                self.fix = fix
+                distance = distance_from_base(fix, self.base)
+            self.publish({"kind": "gps", **asdict(fix), "distance_m": distance})
+            return
+        with self.lock:
+            segment = self.segment
+        window = parse_window(epoch, t, text, segment)
+        if window is not None:
+            self.handle_window(source, window)
+            return
+        banner = BANNER_PATTERN.search(text)
+        with self.lock:
+            if banner is not None:
+                self.roles[source] = banner.group(1)
+            board = self.roles.get(source, f"console {source}")
+        kind = classify_event(text)
+        if kind is not None:
+            self.publish({"kind": "event", "t": t, "board": board, "event": kind, "text": text})
+
+    def handle_window(self, source: str, window: Window) -> None:
+        with self.lock:
+            if window.relayed and window.role in self.direct_roles:
+                return
+            if not window.relayed:
+                self.direct_roles.add(window.role)
+                self.roles[source] = window.role
+            if self.fix is not None and abs(self.fix.epoch - window.epoch) <= FIX_MATCH_S:
+                window.distance_m = distance_from_base(self.fix, self.base)
+        self.publish({"kind": "window", **asdict(window)})
+
+
+class DashboardServer(ThreadingHTTPServer):
+    daemon_threads: bool = True
+
+    def __init__(self, address: tuple[str, int], dashboard: Dashboard, capture_log: CaptureLog) -> None:
+        super().__init__(address, DashboardHandler)
+        self.dashboard: Dashboard = dashboard
+        self.capture_log: CaptureLog = capture_log
+
+
+class DashboardHandler(BaseHTTPRequestHandler):
+    def owner(self) -> DashboardServer:
+        return cast(DashboardServer, self.server)
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        # the terminal is for the consoles, and the page polls nothing worth logging
+        return
+
+    def send_json(self, status: int, body: dict[str, object]) -> None:
+        payload = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        _ = self.wfile.write(payload)
+
+    def do_GET(self) -> None:
+        if self.path == "/":
+            try:
+                page = DASHBOARD_PATH.read_bytes()
+            except OSError:
+                self.send_json(500, {"error": f"dashboard page not found at {DASHBOARD_PATH}"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            _ = self.wfile.write(page)
+        elif self.path == "/events":
+            self.stream_events()
+        else:
+            self.send_json(404, {"error": "not found"})
+
+    def stream_events(self) -> None:
+        dashboard = self.owner().dashboard
+        subscriber = dashboard.subscribe()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            while True:
+                try:
+                    message = subscriber.get(timeout=DASHBOARD_KEEPALIVE_S)
+                except queue.Empty:
+                    # a comment line, so a dead connection surfaces as a write error
+                    _ = self.wfile.write(b": keepalive\n\n")
+                    self.wfile.flush()
+                    continue
+                if message is None:
+                    return
+                _ = self.wfile.write(f"data: {message}\n\n".encode())
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        finally:
+            dashboard.unsubscribe(subscriber)
+
+    def do_POST(self) -> None:
+        # a JSON content type forces a preflight, so another site in the browser cannot post marks
+        if self.headers.get("Content-Type") != "application/json":
+            self.send_json(415, {"error": "send Content-Type: application/json"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            length = -1
+        if not 0 <= length <= 1024:
+            self.send_json(413, {"error": "body must be at most 1024 bytes"})
+            return
+        try:
+            body = cast(object, json.loads(self.rfile.read(length) or b"{}"))
+        except json.JSONDecodeError:
+            self.send_json(400, {"error": "body is not JSON"})
+            return
+        owner = self.owner()
+        if self.path == "/api/mark":
+            kind = cast(dict[str, object], body).get("kind") if isinstance(body, dict) else None
+            if kind not in ("stop", "drive"):
+                self.send_json(400, {"error": "kind must be stop or drive"})
+                return
+            label = owner.capture_log.mark("" if kind == "stop" else "drive")
+            self.send_json(200, {"label": label})
+        elif self.path == "/api/base":
+            fix = owner.dashboard.latest_fix()
+            if fix is None or fix.lat is None or fix.lon is None:
+                self.send_json(409, {"error": "no GPS fix yet"})
+                return
+            owner.capture_log.write(BASE_SOURCE, f"{fix.lat:.7f} {fix.lon:.7f}")
+            self.send_json(200, {"lat": fix.lat, "lon": fix.lon, "satellites": fix.satellites})
+        else:
+            self.send_json(404, {"error": "not found"})
+
+
+def start_dashboard_server(dashboard: Dashboard, capture_log: CaptureLog) -> DashboardServer:
+    # localhost only, since the buttons write into the run
+    try:
+        server = DashboardServer(("127.0.0.1", DASHBOARD_PORT), dashboard, capture_log)
+    except OSError:
+        server = DashboardServer(("127.0.0.1", 0), dashboard, capture_log)
+    threading.Thread(target=server.serve_forever, name="dashboard", daemon=True).start()
+    return server
+
+
+def capture(minutes: float, name: str, reset: bool, open_dashboard: bool) -> Path:
     paths = sorted(glob.glob(CONSOLE_GLOB))
     if not paths:
         raise HarnessError(f"no ST-LINK console under {CONSOLE_GLOB}, plug in a board")
+    gps_paths = sorted(glob.glob(GPS_GLOB))
     started = datetime.now().astimezone()
     run_dir = RESULTS_DIR / run_dir_name(started, name)
     run_dir.mkdir(parents=True, exist_ok=False)
-    consoles = [Console(index, path, open_console(path)) for index, path in enumerate(paths)]
+    consoles = [Console(str(index), path, open_console(path)) for index, path in enumerate(paths)]
+    if gps_paths:
+        consoles.append(Console(GPS_SOURCE, gps_paths[0], open_console(gps_paths[0]), is_board=False))
+    else:
+        print(f"warning: no GPS under {GPS_GLOB}, distance stays blank", file=sys.stderr)
     # the ST-LINK replays what the board printed while the port was closed, so drop it
     drain(consoles, STALE_DRAIN_S)
     t0 = time.monotonic()
@@ -354,42 +638,42 @@ def capture(minutes: float, name: str, reset: bool, open_report: bool) -> Path:
             started_epoch=started.timestamp(),
             captured_s=round(time.monotonic() - t0, 1),
             name=name,
-            consoles=paths,
+            consoles=[console.path for console in consoles],
             reset=reset,
             flashes=flashes,
         )
         _ = (run_dir / "meta.json").write_text(json.dumps(asdict(meta), indent=2) + "\n")
 
-    def refresh_live_report() -> None:
-        save_meta()
-        try:
-            _ = write_report(run_dir, live=True)
-        except HarnessError as error:
-            print(f"warning: live report not written, {error}", file=sys.stderr)
-
-    refresh_live_report()
-    report_uri = (run_dir / "report.html").as_uri()
-    print(f"capturing {len(consoles)} console(s) for {minutes:g} min into {run_dir}")
-    print(f"live report: {report_uri}")
-    if open_report and not webbrowser.open(report_uri):
-        print("warning: no browser opened, open the link above by hand", file=sys.stderr)
-    print("press Enter at each stop to mark it, or type a label such as 'drive' then Enter, Ctrl-C ends")
+    save_meta()
+    dashboard = Dashboard(name, started.timestamp())
     with (run_dir / "capture.log").open("w") as log:
-        capture_log = CaptureLog(log)
+        capture_log = CaptureLog(log, dashboard)
+        server = start_dashboard_server(dashboard, capture_log)
+        dashboard_url = f"http://127.0.0.1:{server.server_address[1]}/"
+        print(f"capturing {len(paths)} board console(s){' and the GPS' if gps_paths else ''} "
+              + f"for {minutes:g} min into {run_dir}")
+        print(f"dashboard: {dashboard_url}")
+        if open_dashboard and not webbrowser.open(dashboard_url):
+            print("warning: no browser opened, open the link above by hand", file=sys.stderr)
+        print("mark stops with the dashboard buttons, or Enter here, Ctrl-C ends")
         for console in consoles:
-            capture_log.write(str(console.index), f"#harness: console {console.path}")
+            capture_log.write(console.source, f"#harness: console {console.path}")
         reset_failures: list[str] = []
         # each reset takes seconds, so it runs beside the reader to keep the boot lines on time
-        resetter = threading.Thread(target=reset_probes, args=(len(consoles), reset_failures), daemon=True)
+        board_count = len(paths)
+        resetter = threading.Thread(target=reset_probes, args=(board_count, reset_failures), daemon=True)
         try:
             if reset:
                 resetter.start()
-            pump(consoles, capture_log, t0 + minutes * 60, refresh_live_report)
+            pump(consoles, capture_log, t0 + minutes * 60)
         except KeyboardInterrupt:
             print("\nstopped, writing the report", file=sys.stderr)
         finally:
             if resetter.is_alive():
                 resetter.join()
+            dashboard.close()
+            server.shutdown()
+            server.server_close()
             for console in consoles:
                 os.close(console.fd)
         for failure in reset_failures:
@@ -452,12 +736,118 @@ def parse_window(epoch: float, t: float, text: str, segment: str) -> Window | No
         errors=errors,
         loss_pct=100 * lost / (pkts + lost) if pkts + lost > 0 else None,
         cpu_pct=optional_int(groups[19]),
+        relayed=text.startswith(RELAY_PREFIX),
     )
+
+
+def nmea_checksum_ok(sentence: str) -> bool:
+    if not sentence.startswith("$") or "*" not in sentence:
+        return False
+    body, _, checksum = sentence[1:].partition("*")
+    expected = 0
+    for character in body:
+        expected ^= ord(character)
+    try:
+        return int(checksum[:2], 16) == expected
+    except ValueError:
+        return False
+
+
+# NMEA writes ddmm.mmmm, or dddmm.mmmm for longitude
+def nmea_degrees(value: str, hemisphere: str) -> float | None:
+    if hemisphere not in ("N", "S", "E", "W") or "." not in value:
+        return None
+    point = value.index(".")
+    try:
+        degrees = float(value[: point - 2]) + float(value[point - 2 :]) / 60
+    except ValueError:
+        return None
+    return -degrees if hemisphere in ("S", "W") else degrees
+
+
+def parse_gga(epoch: float, t: float, sentence: str) -> GpsFix | None:
+    if not nmea_checksum_ok(sentence):
+        return None
+    fields = sentence[1:].partition("*")[0].split(",")
+    if len(fields) < 9 or not fields[0].endswith("GGA"):
+        return None
+    quality = int(fields[6]) if fields[6].isdigit() else 0
+    try:
+        hdop = float(fields[8]) if fields[8] else None
+    except ValueError:
+        hdop = None
+    has_fix = quality > 0
+    return GpsFix(
+        t=t,
+        epoch=epoch,
+        quality=quality,
+        satellites=int(fields[7]) if fields[7].isdigit() else 0,
+        hdop=hdop,
+        lat=nmea_degrees(fields[2], fields[3]) if has_fix else None,
+        lon=nmea_degrees(fields[4], fields[5]) if has_fix else None,
+    )
+
+
+def parse_base(t: float, text: str) -> BasePoint | None:
+    parts = text.split()
+    if len(parts) != 2:
+        return None
+    try:
+        lat, lon = float(parts[0]), float(parts[1])
+    except ValueError:
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return BasePoint(t=t, lat=lat, lon=lon)
+
+
+def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    half_chord = (
+        math.sin((phi2 - phi1) / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    )
+    return 2 * EARTH_RADIUS_M * math.asin(math.sqrt(min(half_chord, 1.0)))
+
+
+def distance_from_base(fix: GpsFix | None, base: BasePoint | None) -> float | None:
+    if fix is None or base is None or fix.lat is None or fix.lon is None:
+        return None
+    return haversine_m(base.lat, base.lon, fix.lat, fix.lon)
+
+
+# a base set partway through a run still measures the windows before it
+def base_at(bases: list[BasePoint], t: float) -> BasePoint | None:
+    earlier = [base for base in bases if base.t <= t]
+    if earlier:
+        return earlier[-1]
+    return bases[0] if bases else None
+
+
+def attach_distances(parsed: ParsedRun) -> None:
+    located = sorted((fix for fix in parsed.fixes if fix.lat is not None), key=lambda fix: fix.epoch)
+    if not located or not parsed.bases:
+        return
+    epochs = [fix.epoch for fix in located]
+    for window in parsed.windows:
+        index = bisect.bisect_left(epochs, window.epoch)
+        candidates = located[max(index - 1, 0) : index + 1]
+        fix = min(candidates, key=lambda candidate: abs(candidate.epoch - window.epoch))
+        if abs(fix.epoch - window.epoch) <= FIX_MATCH_S:
+            window.distance_m = distance_from_base(fix, base_at(parsed.bases, fix.t))
+
+
+# a board plugged in here reports itself, so its relayed copy is only used when it is not
+def drop_relayed_duplicates(windows: list[Window]) -> list[Window]:
+    direct_roles = {window.role for window in windows if not window.relayed}
+    return [window for window in windows if not (window.relayed and window.role in direct_roles)]
 
 
 def classify_event(text: str) -> str | None:
     if text == CONSOLE_LOST_MARKER:
         return "console lost"
+    if text.startswith("eth: link down"):
+        return "eth down"
     if BANNER_PATTERN.search(text):
         return "boot"
     if text.startswith("halow: link down"):
@@ -487,9 +877,19 @@ def parse_capture(entries: list[tuple[float, str, str]], started_epoch: float) -
             segment = text
             parsed.marks.append(Event(t=t, board="mark", kind="mark", text=text))
             continue
+        if source == BASE_SOURCE:
+            base = parse_base(t, text)
+            if base is not None:
+                parsed.bases.append(base)
+                parsed.events.append(Event(t=t, board="gps", kind="base set", text=text))
+            continue
+        if source == GPS_SOURCE and (fix := parse_gga(epoch, t, text)) is not None:
+            parsed.fixes.append(fix)
+            continue
         window = parse_window(epoch, t, text, segment)
         if window is not None:
-            roles[source] = window.role
+            if not window.relayed:
+                roles[source] = window.role
             parsed.windows.append(window)
             continue
         banner = BANNER_PATTERN.search(text)
@@ -498,6 +898,8 @@ def parse_capture(entries: list[tuple[float, str, str]], started_epoch: float) -
         kind = classify_event(text)
         if kind is not None:
             parsed.events.append(Event(t=t, board=roles.get(source, f"console {source}"), kind=kind, text=text))
+    parsed.windows = drop_relayed_duplicates(parsed.windows)
+    attach_distances(parsed)
     return parsed
 
 
@@ -528,6 +930,7 @@ def summarize_windows(label: str, link: str, role: str, windows: list[Window], s
         rssi_dbm=mean([float(window.rssi_dbm) for window in windows if window.rssi_dbm is not None]),
         top_mcs=max(mcs_counts, key=lambda mcs: mcs_counts[mcs]) if mcs_counts else None,
         cpu_pct=mean([float(window.cpu_pct) for window in windows if window.cpu_pct is not None]),
+        distance_m=mean([window.distance_m for window in windows if window.distance_m is not None]),
     )
 
 
@@ -538,7 +941,7 @@ def segments(parsed: ParsedRun, captured_s: float) -> list[Segment]:
         end_t = bounds[index + 1][1] if index + 1 < len(bounds) else max(captured_s, start_t)
         for link in LINKS:
             for role in ROLES:
-                # a 5 s window only belongs to a segment when it ended inside it
+                # a window only belongs to a segment when it ended inside it
                 inside = [
                     window for window in parsed.windows
                     if window.link == link and window.role == role and start_t < window.t <= end_t
@@ -590,7 +993,7 @@ def write_csv(path: Path, windows: list[Window]) -> None:
             writer.writerow([utc, *("" if values[name] is None else values[name] for name in names)])
 
 
-def write_report(run_dir: Path, live: bool = False) -> tuple[Path, list[Segment]]:
+def write_report(run_dir: Path) -> tuple[Path, list[Segment]]:
     meta = load_meta(run_dir)
     parsed = parse_capture(read_capture(run_dir / "capture.log"), meta.started_epoch)
     segment_rows = segments(parsed, meta.captured_s)
@@ -601,6 +1004,7 @@ def write_report(run_dir: Path, live: bool = False) -> tuple[Path, list[Segment]
         "events": [asdict(event) for event in parsed.events],
         "marks": [asdict(mark) for mark in parsed.marks],
         "segments": [asdict(segment) for segment in segment_rows],
+        "bases": [asdict(base) for base in parsed.bases],
     }
     if not REPORT_TEMPLATE_PATH.exists():
         raise HarnessError(f"report template not found at {REPORT_TEMPLATE_PATH}")
@@ -608,8 +1012,7 @@ def write_report(run_dir: Path, live: bool = False) -> tuple[Path, list[Segment]
     embedded = json.dumps(payload).replace("</", "<\\/")
     page = (
         REPORT_TEMPLATE_PATH.read_text()
-        .replace("__REFRESH__", LIVE_REFRESH_TAG if live else "")
-        .replace("__TITLE__", html.escape(title + (", live" if live else "")))
+        .replace("__TITLE__", html.escape(title))
         .replace("__RUN_DATA__", embedded)
     )
     report_path = run_dir / "report.html"
@@ -631,7 +1034,7 @@ def segment_line(segment: Segment) -> str:
         f"loss {format_optional(segment.loss_pct, 1, '%'):>6}  ping {segment.ping_recv}/{segment.ping_total}  "
         f"rtt {format_optional(segment.rtt_ms, 0, ' ms'):>7}  rssi {format_optional(segment.rssi_dbm, 0, ' dBm'):>8}  "
         f"mcs {'n/a' if segment.top_mcs is None else segment.top_mcs:<3}  "
-        f"cpu {format_optional(segment.cpu_pct, 0, '%'):>4}"
+        f"cpu {format_optional(segment.cpu_pct, 0, '%'):>4}  dist {format_optional(segment.distance_m, 0, ' m'):>7}"
     )
 
 
@@ -682,7 +1085,7 @@ def main(argv: list[str]) -> int:
     _ = capture_parser.add_argument("--minutes", type=float, default=None,
                                     help=f"capture length, asked for when not given, default {DEFAULT_MINUTES:g}")
     _ = capture_parser.add_argument("--reset", action="store_true", help="reset the local boards when capture starts")
-    _ = capture_parser.add_argument("--no-open", action="store_true", help="print the report link without opening it")
+    _ = capture_parser.add_argument("--no-open", action="store_true", help="print the dashboard link without opening it")
 
     report_parser = commands.add_parser("report", help="rebuild the report of a past run")
     _ = report_parser.add_argument("run_dir", type=Path)

@@ -1,13 +1,29 @@
 #!/usr/bin/env python3
 import json
+import queue
 import tempfile
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 import harness
 
 T0 = 1_000_000.0
+
+
+def nmea(body: str) -> str:
+    checksum = 0
+    for character in body:
+        checksum ^= ord(character)
+    return f"${body}*{checksum:02X}"
+
+
+# 42 deg 17.0000 min N, 83 deg 42.0000 min W
+GGA_AT_BASE = nmea("GPGGA,120000.00,4217.0000,N,08342.0000,W,1,08,0.9,250.0,M,-34.0,M,,")
+# 0.009 deg of latitude north of the base, about 1000.8 m
+GGA_1KM_NORTH = nmea("GPGGA,120010.00,4217.5400,N,08342.0000,W,1,07,1.1,250.0,M,-34.0,M,,")
+GGA_NO_FIX = nmea("GPGGA,120000.00,,,,,0,00,99.99,,,,,,")
 
 
 def window_line(
@@ -100,17 +116,109 @@ def main() -> None:
         meta = harness.RunMeta("2026-11-21T09:05:07-05:00", T0, 20, "</script>", ["/dev/null"], False, [settings])
         _ = (run_dir / "meta.json").write_text(json.dumps(asdict(meta)))
         _ = (run_dir / "capture.log").write_text("".join(f"{epoch:.3f} {source} {text}\n" for epoch, source, text in entries))
-        live_path, _ = harness.write_report(run_dir, live=True)
-        assert harness.LIVE_REFRESH_TAG in live_path.read_text()
         report_path, report_rows = harness.write_report(run_dir)
         page = report_path.read_text()
-        assert harness.LIVE_REFRESH_TAG not in page and "__REFRESH__" not in page
+        assert "__TITLE__" not in page and "__RUN_DATA__" not in page
         assert not (run_dir / "report.html.partial").exists()
         assert report_rows == rows
         assert page.count("</script>") == 2, "the name must not close the data script early"
         csv_lines = (run_dir / "windows.csv").read_text().splitlines()
         assert len(csv_lines) == 6 and csv_lines[0].startswith("utc,t,link,role,segment")
+        assert csv_lines[0].endswith(",relayed,distance_m")
+
+    check_gps()
+    check_relay_and_distance()
+    check_dashboard()
     print("ok")
+
+
+def check_gps() -> None:
+    fix = harness.parse_gga(T0, 0, GGA_AT_BASE)
+    assert fix is not None and fix.quality == 1 and fix.satellites == 8 and fix.hdop == 0.9
+    assert fix.lat is not None and abs(fix.lat - (42 + 17 / 60)) < 1e-9
+    assert fix.lon is not None and abs(fix.lon + (83 + 42 / 60)) < 1e-9
+    searching = harness.parse_gga(T0, 0, GGA_NO_FIX)
+    assert searching is not None and searching.quality == 0 and searching.lat is None
+    assert harness.parse_gga(T0, 0, GGA_AT_BASE[:-2] + "00") is None, "a bad checksum must be dropped"
+    assert harness.parse_gga(T0, 0, nmea("GPRMC,120000.00,A,4217.0000,N,08342.0000,W,0.0,0.0,011226,,,A")) is None
+    north = harness.parse_gga(T0, 0, GGA_1KM_NORTH)
+    base = harness.parse_base(0, "42.2833333 -83.7000000")
+    assert base is not None and harness.parse_base(0, "91 0") is None and harness.parse_base(0, "x y") is None
+    distance = harness.distance_from_base(north, base)
+    assert distance is not None and abs(distance - 1000.8) < 1.0, distance
+    assert harness.distance_from_base(searching, base) is None
+
+
+def check_relay_and_distance() -> None:
+    relayed_ap = harness.RELAY_PREFIX + window_line("ap", 0, 9000, 800, 8, "1/1", 5, "na", "na")
+    car_only = [
+        (T0 + 1, "gps", GGA_AT_BASE),
+        (T0 + 1.2, "base", "42.2833333 -83.7000000"),
+        (T0 + 10, "gps", GGA_1KM_NORTH),
+        (T0 + 10.4, "0", window_line("sta", 9100, 0, 0, 0, "1/1", 5, "-70", "mcs5 8MHz lgi")),
+        (T0 + 10.5, "0", relayed_ap),
+        (T0 + 30, "0", window_line("sta", 0, 0, 0, 0, "0/1", 0, "na", "na")),
+    ]
+    parsed = harness.parse_capture(car_only, T0)
+    assert [(window.role, window.relayed) for window in parsed.windows] == [("sta", False), ("ap", True), ("sta", False)]
+    assert len(parsed.bases) == 1 and abs(parsed.bases[0].t - 1.2) < 1e-6 and len(parsed.fixes) == 2
+    assert [event.kind for event in parsed.events] == ["base set"]
+    near = parsed.windows[0].distance_m
+    assert near is not None and abs(near - 1000.8) < 1.0
+    # 20 s after the last fix is too far from any reading to claim a distance
+    assert parsed.windows[2].distance_m is None
+    rows = harness.segments(parsed, captured_s=30)
+    assert rows[0].distance_m is not None and abs(rows[0].distance_m - 1000.8) < 1.0
+
+    # at the bench both consoles are plugged in, so the base's own lines win over its relayed copies
+    bench = [
+        (T0 + 1, "0", window_line("ap", 0, 9000, 800, 8, "1/1", 5, "na", "na")),
+        (T0 + 1.1, "1", relayed_ap),
+        (T0 + 1.2, "1", window_line("sta", 9100, 0, 0, 0, "1/1", 5, "-70", "na")),
+    ]
+    assert [(window.role, window.relayed) for window in harness.parse_capture(bench, T0).windows] == [
+        ("ap", False), ("sta", False)
+    ]
+
+
+def drain(subscriber: queue.Queue[str | None]) -> list[dict[str, object]]:
+    messages: list[dict[str, object]] = []
+    while True:
+        try:
+            text = subscriber.get_nowait()
+        except queue.Empty:
+            return messages
+        if text is None:
+            messages.append({"kind": "closed"})
+        else:
+            messages.append(cast(dict[str, object], json.loads(text)))
+
+
+def check_dashboard() -> None:
+    dashboard = harness.Dashboard("drive 1", T0)
+    dashboard.handle(T0 + 1, "0", "mradio, role sta, built Dec  1 2026 01:44:41")
+    dashboard.handle(T0 + 2, "gps", GGA_AT_BASE)
+    dashboard.handle(T0 + 2.1, "base", "42.2833333 -83.7000000")
+    dashboard.handle(T0 + 3, "0", window_line("sta", 9100, 0, 0, 0, "1/1", 5, "-70", "mcs5 8MHz lgi"))
+    dashboard.handle(T0 + 3.1, "0", harness.RELAY_PREFIX + window_line("ap", 0, 9000, 800, 8, "1/1", 5, "na", "na"))
+    dashboard.handle(T0 + 4, "0", "halow: link down, ip 192.168.2.2")
+    dashboard.handle(T0 + 5, "mark", "stop 1")
+    # a page that opens now gets the run's metadata first, then everything so far
+    late = drain(dashboard.subscribe())
+    kinds = [message["kind"] for message in late]
+    assert kinds == ["meta", "event", "gps", "base", "window", "window", "event", "mark"], kinds
+    assert late[0]["name"] == "drive 1" and late[1]["event"] == "boot"
+    assert late[4]["distance_m"] is not None and late[5]["relayed"] is True
+    assert late[6]["board"] == "sta" and late[6]["event"] == "link down"
+
+    # once the base's own console reports, its relayed copies are dropped
+    bench = harness.Dashboard("bench", T0)
+    subscriber = bench.subscribe()
+    bench.handle(T0 + 1, "1", window_line("ap", 0, 9000, 800, 8, "1/1", 5, "na", "na"))
+    bench.handle(T0 + 1.1, "0", harness.RELAY_PREFIX + window_line("ap", 0, 9000, 800, 8, "1/1", 5, "na", "na"))
+    bench.close()
+    assert [message["kind"] for message in drain(subscriber)] == ["meta", "window", "end", "closed"]
+
 
 
 if __name__ == "__main__":
