@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# usage: iperf3_recv.sh [nic cabled to the far radio] [address/prefix], asks for the nic when not given, Ctrl-C hands it back
+set -euo pipefail
+# the nic gets its own namespace, otherwise traffic between two of this PC's addresses goes over loopback
+NAMESPACE=mradio_far
+# iperf3_send.sh reads the address from here, since only root can look inside the namespace
+ADDRESS_FILE=${XDG_RUNTIME_DIR:-/tmp}/mradio_far_address
+command -v iperf3 >/dev/null || { echo "iperf3 is not installed, run: sudo dnf install iperf3" >&2; exit 1; }
+
+pick_nic() {
+    local path
+    local nics=()
+    for path in /sys/class/net/*; do
+        if [[ -e $path/device && ! -e $path/wireless ]]; then
+            nics+=("${path##*/}")
+        fi
+    done
+    if [[ ${#nics[@]} -eq 0 ]]; then
+        echo "found no wired interfaces" >&2
+        exit 1
+    fi
+    local labels=()
+    local name
+    for name in "${nics[@]}"; do
+        labels+=("$(ip -br addr show dev "$name" | tr -s ' ')")
+    done
+    echo "Which interface is cabled to the far radio? It leaves this PC's network until Ctrl-C." >&2
+    local PS3="number: "
+    local label
+    select label in "${labels[@]}"; do
+        if [[ -n $label ]]; then
+            nic=${nics[REPLY - 1]}
+            return
+        fi
+    done
+    exit 1
+}
+
+nic=${1:-}
+if [[ -z $nic ]]; then
+    pick_nic
+fi
+address=${2:-192.168.1.21/24}
+if ! ip link show "$nic" >/dev/null 2>&1; then
+    echo "no interface named $nic" >&2
+    ip -br link >&2
+    exit 2
+fi
+if ip netns list | grep -qw "^$NAMESPACE"; then
+    echo "namespace $NAMESPACE already exists, remove it with: sudo ip netns del $NAMESPACE" >&2
+    exit 1
+fi
+
+sudo ip netns add "$NAMESPACE"
+trap 'rm -f "$ADDRESS_FILE"; sudo ip netns del "$NAMESPACE"' EXIT
+trap 'exit 130' INT TERM
+sudo ip link set "$nic" netns "$NAMESPACE"
+sudo ip -n "$NAMESPACE" link set lo up
+sudo ip -n "$NAMESPACE" addr add "$address" dev "$nic"
+sudo ip -n "$NAMESPACE" link set "$nic" up
+echo "${address%/*}" > "$ADDRESS_FILE"
+echo "receiving on ${address%/*} through $nic"
+if [[ ${address%/*} != "192.168.1.21" ]]; then
+    echo "from another machine send with: ./iperf3_send.sh --to ${address%/*} <Mbps|tcp>"
+fi
+sudo ip netns exec "$NAMESPACE" iperf3 --server --format m
