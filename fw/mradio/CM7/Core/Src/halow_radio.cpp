@@ -164,13 +164,7 @@ halow::Bandwidth HalowRadio::bandwidth() const { return m_bandwidth; }
 link_status::TxStats HalowRadio::sample_tx_stats() {
     link_status::TxStats tx{.mcs = std::nullopt,
                             .packets = std::nullopt,
-                            .failed = std::nullopt,
-                            .queue_drops = std::nullopt,
-                            .rate_kbps = std::nullopt};
-    mmwlan_stats_umac_data umac_stats{};
-    if (mmwlan_get_umac_stats(&umac_stats) == MMWLAN_SUCCESS) {
-        tx.queue_drops = m_queue_drops.add(umac_stats.datapath_txq_frames_dropped);
-    }
+                            .failed = std::nullopt};
     mmwlan_rc_stats *const rc_stats = mmwlan_get_rc_stats();
     if (rc_stats == nullptr) {
         return tx;

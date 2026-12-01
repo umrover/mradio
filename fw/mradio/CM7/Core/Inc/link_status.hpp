@@ -12,8 +12,6 @@ struct TxStats {
     std::optional<std::uint8_t> mcs;
     std::optional<std::uint64_t> packets;
     std::optional<std::uint64_t> failed;
-    std::optional<std::uint64_t> queue_drops;
-    std::optional<std::uint32_t> rate_kbps;
 };
 
 // turns a driver counter that restarts at zero into a total since boot
@@ -42,6 +40,7 @@ struct Snapshot {
     std::uint64_t tx_bytes = 0;
     std::uint64_t rx_bytes = 0;
     TxStats tx;
+    std::optional<std::uint16_t> tx_loss_hundredths_pct;
 };
 
 void set_active(Link link, bool active);

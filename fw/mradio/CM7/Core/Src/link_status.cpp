@@ -1,5 +1,6 @@
 #include "link_status.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -28,6 +29,17 @@ public:
 };
 
 Snapshot &entry(Link link) { return links[static_cast<std::size_t>(link)]; }
+
+// an idle link sends a packet or two a second, too few for a shorter window to mean much
+constexpr std::uint32_t LOSS_WINDOW_MS = 10000;
+
+struct LossWindow {
+    std::uint32_t started_ms = 0;
+    std::uint64_t packets = 0;
+    std::uint64_t failed = 0;
+};
+
+std::array<std::optional<LossWindow>, LINK_COUNT> loss_windows;
 
 struct Tap {
     netif *interface = nullptr;
@@ -112,8 +124,27 @@ void set_signal(Link link, std::optional<std::int32_t> rssi_dbm,
 }
 
 void set_tx_stats(Link link, const TxStats &tx) {
+    const std::uint32_t now_ms = HAL_GetTick();
     const CriticalSection lock;
-    entry(link).tx = tx;
+    Snapshot &state = entry(link);
+    state.tx = tx;
+    std::optional<LossWindow> &window = loss_windows[static_cast<std::size_t>(link)];
+    if (!tx.packets || !tx.failed) {
+        window.reset();
+        state.tx_loss_hundredths_pct.reset();
+        return;
+    }
+    if (window && now_ms - window->started_ms < LOSS_WINDOW_MS) {
+        return;
+    }
+    if (window) {
+        const std::uint64_t sent = *tx.packets - window->packets;
+        const std::uint64_t failed = std::min(*tx.failed - window->failed, sent);
+        state.tx_loss_hundredths_pct =
+            sent == 0 ? std::nullopt
+                      : std::optional{static_cast<std::uint16_t>((failed * 10000 + sent / 2) / sent)};
+    }
+    window = LossWindow{.started_ms = now_ms, .packets = *tx.packets, .failed = *tx.failed};
 }
 
 Snapshot snapshot(Link link) {

@@ -55,7 +55,6 @@ private:
 
     link_status::RunningTotal m_tx_packets;
     link_status::RunningTotal m_tx_failed;
-    link_status::RunningTotal m_queue_drops;
     std::array<uint32_t, 64> m_rate_sent_seen{};
     std::optional<uint8_t> m_busiest_mcs;
 };

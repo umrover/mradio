@@ -176,16 +176,15 @@ void write_local_link(JsonObject link_json, const link_status::Snapshot &link) {
     }
     write_optional(link_json, "snr_db", snr_db);
     write_optional(link_json, "mcs", link.tx.mcs);
-    std::optional<std::uint32_t> tx_rate_mbps;
-    if (link.tx.rate_kbps) {
-        tx_rate_mbps = (*link.tx.rate_kbps + 500) / 1000;
-    }
-    write_optional(link_json, "tx_rate_mbps", tx_rate_mbps);
     link_json["tx_bytes"] = link.tx_bytes;
     link_json["rx_bytes"] = link.rx_bytes;
     write_optional(link_json, "tx_packets", link.tx.packets);
     write_optional(link_json, "tx_failed", link.tx.failed);
-    write_optional(link_json, "txq_drops", link.tx.queue_drops);
+    std::optional<double> tx_loss_pct;
+    if (link.tx_loss_hundredths_pct) {
+        tx_loss_pct = *link.tx_loss_hundredths_pct / 100.0;
+    }
+    write_optional(link_json, "tx_loss_pct", tx_loss_pct);
 }
 
 void write_status(JsonDocument &json) {

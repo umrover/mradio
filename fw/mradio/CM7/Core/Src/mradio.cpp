@@ -106,6 +106,8 @@ bool start_ping() {
 void halow_monitor_task(void *) {
     uint32_t replies_seen = 0;
     uint32_t pings_seen = 0;
+    uint32_t replies_total = 0;
+    uint32_t pings_total = 0;
     std::optional<uint32_t> last_reply_ms;
     std::optional<uint32_t> quiet_since_ms;
     uint32_t last_sample_ms = HAL_GetTick() - PING_INTERVAL_MS;
@@ -136,26 +138,31 @@ void halow_monitor_task(void *) {
         }
         mmping_stats(&stats);
         // the link test starts a new ping session every window, which zeroes the counts
-        if (stats.ping_total_count < pings_seen) {
-            replies_seen = 0;
-        }
+        const bool new_session =
+            stats.ping_total_count < pings_seen || stats.ping_recv_count < replies_seen;
+        const uint32_t new_pings =
+            new_session ? stats.ping_total_count : stats.ping_total_count - pings_seen;
+        const uint32_t new_replies =
+            new_session ? stats.ping_recv_count : stats.ping_recv_count - replies_seen;
         pings_seen = stats.ping_total_count;
-        if (stats.ping_recv_count != replies_seen) {
+        replies_seen = stats.ping_recv_count;
+        pings_total += new_pings;
+        replies_total += new_replies;
+        if (new_replies > 0) {
             last_reply_ms = HAL_GetTick();
         }
         link_status::set_up(Link::halow, radio.is_peer_up() && heard_recently(last_reply_ms));
         link_status::record_heartbeats(
-            Link::halow, stats.ping_total_count, stats.ping_recv_count,
+            Link::halow, pings_total, replies_total,
             stats.ping_recv_count > 0 ? std::optional{stats.ping_avg_time_ms} : std::nullopt);
-        if (stats.ping_recv_count == replies_seen) {
+        if (new_replies == 0) {
             continue;
         }
-        replies_seen = stats.ping_recv_count;
         const Radio::Signal signal = radio.signal();
         const std::optional<int32_t> rssi = signal.rssi_dbm;
         link_status::set_signal(Link::halow, rssi, signal.noise_dbm);
-        std::printf("halow: reply %lu/%lu avg %lu ms", static_cast<unsigned long>(replies_seen),
-                    static_cast<unsigned long>(stats.ping_total_count),
+        std::printf("halow: reply %lu/%lu avg %lu ms", static_cast<unsigned long>(replies_total),
+                    static_cast<unsigned long>(pings_total),
                     static_cast<unsigned long>(stats.ping_avg_time_ms));
         if (rssi.has_value()) {
             std::printf(" rssi %ld dBm", static_cast<long>(*rssi));

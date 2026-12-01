@@ -327,9 +327,7 @@ WifiRadio::Tuning WifiRadio::tuning() const {
 link_status::TxStats WifiRadio::sample_tx_stats() {
     link_status::TxStats tx{.mcs = std::nullopt,
                             .packets = std::nullopt,
-                            .failed = std::nullopt,
-                            .queue_drops = std::nullopt,
-                            .rate_kbps = std::nullopt};
+                            .failed = std::nullopt};
     const MutexLock lock{m_wcm_mutex};
     // an ioctl racing the join's netif setup hangs the join
     if (!is_on() || !is_peer_up()) {
@@ -340,7 +338,6 @@ link_status::TxStats WifiRadio::sample_tx_stats() {
         if (cy_wcm_get_wlan_statistics(interface_type(), &stats) == CY_RSLT_SUCCESS) {
             tx.packets = m_tx_packets.add(stats.tx_packets);
             tx.failed = m_tx_failed.add(stats.tx_failed);
-            tx.rate_kbps = stats.tx_bitrate;
         }
         return tx;
     }
@@ -359,7 +356,6 @@ link_status::TxStats WifiRadio::sample_tx_stats() {
     std::memcpy(&info, response.data(), sizeof info);
     tx.packets = m_tx_packets.add(info.tx_pkts);
     tx.failed = m_tx_failed.add(info.tx_failures);
-    tx.rate_kbps = info.tx_rate;
     return tx;
 }
 

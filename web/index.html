@@ -204,11 +204,8 @@
       const linkNames = ["halow", "wifi_2_4", "wifi_5"];
       // never reported, so these show N/A instead of a dash that reads as a failure
       const unsupportedPaths = new Set([
-        "local.links.halow.tx_rate_mbps",
         "local.links.wifi_2_4.mcs",
-        "local.links.wifi_2_4.txq_drops",
         "local.links.wifi_5.mcs",
-        "local.links.wifi_5.txq_drops",
         "local.system.cm4_load_pct",
       ]);
 
@@ -274,7 +271,10 @@
       function fillStatus(status) {
         for (const cell of statusSection.querySelectorAll("td[data-path]")) {
           const value = cell.dataset.path.split(".").reduce((parent, key) => parent?.[key], status);
-          cell.textContent = formatStatus(value);
+          cell.textContent =
+            cell.dataset.path.endsWith(".tx_loss_pct") && typeof value === "number"
+              ? value.toFixed(2)
+              : formatStatus(value);
         }
       }
 
@@ -329,7 +329,7 @@
       );
       addStatusTable(
         "Local links",
-        ["rssi_dbm", "noise_dbm", "snr_db", "mcs", "tx_rate_mbps", "tx_bytes", "rx_bytes", "tx_packets", "tx_failed", "txq_drops"],
+        ["rssi_dbm", "noise_dbm", "snr_db", "mcs", "tx_bytes", "rx_bytes", "tx_packets", "tx_failed", "tx_loss_pct"],
         linkNames,
         (field, link) => `local.links.${link}.${field}`,
       );
