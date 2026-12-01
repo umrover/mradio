@@ -2,8 +2,9 @@ set(MMIOT_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../mm-iot-sdk/framework)
 set(MMIOT_SHIMS ${MMIOT_ROOT}/src/platforms/mm-ekh08-h753/mm_shims)
 set(MMIOT_FW ${MMIOT_ROOT}/morsefirmware)
 set(MMIOT_FW_MBIN mm6108.mbin)
-# Calibration for the MM6108-MF16858 module
-set(MMIOT_BCF_MBIN bcf_mf16858.mbin)
+# Quectel's calibration for the FGH100M-H on the board, converted from morse-firmware bcf/quectel with convert-bin-to-mbin.py
+set(MMIOT_BCF_DIR ${CMAKE_CURRENT_SOURCE_DIR}/mmiot)
+set(MMIOT_BCF_MBIN bcf_fgh100mhaamd.mbin)
 
 # morselib fixes, patched directly into the submodule
 set(MORSELIB_PATCHES
@@ -232,8 +233,8 @@ add_custom_command(
         --redefine-sym _binary_${MMIOT_BCF_SYM}_end=bcf_binary_end
         --rename-section .data=.rodata,contents,alloc,load,readonly,data
         --set-section-alignment .data=4
-    WORKING_DIRECTORY ${MMIOT_FW}/mm6108/bcfs
-    DEPENDS ${MMIOT_FW}/mm6108/bcfs/${MMIOT_BCF_MBIN}
+    WORKING_DIRECTORY ${MMIOT_BCF_DIR}
+    DEPENDS ${MMIOT_BCF_DIR}/${MMIOT_BCF_MBIN}
 )
 
 file(GLOB MMIOT_LWIP_SRCS
