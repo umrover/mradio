@@ -272,7 +272,7 @@
         for (const cell of statusSection.querySelectorAll("td[data-path]")) {
           const value = cell.dataset.path.split(".").reduce((parent, key) => parent?.[key], status);
           cell.textContent =
-            cell.dataset.path.endsWith(".tx_loss_pct") && typeof value === "number"
+            cell.dataset.path.endsWith(".tx_pkt_loss_pct") && typeof value === "number"
               ? value.toFixed(2)
               : formatStatus(value);
         }
@@ -329,7 +329,7 @@
       );
       addStatusTable(
         "Local links",
-        ["rssi_dbm", "noise_dbm", "snr_db", "mcs", "tx_bytes", "rx_bytes", "tx_packets", "tx_failed", "tx_loss_pct"],
+        ["rssi_dbm", "noise_dbm", "snr_db", "mcs", "tx_bytes", "rx_bytes", "tx_packets", "tx_failed", "tx_pkt_loss_pct"],
         linkNames,
         (field, link) => `local.links.${link}.${field}`,
       );

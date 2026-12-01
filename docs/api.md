@@ -43,7 +43,7 @@ Base URL `http://<radio-ip>/api`
 | `local.links.<link>.rx_bytes`     | int           | IP bytes taken from the radio                                |
 | `local.links.<link>.tx_packets`   | int or null   | packets sent, HaLow counts each retry as another             |
 | `local.links.<link>.tx_failed`    | int or null   | packets not acked after all retries, HaLow counts each unacked try |
-| `local.links.<link>.tx_loss_pct`  | float or null | tx_failed over tx_packets in the last 10 s, to 0.01, null if none sent |
+| `local.links.<link>.tx_pkt_loss_pct` | float or null | tx_failed over tx_packets as a percent, to 0.01, null if none sent |
 | `local.system.mcu_temp_c`         | int or null   | MCU die temperature in °C, null if the ADC failed to start   |
 | `local.system.heap_free`          | int           | bytes free in the FreeRTOS heap, which malloc and new share  |
 | `local.system.heap_min`           | int           | bytes, lowest since boot to show max usage                   |

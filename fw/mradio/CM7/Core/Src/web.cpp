@@ -180,11 +180,13 @@ void write_local_link(JsonObject link_json, const link_status::Snapshot &link) {
     link_json["rx_bytes"] = link.rx_bytes;
     write_optional(link_json, "tx_packets", link.tx.packets);
     write_optional(link_json, "tx_failed", link.tx.failed);
-    std::optional<double> tx_loss_pct;
-    if (link.tx_loss_hundredths_pct) {
-        tx_loss_pct = *link.tx_loss_hundredths_pct / 100.0;
+    std::optional<double> tx_pkt_loss_pct;
+    if (link.tx.packets && link.tx.failed && *link.tx.packets > 0) {
+        const std::uint64_t failed = std::min(*link.tx.failed, *link.tx.packets);
+        const std::uint64_t hundredths = (failed * 10000 + *link.tx.packets / 2) / *link.tx.packets;
+        tx_pkt_loss_pct = static_cast<double>(hundredths) / 100.0;
     }
-    write_optional(link_json, "tx_loss_pct", tx_loss_pct);
+    write_optional(link_json, "tx_pkt_loss_pct", tx_pkt_loss_pct);
 }
 
 void write_status(JsonDocument &json) {

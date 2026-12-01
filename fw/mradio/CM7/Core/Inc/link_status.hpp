@@ -40,7 +40,6 @@ struct Snapshot {
     std::uint64_t tx_bytes = 0;
     std::uint64_t rx_bytes = 0;
     TxStats tx;
-    std::optional<std::uint16_t> tx_loss_hundredths_pct;
 };
 
 void set_active(Link link, bool active);
