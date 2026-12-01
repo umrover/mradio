@@ -105,12 +105,13 @@ file(GLOB USER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/*
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined include paths
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Inc
 )
 
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${USER_SOURCES}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/eth_bridge.cpp
 )
 
 include("mmiot.cmake")
@@ -118,8 +119,8 @@ include("web.cmake")
 include("wifi.cmake")
 
 # mradio_CM7.ld INCLUDEs these by name
-target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "-L${CMAKE_CURRENT_SOURCE_DIR}")
-foreach(script mradio_CM7.ld wifi.ld eth.ld stm32h745xx_flash_CM7.ld)
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "-L${CMAKE_CURRENT_SOURCE_DIR}" "-L${CMAKE_CURRENT_SOURCE_DIR}/../Common")
+foreach(script mradio_CM7.ld wifi.ld ../Common/sram4.ld stm32h745xx_flash_CM7.ld)
     set_property(TARGET ${CMAKE_PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${script}")
 endforeach()
 

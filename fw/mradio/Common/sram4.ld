@@ -1,4 +1,4 @@
-/* SRAM4 holds the frames crossing between the cores, CM7's MPU region 2 maps it uncached */
+/* SRAM4 holds the frames crossing between the cores, CM7's MPU region 1 maps it uncached */
 MEMORY
 {
   RAM_D3_SRAM4 (rw) : ORIGIN = 0x38000000, LENGTH = 64K
