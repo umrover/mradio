@@ -31,7 +31,7 @@ namespace mrover {
         bool readPhy(uint32_t reg, uint32_t& value);
         eth_bridge::PortState bringLinkUp();
         void syncLinkWithPhy();
-        void readFrames();
+        bool readFrames();
 
     public:
         // singleton access

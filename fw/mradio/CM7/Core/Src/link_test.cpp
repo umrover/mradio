@@ -273,13 +273,18 @@ RateWindow sample_rates() {
     return window;
 }
 
+std::atomic<uint32_t> ping_session_count{0};
+
 void start_ping_window(const LinkState &state) {
     mmping_args args = MMPING_ARGS_DEFAULT;
     std::strncpy(args.ping_src, state.local_addr.data(), sizeof args.ping_src - 1);
     std::strncpy(args.ping_target, state.peer_addr.data(), sizeof args.ping_target - 1);
     args.ping_interval_ms = PING_INTERVAL_MS;
     args.ping_count = WINDOW_MS / PING_INTERVAL_MS;
+    // odd while the session restarts, so a reader can skip stats caught mid restart
+    ping_session_count.fetch_add(1, std::memory_order_acq_rel);
     static_cast<void>(mmping_start(&args));
+    ping_session_count.fetch_add(1, std::memory_order_acq_rel);
 }
 
 struct PingWindow {
@@ -618,6 +623,8 @@ bool init(const Config &config) {
     state->ready.store(true);
     return true;
 }
+
+uint32_t ping_sessions() { return ping_session_count.load(std::memory_order_acquire); }
 
 } // namespace mrover::link_test
 

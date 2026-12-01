@@ -55,12 +55,12 @@ namespace mrover {
 
         BufferSlot* buf_slot = tx_ring_buf.reserve();
         if (buf_slot == nullptr) {
-            eth_bridge::shared.tx_ring_dropped.fetch_add(1, std::memory_order_relaxed);
+            eth_bridge::count_drop(eth_bridge::shared.tx_ring_dropped);
         } else {
             buf_slot->slot_type = SlotType::GROUPED_PACKET;
             buf_slot->len = group_buf[slot].len;
 
-            std::memcpy(buf_slot->packet.data(), group_buf[slot].payload, group_buf[slot].len);
+            eth_bridge::copy_to_ring(buf_slot->packet.data(), group_buf[slot].payload, group_buf[slot].len);
             tx_ring_buf.push();
             eth_bridge::notify(eth_bridge::HSEM_TX_RING);
         }

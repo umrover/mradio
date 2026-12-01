@@ -41,12 +41,12 @@ namespace mrover {
             // send all other traffic without grouping
             BufferSlot* buf_slot = tx_ring_buf.reserve();
             if (buf_slot == nullptr) {
-                eth_bridge::shared.tx_ring_dropped.fetch_add(1, std::memory_order_relaxed);
+                eth_bridge::count_drop(eth_bridge::shared.tx_ring_dropped);
                 return;
             }
             buf_slot->slot_type = SlotType::SINGLE_FRAME;
             buf_slot->len = len;
-            std::memcpy(buf_slot->packet.data(), frame, len);
+            eth_bridge::copy_to_ring(buf_slot->packet.data(), frame, len);
             tx_ring_buf.push();
             eth_bridge::notify(eth_bridge::HSEM_TX_RING);
         }

@@ -185,6 +185,8 @@ struct pbuf;
 // mradio: copies an outgoing frame for WHD, or returns NULL once WHD holds its share of the heap morselib also needs
 struct pbuf* cy_wifi_tx_frame_copy(const struct pbuf* frame);
 uint32_t cy_wifi_tx_frames_held(void);
+// mradio: called on WHD's thread each time a counted frame is freed
+void cy_wifi_tx_frame_released(void);
 
 #ifdef __cplusplus
 }

@@ -1,7 +1,9 @@
 #include "RingBuffer.hpp"
 
+#include "eth_bridge.hpp"
+
 namespace mrover {
-    // constant initialized, so neither core's startup code writes them, see sram4.ld
+    // constant initialized, so neither core's startup code writes them, see eth_bridge.ld
     [[gnu::section(".TxRingBuffer")]] constinit RingBuffer tx_ring_buf;
     [[gnu::section(".RxRingBuffer")]] constinit RingBuffer rx_ring_buf;
 
@@ -13,11 +15,13 @@ namespace mrover {
 
     // returns true if the buffer is full, false otherwise
     bool RingBuffer::isFull() const {
+        eth_bridge::refresh(&m_tail, sizeof m_tail);
         return m_head.load(std::memory_order_relaxed) - m_tail.load(std::memory_order_acquire) == RB_CAPACITY;
     }
 
     // returns true if the buffer is empty, false otherwise
     bool RingBuffer::isEmpty() const {
+        eth_bridge::refresh(&m_head, sizeof m_head);
         return m_head.load(std::memory_order_acquire) == m_tail.load(std::memory_order_relaxed);
     }
 
@@ -36,7 +40,9 @@ namespace mrover {
         if (isEmpty()) {
             return nullptr;
         }
-        return &m_buf[m_tail.load(std::memory_order_relaxed) % RB_CAPACITY];
+        const BufferSlot* const slot = &m_buf[m_tail.load(std::memory_order_relaxed) % RB_CAPACITY];
+        eth_bridge::refresh(slot, sizeof *slot);
+        return slot;
     }
 
     void RingBuffer::pop() {

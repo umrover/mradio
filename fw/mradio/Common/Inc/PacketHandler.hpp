@@ -11,9 +11,9 @@
 namespace mrover {
     // struct for a slot in the grouping buffer
     struct GroupSlot {
+        alignas(32) uint8_t payload[MTU] = {};
         uint32_t initial_time = 0;
         uint16_t len = 0;
-        uint8_t payload[MTU] = {};
     };
 
     // class for handling grouping and degrouping packets

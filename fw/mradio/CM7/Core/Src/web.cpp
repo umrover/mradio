@@ -18,6 +18,7 @@
 #include "config.hpp"
 #include "control.hpp"
 #include "eth.hpp"
+#include "eth_bridge.hpp"
 #include "link_status.hpp"
 #include "lwip/apps/fs.h"
 #include "lwip/apps/httpd.h"
@@ -229,7 +230,7 @@ void write_status(JsonDocument &json) {
     system["heap_free"] = xPortGetFreeHeapSize();
     system["heap_min"] = xPortGetMinimumEverFreeHeapSize();
     write_optional(system, "cm7_load_pct", cm7_load_pct);
-    system["cm4_load_pct"] = nullptr;
+    system["cm4_load_pct"] = eth_bridge::read_from_cm4(eth_bridge::shared.cm4_load_pct);
     system["eth"] = eth::link_state();
     system["reset_reason"] = reset_reason;
 }

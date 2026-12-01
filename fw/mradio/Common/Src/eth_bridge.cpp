@@ -5,7 +5,7 @@
 
 namespace mrover::eth_bridge {
 
-// constant initialized, so neither core's startup code writes it, see sram4.ld
+// constant initialized, so neither core's startup code writes it, see eth_bridge.ld
 [[gnu::section(".eth_bridge")]] constinit Shared shared;
 
 namespace {
@@ -29,8 +29,18 @@ void reset() {
     shared.phy_address.store(0);
     shared.tx_ring_dropped.store(0);
     shared.rx_ring_dropped.store(0);
+    shared.cm4_load_pct.store(0);
     tx_ring_buf.init();
     rx_ring_buf.init();
+}
+
+void refresh(const void *address, std::size_t bytes) {
+#if defined(CORE_CM7)
+    SCB_InvalidateDCache_by_Addr(const_cast<void *>(address), static_cast<std::int32_t>(bytes));
+#else
+    static_cast<void>(address);
+    static_cast<void>(bytes);
+#endif
 }
 
 void notify(std::uint32_t semaphore) {

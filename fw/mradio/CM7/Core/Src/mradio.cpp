@@ -112,6 +112,7 @@ void halow_monitor_task(void *) {
     std::optional<uint32_t> quiet_since_ms;
     uint32_t last_sample_ms = HAL_GetTick() - PING_INTERVAL_MS;
     struct mmping_stats stats{};
+    uint32_t sessions_seen = link_test::ping_sessions();
     for (;;) {
         mmosal_task_sleep(PING_POLL_MS);
         const uint32_t now_ms = HAL_GetTick();
@@ -136,10 +137,15 @@ void halow_monitor_task(void *) {
             link_status::count_traffic(Link::halow, halow_local_ip());
             link_status::set_tx_stats(Link::halow, radio.sample_tx_stats());
         }
-        mmping_stats(&stats);
         // the link test starts a new ping session every window, which zeroes the counts
-        const bool new_session =
-            stats.ping_total_count < pings_seen || stats.ping_recv_count < replies_seen;
+        const uint32_t sessions = link_test::ping_sessions();
+        mmping_stats(&stats);
+        if ((sessions & 1) != 0 || link_test::ping_sessions() != sessions) {
+            continue;
+        }
+        const bool new_session = sessions != sessions_seen || stats.ping_total_count < pings_seen ||
+                                 stats.ping_recv_count < replies_seen;
+        sessions_seen = sessions;
         const uint32_t new_pings =
             new_session ? stats.ping_total_count : stats.ping_total_count - pings_seen;
         const uint32_t new_replies =

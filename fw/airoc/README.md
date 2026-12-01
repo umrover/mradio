@@ -14,7 +14,8 @@ trimmed, uses lwIP and FreeRTOS from morselib
 - `cy_network_buffer_lwip.c`
   - TX buffers come from the heap rather than lwIP's pool, since an ioctl waits forever for a buffer and Wi-Fi must not drain the pool HaLow uses
   - `cy_wifi_tx_frame_copy` holds at most 24 frames at once and marks the ones it counts, so a Wi-Fi flood cannot take the heap morselib needs
-  - `cy_wifi_tx_frames_held` reports that count for the link test
+  - `cy_wifi_tx_frames_held` reports that count for the link test and the Ethernet tunnel
+  - `cy_wifi_tx_frame_released` is a weak hook called as each counted frame is freed, which the tunnel uses to refill the queue at once
   - `cy_buffer_set_size` refuses to grow a pbuf or resize a chain
 - `wifi_bt_if.c` includes the HAL UART and LPTIM headers only when those HALs are enabled
 - `stm32_cyhal_sdio.c`

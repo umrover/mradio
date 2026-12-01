@@ -72,6 +72,11 @@ uint32_t cy_wifi_tx_frames_held(void)
     return __atomic_load_n(&wifi_tx_frames_held, __ATOMIC_RELAXED);
 }
 
+// mradio: the Ethernet bridge overrides this to refill the queue as soon as WHD frees a slot
+__attribute__((weak)) void cy_wifi_tx_frame_released(void)
+{
+}
+
 
 //--------------------------------------------------------------------------------------------------
 // cy_buffer_pool_init
@@ -146,6 +151,7 @@ void cy_buffer_release(whd_buffer_t buffer, whd_buffer_dir_t direction)
     if ((p->flags & PBUF_FLAG_WIFI_TX_COUNTED) != 0U)
     {
         (void)__atomic_fetch_sub(&wifi_tx_frames_held, 1U, __ATOMIC_RELAXED);
+        cy_wifi_tx_frame_released();
     }
     (void)pbuf_free(p);
 }

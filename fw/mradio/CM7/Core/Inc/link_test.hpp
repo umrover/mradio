@@ -27,4 +27,7 @@ struct Config {
 // wifi heartbeats come from its monitor, since mmping runs one session and halow windows hold it
 void record_ping(Link link, std::optional<uint32_t> rtt_ms);
 
+// a one ping window restarts with the same counts, so the monitor needs this to see a new one, odd mid restart
+uint32_t ping_sessions();
+
 } // namespace mrover::link_test

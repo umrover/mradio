@@ -11,8 +11,8 @@
 static_assert((RB_CAPACITY & (RB_CAPACITY - 1)) == 0, "the indices wrap at 2^32, which must stay a slot boundary");
 
 namespace mrover {
-    // struct for each slot in ring buffer
-    struct BufferSlot {
+    // struct for each slot in ring buffer, aligned so DMA bursts into it never cross a 1 KB boundary
+    struct alignas(32) BufferSlot {
         std::array<uint8_t, MTU> packet{}; // raw packet
         uint16_t len = 0; // length of the packet
         SlotType slot_type = SlotType::SINGLE_FRAME; // single frame or grouped frames

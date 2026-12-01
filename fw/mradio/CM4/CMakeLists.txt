@@ -73,11 +73,9 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/eth_bridge.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/RingBuffer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/PacketHandler.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_eth.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_eth_ex.c
 )
 
-foreach(script ${CMAKE_CURRENT_SOURCE_DIR}/flash_limit.ld ${CMAKE_CURRENT_SOURCE_DIR}/eth.ld ${CMAKE_CURRENT_SOURCE_DIR}/../Common/sram4.ld)
+foreach(script ${CMAKE_CURRENT_SOURCE_DIR}/flash_limit.ld ${CMAKE_CURRENT_SOURCE_DIR}/eth.ld ${CMAKE_CURRENT_SOURCE_DIR}/../Common/sram4.ld ${CMAKE_CURRENT_SOURCE_DIR}/../Common/eth_bridge.ld)
     target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "-T${script}")
     set_property(TARGET ${CMAKE_PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "${script}")
 endforeach()
