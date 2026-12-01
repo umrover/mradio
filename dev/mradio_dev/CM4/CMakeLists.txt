@@ -1,16 +1,13 @@
 cmake_minimum_required(VERSION 3.22)
 
-#
-# This file is generated only once,
-# and is not re-generated if converter is called multiple times.
-#
-# User is free to modify the file as much as necessary
-#
-
 # Setup compiler settings
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Define the build type
 if(NOT CMAKE_BUILD_TYPE)
@@ -32,6 +29,9 @@ set(STM32_LINKER_OPTION  )
 # Set the project name
 set(CMAKE_PROJECT_NAME mradio_dev_CM4)
 project(${CMAKE_PROJECT_NAME})
+
+# Enable CMake support for ASM, C, and C++
+enable_language(C CXX ASM)
 
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
@@ -61,21 +61,16 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 
 # Add project symbols (macros)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined symbols
+    STM32
+    $<$<CONFIG:Debug>:DEBUG>
+    $<$<CONFIG:Release,RelWithDebInfo>:RELEASE>
 )
-
-# Enable CMake support for ASM and C languages
-enable_language(C CXX ASM)
 
 # Link directories setup
-target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined library search paths
-)
+target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE)
 
 # Add linked libraries
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined libraries
-)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE)
 
 # Remove wrong libob.a library dependency when using cpp files
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)

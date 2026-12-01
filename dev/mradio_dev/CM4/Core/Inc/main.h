@@ -53,8 +53,9 @@ extern "C" {
 void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
-void postInit(void);
-void cm4_loop(void);
+void ethInit(void);
+void checkRxBuf(void);
+void handleEthRx(const uint8_t* frame, uint16_t len);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/

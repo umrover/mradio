@@ -54,9 +54,7 @@ void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
 void postInit(void);
-void ethInit(void);
-void checkRxBuf(void);
-void handleEthRx(const uint8_t* frame, uint16_t len);
+void cm7_loop(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/

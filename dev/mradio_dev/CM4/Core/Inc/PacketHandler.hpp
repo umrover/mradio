@@ -40,7 +40,8 @@ namespace mrover {
             size_t offset = 0;
 
             while (offset + sizeof(uint16_t) <= total_len) {
-                uint16_t frame_len = *(grouped_packet + offset);
+                uint16_t frame_len;
+                std::memcpy(&frame_len, grouped_packet + offset, sizeof(frame_len));
                 offset += sizeof(frame_len);
 
                 if (offset + frame_len > total_len) {

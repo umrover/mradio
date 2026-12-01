@@ -38,11 +38,12 @@ ENTRY(Reset_Handler)
 MEMORY
 {
 FLASH (rx)      : ORIGIN = 0x08100000, LENGTH = 1024K
-RAM (xrw)      : ORIGIN = 0x10000000, LENGTH = 288K
+RAM (xrw)      : ORIGIN = 0x10000000, LENGTH = 256K
+SRAM3 (xrw)       : ORIGIN = 0x10040000, LENGTH = 32K
 RB_RAM (xrw)  : ORIGIN = 0x38000000, LENGTH = 64K
 }
 /* Highest address of the user mode stack */
-_estack = 0x10048000;    /* end of RAM */
+_estack = 0x10040000;    /* end of RAM */
 /* Generate a link error if heap and stack don't fit into RAM */
 _Min_Heap_Size = 0x200;      /* required amount of heap  */
 _Min_Stack_Size = 0x400; /* required amount of stack */
@@ -207,6 +208,18 @@ SECTIONS
     . = . + _Min_Stack_Size;
     . = ALIGN(8);
   } >RAM
+
+
+  /* D2RAM stuff */
+  .eth_sec (NOLOAD) :
+  {
+    . = ABSOLUTE(0x10040000);
+    *(.RxDescripSection)
+    . = ABSOLUTE(0x10040120);
+    *(.TxDescripSection)
+    . = ABSOLUTE(0x10040180);
+    *(.Rx_PoolSection)
+  } >SRAM3
 
 
   /* shared RAM for ring buffers */

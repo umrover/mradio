@@ -25,7 +25,6 @@ extern "C" {
     void HAL_ETH_RxLinkCallback(void **pStart, void **pEnd, uint8_t *buff, uint16_t Length) {
         *pStart = buff;
         *pEnd = buff;
-        SCB_InvalidateDCache_by_Addr(reinterpret_cast<uint32_t*>(buff), Length);
     }
 
     void HAL_ETH_RxCpltCallback(ETH_HandleTypeDef *handlerEth) {
@@ -101,9 +100,6 @@ namespace mrover {
         if (frame == nullptr || len == 0 || len > MTU) {
             return false;
         }
-
-        // flush frame from dcache so dma reads actual frame
-        SCB_CleanDCache_by_Addr(const_cast<uint32_t*>(reinterpret_cast<const uint32_t*>(frame)), len);
 
         // create tx_buffer
         ETH_BufferTypeDef tx_buffer;
