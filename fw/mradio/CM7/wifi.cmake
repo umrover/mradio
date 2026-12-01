@@ -72,6 +72,8 @@ target_compile_definitions(airoc PRIVATE
 )
 # below morselib at 4 and lwIP at 3 so HaLow gets the CPU first, airoc inherits it from the firmware
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE CY_WIFI_THREAD_PRIORITY=2)
+# CubeMX puts HaLow's SPI, its DMA and the shared EXTI at 5, so SDIO one lower lets HaLow interrupts preempt it
+target_compile_definitions(airoc PRIVATE CYHAL_SDIO_IRQ_PRIORITY=6U)
 # each queued frame is a heap pbuf, and the default 64 per AC starves morselib of heap once WHD falls behind
 target_compile_definitions(airoc PRIVATE AC_QUEUE_SIZE=16)
 # vendor code, kept small and quiet

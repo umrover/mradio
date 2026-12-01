@@ -180,6 +180,12 @@ whd_result_t cy_buffer_add_remove_at_front(whd_buffer_t* buffer, int32_t add_rem
 void cy_network_process_ethernet_data(whd_interface_t interface, whd_buffer_t buffer);
 
 
+struct pbuf;
+
+// mradio: copies an outgoing frame for WHD, or returns NULL once WHD holds its share of the heap morselib also needs
+struct pbuf* cy_wifi_tx_frame_copy(const struct pbuf* frame);
+uint32_t cy_wifi_tx_frames_held(void);
+
 #ifdef __cplusplus
 }
 #endif // __cplusplus

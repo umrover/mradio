@@ -4616,7 +4616,12 @@ whd_result_t whd_wifi_get_iovar_buffer(whd_interface_t ifp, const char *iovar_na
      * Simply search the NULL terminator should be safe to get the string length
      * The 1500 is the value of WHD_IOCTL_MAX_TX_PKT_LEN defined in whd_cdc_bdc.c
      */
-    cmd_len = out_length > 1500 ? 1500: out_length;
+    /* mradio: the 1500 covers the name too, padded as whd_cdc_get_iovar_buffer pads it, or the request never sends */
+    {
+        uint32_t name_length = (uint32_t)strlen(iovar_name) + 1;
+        uint32_t max_cmd_len = 1500u - name_length - ((64u - name_length) % sizeof(uint32_t));
+        cmd_len = out_length > max_cmd_len ? (uint16_t)max_cmd_len : out_length;
+    }
 
     data = whd_proto_get_iovar_buffer(whd_driver, &buffer, (uint16_t)cmd_len, iovar_name);
     CHECK_IOCTL_BUFFER(data);
@@ -4628,7 +4633,10 @@ whd_result_t whd_wifi_get_iovar_buffer(whd_interface_t ifp, const char *iovar_na
     {
         data = (uint32_t *)whd_buffer_get_current_piece_data_pointer(whd_driver, response);
         *data = dtoh32(*data);
-        whd_mem_memcpy(out_buffer, data, out_length);
+        /* mradio: the reply can be shorter than out_length, so copy no further than it reaches */
+        uint16_t response_length = whd_buffer_get_current_piece_size(whd_driver, response);
+        whd_mem_memset(out_buffer, 0, out_length);
+        whd_mem_memcpy(out_buffer, data, response_length < out_length ? response_length : out_length);
         CHECK_RETURN(whd_buffer_release(whd_driver, response, WHD_NETWORK_RX) );
     }
 

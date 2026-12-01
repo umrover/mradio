@@ -188,6 +188,7 @@ link_status::TxStats HalowRadio::sample_tx_stats() {
     }
     mmwlan_free_rc_stats(rc_stats);
     tx.mcs = m_busiest_mcs;
+    // TODO: rc stats count every attempt, so rate probes inflate tx_failed; report packets dropped after all retries
     tx.packets = m_tx_packets.add(sent);
     tx.failed = m_tx_failed.add(sent - success);
     return tx;

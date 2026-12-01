@@ -97,7 +97,7 @@ Each run is a folder under `results/` named by start time and test name.
 
 ## Bench knobs
 
-- The firmware reads a small block at `0x20000000` in DTCM, which a debugger can write while it runs.
+- The firmware reads a small block at `0x3800FFF8`, the last 8 bytes of SRAM4, which a debugger can write while it runs.
   - The first word must be `0x4B4E4F42`.
   - The next four bytes are the HaLow MCS, bandwidth in MHz, guard interval and traveling pilots, each `0xFF` for unset.
   - A guard interval of 0 is short and 1 is long, and traveling pilots of 0 turns them off.
@@ -105,7 +105,7 @@ Each run is a folder under `results/` named by start time and test name.
 - For example, this pins MCS5 at 8 MHz with a short guard interval.
 
 ```sh
-STM32_Programmer_CLI -c port=SWD sn=<serial> mode=HOTPLUG -w32 0x20000000 0x4B4E4F42 0xFF000805
+STM32_Programmer_CLI -c port=SWD sn=<serial> mode=HOTPLUG -w32 0x3800FFF8 0x4B4E4F42 0xFF000805
 ```
 
 - Writing `0xFFFFFFFF` as the second word, or a power cycle, returns to normal rate control.

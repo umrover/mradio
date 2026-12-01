@@ -176,6 +176,8 @@ standard names. */
 uint64_t mradio_uptime_us(void);
 #define portCONFIGURE_TIMER_FOR_RUN_TIME_STATS()
 #define portGET_RUN_TIME_COUNTER_VALUE() mradio_uptime_us()
+/* all of DTCM and the AXI SRAM left after .bss, from heap_regions.cpp, so configTOTAL_HEAP_SIZE goes unused */
+#define configHEAP_5_REGIONS mradio_heap_regions
 /* USER CODE END Defines */
 
 #endif /* FREERTOS_CONFIG_H */

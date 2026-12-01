@@ -20,7 +20,8 @@ struct Config {
     uint32_t flood_rate_kbps = 0;
 };
 
-// receives the peer's flood on one link, prints a report every 5 s and floods if configured
+// receives the peer's flood on one link, prints a report every second and floods if configured
+// the base also relays each report to the rover, which prints it with a peer prefix
 [[nodiscard]] bool init(const Config &config);
 
 // wifi heartbeats come from its monitor, since mmping runs one session and halow windows hold it

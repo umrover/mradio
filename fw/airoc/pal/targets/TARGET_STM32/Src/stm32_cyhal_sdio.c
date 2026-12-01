@@ -420,7 +420,9 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
         }
         /* Check data buffer if aligned on 32-bytes (needed for cache maintenance purpose),
          * and Length is multiple by block size. If NOT, use internal buffer for DMA */
-        bool use_temp_dma_buffer = ((((uint32_t)data % _CYHAL_DMA_BUFFER_ALIGN_BYTES) != 0u) ||
+        /* mradio: SDMMC1's IDMA reaches only AXI SRAM here, and the heap also spans DTCM */
+        bool use_temp_dma_buffer = (((uint32_t)data < 0x24000000u) || ((uint32_t)data >= 0x24080000u) ||
+                                    (((uint32_t)data % _CYHAL_DMA_BUFFER_ALIGN_BYTES) != 0u) ||
                                     ((length % obj->block_size) != 0u) ||
                                     (direction == CYHAL_SDIO_XFER_TYPE_READ));
         assert_param(!use_temp_dma_buffer || (length <= sizeof(_temp_dma_buffer)));

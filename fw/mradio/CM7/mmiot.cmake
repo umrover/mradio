@@ -17,6 +17,12 @@ set(MORSELIB_PATCHES
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-shutdown-timeout.patch
     # an AP reported no RSSI or rate stats for its stations, and neither side kept the noise floor
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-link-stats.patch
+    # TX aggregation took its window from the reverse BA session, so a one-way flood got 0 and sent single frames
+    ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-ba-tx-window.patch
+    # traveling pilots behind a bench switch in debug_knobs.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-traveling-pilots-knob.patch
+    # reports each TX pause source to the link test, which times them
+    ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-pause-stats.patch
 )
 foreach(MORSELIB_PATCH IN LISTS MORSELIB_PATCHES)
     execute_process(COMMAND git apply --reverse --check ${MORSELIB_PATCH}
@@ -37,7 +43,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MORSELIB_PATCHE
     ${MMIOT_ROOT}/morselib/include/mmwlan_stats.h
     ${MMIOT_ROOT}/morselib/src/umac/interface/umac_interface.c
     ${MMIOT_ROOT}/morselib/src/umac/scan/hw_scan.c
-    ${MMIOT_ROOT}/morselib/src/umac/umac.c)
+    ${MMIOT_ROOT}/morselib/src/umac/umac.c
+    ${MMIOT_ROOT}/morselib/src/umac/ba/umac_ba.c
+    ${MMIOT_ROOT}/morselib/src/umac/ba/umac_ba.h
+    ${MMIOT_ROOT}/morselib/src/umac/connection/umac_connection.c)
 
 # Replaced by mmosal_shim_libc_stubs.c and the SDK heap, which adds the realloc mmosal needs
 set_source_files_properties(
@@ -83,8 +92,10 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     EXCLUDE_MMCONFIG
     INCLUDE_BCF_FILE_IN_APPLICATION
     # each block holds a frame until the chip reports TX status
-    # 20 left the pool full with the radio underfed
-    MMPKTMEM_TX_POOL_N_BLOCKS=40
+    # 20 left the pool full with the radio underfed, and 40 still sat paused through a flood
+    MMPKTMEM_TX_POOL_N_BLOCKS=64
+    # room for a full reorder window plus what lwIP has not consumed yet
+    MMPKTMEM_RX_POOL_N_BLOCKS=48
     # mmutils.h, included by mmlog.h, mmipal.h and lwipopts.h since SDK 2.14
     # calls POSIX strnlen, which strict C++ hides
     $<$<COMPILE_LANGUAGE:CXX>:_POSIX_C_SOURCE=200809L>
@@ -170,6 +181,9 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
 # The radio stack runs at -Os like Morse's production builds, since -O3 grows it past the 1 MB bank
 set(MORSELIB_OPT "-Os" CACHE STRING "Optimization level for morselib alone, which changes link throughput")
 set_source_files_properties(${MORSELIB_SRCS} PROPERTIES COMPILE_OPTIONS "${MORSELIB_OPT}")
+# the host's response time bounds HaLow throughput, so the per-frame path gets -O2 where bank 1 has room for it
+file(GLOB_RECURSE MORSELIB_HOT_SRCS ${MMIOT_ROOT}/morselib/src/driver/*.c ${MMIOT_ROOT}/morselib/src/umac/datapath/*.c)
+set_source_files_properties(${MORSELIB_HOT_SRCS} PROPERTIES COMPILE_OPTIONS "-O2")
 set(HOSTAP_COMPILE_OPTIONS
     -Os
     -Wno-unused-but-set-variable

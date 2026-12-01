@@ -8,3 +8,7 @@
 
 // room in front of each frame for the WHD bus headers, checked in wifi_radio.cpp
 #define PBUF_LINK_ENCAPSULATION_HLEN 32
+
+// the control port, the link test flood pair on each radio and its relay, with room to spare
+#undef MEMP_NUM_UDP_PCB
+#define MEMP_NUM_UDP_PCB 8

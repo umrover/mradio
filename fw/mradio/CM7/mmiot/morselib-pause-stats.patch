@@ -1,0 +1,26 @@
+diff --git a/framework/morselib/src/umac/datapath/umac_datapath.c b/framework/morselib/src/umac/datapath/umac_datapath.c
+--- a/framework/morselib/src/umac/datapath/umac_datapath.c
++++ b/framework/morselib/src/umac/datapath/umac_datapath.c
+@@ -2432,10 +2432,14 @@
+ 
+ #endif
+ 
++/* mradio: times each pause source for the link test, called inside the critical section */
++extern void mradio_tx_pause_changed(uint16_t old_pause, uint16_t new_pause);
++
+ static bool umac_datapath_pause_protected(struct umac_datapath_data *data, uint16_t source_mask)
+ {
+     uint16_t old_pause = data->tx_paused;
+     data->tx_paused |= source_mask;
++    mradio_tx_pause_changed(old_pause, data->tx_paused);
+     return old_pause == 0;
+ }
+ 
+@@ -2443,6 +2447,7 @@
+ {
+     uint16_t old_pause = data->tx_paused;
+     data->tx_paused &= ~(source_mask);
++    mradio_tx_pause_changed(old_pause, data->tx_paused);
+     return old_pause != 0 && data->tx_paused == 0;
+ }
+ 

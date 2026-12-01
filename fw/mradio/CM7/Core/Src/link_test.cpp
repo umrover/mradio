@@ -6,7 +6,11 @@
 #include <cstdio>
 #include <cstring>
 
+#include "FreeRTOS.h"
+#include "task.h"
 #include "c_string.hpp"
+#include "debug_knobs.hpp"
+#include "cy_network_buffer.h"
 #include "lwip/def.h"
 #include "lwip/ip_addr.h"
 #include "lwip/pbuf.h"
@@ -27,19 +31,25 @@ constexpr uint32_t FLOOD_READY_TIMEOUT_MS = 100;
 // caps the token bucket so a stall cannot bank a burst, while a 1 ms sleep still meets the rate
 constexpr uint32_t FLOOD_MIN_BURST_BYTES = 4U * FLOOD_PAYLOAD;
 constexpr uint64_t FLOOD_BURST_MS = 2;
-constexpr uint32_t WINDOW_MS = 5000;
+constexpr uint32_t WINDOW_MS = 1000;
 constexpr uint32_t PING_INTERVAL_MS = 1000;
 constexpr uint32_t TASK_STACK_WORDS = 1024;
 // a backward jump larger than this means the sender restarted and its ids began again at 0
 constexpr int64_t REORDER_WINDOW = 64;
 constexpr uint32_t MAX_RATES = 64;
 constexpr std::size_t ADDRESS_CAPACITY = 16;
+// the base relays its window lines so one laptop on the rover logs both ends
+constexpr uint16_t RELAY_PORT = 5003;
+constexpr std::size_t LINE_CAPACITY = 320;
+constexpr std::size_t RELAY_QUEUE_LINES = 8;
 
 struct LinkState {
     std::array<char, ADDRESS_CAPACITY> local_addr{};
     std::array<char, ADDRESS_CAPACITY> peer_addr{};
     Config settings{};
     bool started = false;
+    // set once init finishes, so other links' tasks can relay over this one
+    std::atomic<bool> ready{false};
 
     std::atomic<uint32_t> rx_bytes{0};
     std::atomic<uint32_t> rx_packets{0};
@@ -132,7 +142,7 @@ bool flood_budget_allows_frame(uint32_t rate_kbps, uint32_t &budget_bytes,
     return true;
 }
 
-// the wifi driver drops frames past its queue without telling lwIP, so only halow can push back
+// halow can be waited on, while a full wifi queue only shows as ERR_MEM, which sleeps the flood
 bool wait_tx_ready(LinkState &state) {
     if (!state.is_halow()) {
         mmosal_task_yield();
@@ -287,6 +297,100 @@ PingWindow take_recorded_pings(LinkState &state) {
     return ping;
 }
 
+using Line = std::array<char, LINE_CAPACITY>;
+
+udp_pcb *relay_pcb = nullptr;
+mmosal_queue *relayed_lines = nullptr;
+
+// every link that is up carries a copy, so the rover hears the base while any one link holds
+void relay_line(const Line &line) {
+    if (relay_pcb == nullptr) {
+        return;
+    }
+    const auto length = static_cast<u16_t>(std::strlen(line.data()));
+    for (LinkState &link : links) {
+        if (!link.ready.load() || !link.settings.radio->is_peer_up()) {
+            continue;
+        }
+        ip_addr_t peer{};
+        if (ipaddr_aton(link.peer_addr.data(), &peer) == 0) {
+            continue;
+        }
+        const TcpipCoreLock lock;
+        pbuf *const packet = pbuf_alloc(PBUF_TRANSPORT, length, PBUF_RAM);
+        if (packet == nullptr) {
+            continue;
+        }
+        std::memcpy(packet->payload, line.data(), length);
+        static_cast<void>(udp_sendto(relay_pcb, packet, &peer, RELAY_PORT));
+        pbuf_free(packet);
+    }
+}
+
+// runs on the tcpip thread, which must not wait on the console, so a task prints the line
+void on_relayed_line(void * /*arg*/, udp_pcb * /*pcb*/, pbuf *packet, const ip_addr_t * /*addr*/,
+                     u16_t /*port*/) {
+    Line line{};
+    static_cast<void>(pbuf_copy_partial(packet, line.data(), static_cast<u16_t>(line.size() - 1), 0));
+    pbuf_free(packet);
+    static_cast<void>(mmosal_queue_push(relayed_lines, &line, 0));
+}
+
+std::optional<std::size_t> line_link_index(const Line &line) {
+    for (std::size_t index = 0; index < LINK_COUNT; ++index) {
+        std::array<char, 32> prefix{};
+        std::snprintf(prefix.data(), prefix.size(), "link test %s ",
+                      link_name(static_cast<Link>(index)));
+        if (std::strncmp(line.data(), prefix.data(), std::strlen(prefix.data())) == 0) {
+            return index;
+        }
+    }
+    return std::nullopt;
+}
+
+void relay_print_task(void * /*arg*/) {
+    std::array<Line, LINK_COUNT> last_printed{};
+    Line line{};
+    for (;;) {
+        if (!mmosal_queue_pop(relayed_lines, &line, UINT32_MAX)) {
+            continue;
+        }
+        const std::optional<std::size_t> index = line_link_index(line);
+        if (!index) {
+            continue;
+        }
+        // each copy of a window carries the same text, and the next window has a later t
+        if (std::strcmp(line.data(), last_printed[*index].data()) == 0) {
+            continue;
+        }
+        last_printed[*index] = line;
+        std::printf("peer %s\n", line.data());
+    }
+}
+
+bool start_relay(bool is_ap) {
+    if (!is_ap) {
+        relayed_lines = mmosal_queue_create(RELAY_QUEUE_LINES, sizeof(Line), "relay");
+        if (relayed_lines == nullptr || mmosal_task_create(relay_print_task, nullptr,
+                                                           MMOSAL_TASK_PRI_LOW, TASK_STACK_WORDS,
+                                                           "relay") == nullptr) {
+            return false;
+        }
+    }
+    const TcpipCoreLock lock;
+    relay_pcb = udp_new();
+    if (relay_pcb == nullptr) {
+        return false;
+    }
+    if (!is_ap) {
+        if (udp_bind(relay_pcb, IP_ANY_TYPE, RELAY_PORT) != ERR_OK) {
+            return false;
+        }
+        udp_recv(relay_pcb, on_relayed_line, nullptr);
+    }
+    return true;
+}
+
 // one printf per line, since another task's line can land between two calls
 void print_window(LinkState &state, uint32_t window_ms, const PingWindow &ping,
                   const RateWindow &rates, uint32_t cpu_pct) {
@@ -300,9 +404,11 @@ void print_window(LinkState &state, uint32_t window_ms, const PingWindow &ping,
     }
     const RateText rate_text = rates.known ? format_rate(rates.busiest_info) : RateText{"na"};
 
-    std::printf(
+    Line line{};
+    std::snprintf(
+        line.data(), line.size(),
         "link test %s %s: t=%lus tx %lu kbps rx %lu kbps pkts %lu lost %lu ooo %lu ping %lu/%lu "
-        "avg %lu ms rssi %s rate %s att %lu ok %lu stall %lu err %lu cpu %lu%%\n",
+        "avg %lu ms rssi %s rate %s att %lu ok %lu stall %lu err %lu cpu %lu%%",
         link_name(state.settings.link), state.settings.is_ap ? "ap" : "sta",
         static_cast<unsigned long>(mmosal_get_time_ms() / 1000),
         static_cast<unsigned long>(sent_bytes * 8 / window_ms),
@@ -317,6 +423,10 @@ void print_window(LinkState &state, uint32_t window_ms, const PingWindow &ping,
         static_cast<unsigned long>(state.tx_stalls.exchange(0, std::memory_order_relaxed)),
         static_cast<unsigned long>(state.tx_errors.exchange(0, std::memory_order_relaxed)),
         static_cast<unsigned long>(cpu_pct));
+    std::printf("%s\n", line.data());
+    if (state.settings.is_ap) {
+        relay_line(line);
+    }
 }
 
 // cumulative since boot, so drops between windows show as the difference
@@ -340,6 +450,61 @@ void print_datapath_stats() {
                 static_cast<unsigned long>(stats.datapath_driver_tx_pending_status_timeout));
 }
 
+// morselib's TX pause sources, from mmdrv.h, with every other source counted together
+constexpr uint16_t PAUSE_PKTMEM = 0x01;
+constexpr uint16_t PAUSE_TRAFFIC_CTRL = 0x02;
+constexpr std::array<uint16_t, 3> PAUSE_MASKS = {PAUSE_PKTMEM, PAUSE_TRAFFIC_CTRL,
+                                                  static_cast<uint16_t>(~(PAUSE_PKTMEM | PAUSE_TRAFFIC_CTRL))};
+
+struct PauseTally {
+    uint32_t pauses = 0;
+    uint32_t paused_ms = 0;
+    uint32_t paused_since_ms = 0;
+    bool paused = false;
+};
+
+// written from morselib inside a critical section, read by the report task inside another
+std::array<PauseTally, PAUSE_MASKS.size()> pause_tallies{};
+
+void print_pause_tallies() {
+    std::array<PauseTally, PAUSE_MASKS.size()> window{};
+    taskENTER_CRITICAL();
+    const uint32_t now_ms = mmosal_get_time_ms();
+    for (std::size_t i = 0; i < pause_tallies.size(); ++i) {
+        PauseTally &tally = pause_tallies[i];
+        if (tally.paused) {
+            tally.paused_ms += now_ms - tally.paused_since_ms;
+            tally.paused_since_ms = now_ms;
+        }
+        window[i] = tally;
+        tally.pauses = 0;
+        tally.paused_ms = 0;
+    }
+    taskEXIT_CRITICAL();
+    std::printf("link test pause: pktmem %lu %lu ms traffic %lu %lu ms other %lu %lu ms\n",
+                static_cast<unsigned long>(window[0].pauses), static_cast<unsigned long>(window[0].paused_ms),
+                static_cast<unsigned long>(window[1].pauses), static_cast<unsigned long>(window[1].paused_ms),
+                static_cast<unsigned long>(window[2].pauses), static_cast<unsigned long>(window[2].paused_ms));
+}
+
+// from mmhal_wlan.h, whose inline SDIO helpers mix enums in a way C++20 warns about
+extern "C" enum mmwlan_tx_flow_control_state mmhal_wlan_pktmem_tx_flow_control_state(void);
+
+// once a window from whichever report task gets there first, so a stuck radio cannot hide it
+void print_memory_once_per_window() {
+    static std::atomic<uint32_t> printed_at_ms{0};
+    const uint32_t now_ms = mmosal_get_time_ms();
+    uint32_t last_ms = printed_at_ms.load();
+    if (now_ms - last_ms < WINDOW_MS / 2 || !printed_at_ms.compare_exchange_strong(last_ms, now_ms)) {
+        return;
+    }
+    std::printf("link test mem: heap free %lu min %lu wifi tx held %lu halow tx %s\n",
+                static_cast<unsigned long>(xPortGetFreeHeapSize()),
+                static_cast<unsigned long>(xPortGetMinimumEverFreeHeapSize()),
+                static_cast<unsigned long>(cy_wifi_tx_frames_held()),
+                mmhal_wlan_pktmem_tx_flow_control_state() == MMWLAN_TX_PAUSED ? "paused" : "ready");
+}
+
 PingWindow run_ping_window(LinkState &state) {
     if (!state.is_halow()) {
         mmosal_task_sleep(WINDOW_MS);
@@ -349,7 +514,7 @@ PingWindow run_ping_window(LinkState &state) {
     mmosal_task_sleep(WINDOW_MS);
     struct mmping_stats stats {};
     mmping_stats(&stats);
-    // stopping waits on a ping stuck without a peer, which stretches the window past 5 s
+    // stopping waits on a ping stuck without a peer, which stretches the window
     mmping_stop();
     return {.received = stats.ping_recv_count,
             .total = stats.ping_total_count,
@@ -370,7 +535,10 @@ void report_task(void *arg) {
                      uptime::load_pct_since(state.load_mark));
         if (state.is_halow()) {
             print_datapath_stats();
+            print_pause_tallies();
+            debug_knobs::apply_halow_rate_override();
         }
+        print_memory_once_per_window();
     }
 }
 
@@ -419,6 +587,11 @@ bool init(const Config &config) {
     }
     state->settings = config;
     state->started = true;
+    static std::atomic<bool> relay_started{false};
+    if (!relay_started.exchange(true) && !start_relay(config.is_ap)) {
+        std::printf("link test: relay setup failed\n");
+        return false;
+    }
     if (!start_flood_receiver(*state)) {
         std::printf("link test: udp bind failed\n");
         return false;
@@ -442,7 +615,27 @@ bool init(const Config &config) {
         std::printf(" at %lu kbps", static_cast<unsigned long>(config.flood_rate_kbps));
     }
     std::printf(", %lu ms windows\n", static_cast<unsigned long>(WINDOW_MS));
+    state->ready.store(true);
     return true;
 }
 
 } // namespace mrover::link_test
+
+extern "C" void mradio_tx_pause_changed(uint16_t old_pause, uint16_t new_pause) {
+    using mrover::link_test::PAUSE_MASKS;
+    using mrover::link_test::pause_tallies;
+    const uint32_t now_ms = mmosal_get_time_ms();
+    for (std::size_t i = 0; i < PAUSE_MASKS.size(); ++i) {
+        const bool was_paused = (old_pause & PAUSE_MASKS[i]) != 0;
+        const bool is_paused = (new_pause & PAUSE_MASKS[i]) != 0;
+        auto &tally = pause_tallies[i];
+        if (is_paused && !was_paused) {
+            ++tally.pauses;
+            tally.paused_since_ms = now_ms;
+        }
+        else if (was_paused && !is_paused) {
+            tally.paused_ms += now_ms - tally.paused_since_ms;
+        }
+        tally.paused = is_paused;
+    }
+}

@@ -51,6 +51,7 @@
 #include "lwip/icmp.h"
 #include "lwip/inet.h"
 #include "lwip/netdb.h"
+#include "cy_network_buffer.h"
 
 #include "cy_lwip_dhcp_server.h"
 #include "cy_network_mw_core.h"
@@ -344,18 +345,6 @@ void cy_network_process_ethernet_data(whd_interface_t iface, whd_buffer_t buf)
     cm_cy_log_msg( CYLF_MIDDLEWARE, CY_LOG_DEBUG, "%s(): END \n", __FUNCTION__ );
 }
 
-/* Create a duplicate pbuf of the input pbuf */
-static struct pbuf *pbuf_dup(const struct pbuf *orig)
-{
-    struct pbuf *p = pbuf_alloc(PBUF_LINK, orig->tot_len, PBUF_RAM);
-    if (p != NULL)
-    {
-        pbuf_copy(p, orig);
-        p->flags = orig->flags;
-    }
-    return p;
-}
-
 /*
  * This function takes the packets from the lwIP stack and sends them down to the radio.
  * If the radio is not ready, return and error; otherwise, add a reference to
@@ -376,10 +365,10 @@ static err_t wifioutput(struct netif *iface, struct pbuf *p)
         return ERR_INPROGRESS ;
     }
 
-    struct pbuf *whd_buf = pbuf_dup(p);
+    // mradio: capped, so a Wi-Fi sender backs off before it takes the heap morselib needs
+    struct pbuf *whd_buf = cy_wifi_tx_frame_copy(p);
     if (whd_buf == NULL)
     {
-        cm_cy_log_msg(CYLF_MIDDLEWARE, CY_LOG_ERR, "failed to allocate buffer for outgoing packet\n");
         return ERR_MEM;
     }
     /* Call the registered activity handler with the argument as true
@@ -389,7 +378,11 @@ static err_t wifioutput(struct netif *iface, struct pbuf *p)
     {
         activity_callback(true);
     }
-    whd_network_send_ethernet_data((whd_interface_t)if_ctx->hw_interface, whd_buf) ;
+    // mradio: WHD frees the frame when its queue is full, and saying so lets senders back off instead of spinning
+    if (whd_network_send_ethernet_data((whd_interface_t)if_ctx->hw_interface, whd_buf) != WHD_SUCCESS)
+    {
+        return ERR_MEM;
+    }
 
     cm_cy_log_msg( CYLF_MIDDLEWARE, CY_LOG_DEBUG, "%s(): END \n", __FUNCTION__ );
 

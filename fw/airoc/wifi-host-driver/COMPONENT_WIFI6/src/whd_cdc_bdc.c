@@ -182,6 +182,11 @@ whd_result_t whd_cdc_send_ioctl(whd_interface_t ifp, cdc_command_type_t type, ui
     { (void)cy_rtos_set_semaphore(&cdc_bdc_info->ioctl_mutex, WHD_FALSE); return (result); }
 #define IOCTL_CHECK_RETURN_UNLOCKED(expr) \
     { whd_result_t unlocked_check = (expr); if (unlocked_check != WHD_SUCCESS) IOCTL_RETURN_UNLOCKED(unlocked_check); }
+    /* mradio: this function owns the request until whd_send_to_bus takes it, so earlier exits free it */
+#define IOCTL_DROP_REQUEST(result) \
+    { (void)whd_buffer_release(whd_driver, send_buffer_hnd, WHD_NETWORK_TX); IOCTL_RETURN_UNLOCKED(result); }
+#define IOCTL_CHECK_DROP_REQUEST(expr) \
+    { whd_result_t unsent_check = (expr); if (unsent_check != WHD_SUCCESS) IOCTL_DROP_REQUEST(unsent_check); }
 
     /* Count request ioctl ID after acquiring ioctl mutex */
     requested_ioctl_id = (uint32_t)(++cdc_bdc_info->requested_ioctl_id);
@@ -196,11 +201,11 @@ whd_result_t whd_cdc_send_ioctl(whd_interface_t ifp, cdc_command_type_t type, ui
      * But the data_length would be still used by the send_packet, we return error here for safe
      */
     if (data_length > WHD_IOCTL_MAX_TX_PKT_LEN)
-        IOCTL_RETURN_UNLOCKED(WHD_IOCTL_FAIL);
+        IOCTL_DROP_REQUEST(WHD_IOCTL_FAIL);
 
     send_packet = (control_header_t *)whd_buffer_get_current_piece_data_pointer(whd_driver, send_buffer_hnd);
     if (send_packet == NULL)
-        IOCTL_RETURN_UNLOCKED(WHD_NO_REGISTER_FUNCTION_POINTER);
+        IOCTL_DROP_REQUEST(WHD_NO_REGISTER_FUNCTION_POINTER);
     WHD_IOCTL_LOG_ADD(ifp->whd_driver, command, send_buffer_hnd);
 
     /* Check if IOCTL is actually IOVAR */
@@ -218,7 +223,7 @@ whd_result_t whd_cdc_send_ioctl(whd_interface_t ifp, cdc_command_type_t type, ui
         {
             data_length -= (uint32_t)(ptr - data);
             memmove(data, ptr, data_length);
-            IOCTL_CHECK_RETURN_UNLOCKED(whd_buffer_set_size(whd_driver, send_buffer_hnd,
+            IOCTL_CHECK_DROP_REQUEST(whd_buffer_set_size(whd_driver, send_buffer_hnd,
                                              (uint16_t)(data_length + sizeof(bus_common_header_t) +
                                                         sizeof(cdc_header_t) ) ) );
         }
@@ -238,7 +243,7 @@ whd_result_t whd_cdc_send_ioctl(whd_interface_t ifp, cdc_command_type_t type, ui
     /* Even though data portion needs to be truncated, cdc_header should have the actual length of the ioctl packet */
     if (whd_buffer_get_current_piece_size(whd_driver, send_buffer_hnd) > WHD_IOCTL_MAX_TX_PKT_LEN)
     {
-        IOCTL_CHECK_RETURN_UNLOCKED(whd_buffer_set_size(whd_driver, send_buffer_hnd, WHD_IOCTL_MAX_TX_PKT_LEN) );
+        IOCTL_CHECK_DROP_REQUEST(whd_buffer_set_size(whd_driver, send_buffer_hnd, WHD_IOCTL_MAX_TX_PKT_LEN) );
     }
 
     /* Store the length of the data and the IO control header and pass "down" */
@@ -275,6 +280,8 @@ whd_result_t whd_cdc_send_ioctl(whd_interface_t ifp, cdc_command_type_t type, ui
 
     /* Release the mutex since ioctl response will no longer be referenced. */
     CHECK_RETURN(cy_rtos_set_semaphore(&cdc_bdc_info->ioctl_mutex, WHD_FALSE) );
+#undef IOCTL_CHECK_DROP_REQUEST
+#undef IOCTL_DROP_REQUEST
 #undef IOCTL_CHECK_RETURN_UNLOCKED
 #undef IOCTL_RETURN_UNLOCKED
 

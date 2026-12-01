@@ -1,0 +1,51 @@
+diff --git a/framework/morselib/src/umac/ba/umac_ba.c b/framework/morselib/src/umac/ba/umac_ba.c
+index 614513e1..43692bcf 100644
+--- a/framework/morselib/src/umac/ba/umac_ba.c
++++ b/framework/morselib/src/umac/ba/umac_ba.c
+@@ -488,6 +488,20 @@ void umac_ba_set_expected_rx_seq_num(struct umac_sta_data *stad, uint8_t tid, ui
+     session->next_expected_rx_seq_num = seq_num;
+ }
+ 
++uint8_t umac_ba_get_tx_buffer_size(struct umac_sta_data *stad, uint8_t tid)
++{
++    struct umac_ba_sta_data *data = umac_sta_data_get_ba(stad);
++    if (tid >= UMAC_BA_MAX_SESSIONS || data->sessions.originator[tid].status != UMAC_BA_SUCCESS)
++    {
++        return 0;
++    }
++
++    struct umac_ba_session *session = &data->sessions.originator[tid];
++
++    MMOSAL_ASSERT(session->buffer_size <= UINT8_MAX);
++    return session->buffer_size;
++}
++
+ bool umac_ba_is_ampdu_permitted(struct umac_sta_data *stad, uint8_t tid)
+ {
+     struct umac_ba_sta_data *data = umac_sta_data_get_ba(stad);
+diff --git a/framework/morselib/src/umac/ba/umac_ba.h b/framework/morselib/src/umac/ba/umac_ba.h
+index 5c5d1314..c8ac294d 100644
+--- a/framework/morselib/src/umac/ba/umac_ba.h
++++ b/framework/morselib/src/umac/ba/umac_ba.h
+@@ -24,6 +24,9 @@ void umac_ba_session_deinit(struct umac_sta_data *stad,
+ 
+ uint8_t umac_ba_get_reorder_buffer_size(struct umac_sta_data *stad, uint8_t tid);
+ 
++/** The window the peer agreed to for frames this station sends, 0 without a session. */
++uint8_t umac_ba_get_tx_buffer_size(struct umac_sta_data *stad, uint8_t tid);
++
+ int32_t umac_ba_get_expected_rx_seq_num(struct umac_sta_data *stad, uint8_t tid);
+ 
+ void umac_ba_set_expected_rx_seq_num(struct umac_sta_data *stad, uint8_t tid, uint16_t seq_num);
+diff --git a/framework/morselib/src/umac/datapath/umac_datapath.c b/framework/morselib/src/umac/datapath/umac_datapath.c
+--- a/framework/morselib/src/umac/datapath/umac_datapath.c
++++ b/framework/morselib/src/umac/datapath/umac_datapath.c
+@@ -1746,7 +1746,7 @@
+     tx_metadata->key_idx = key_id;
+     if (!is_multicast)
+     {
+-        tx_metadata->tid_max_reorder_buf_size = umac_ba_get_reorder_buffer_size(stad, tid);
++        tx_metadata->tid_max_reorder_buf_size = umac_ba_get_tx_buffer_size(stad, tid);
+         if (umac_ba_is_ampdu_permitted(stad, tid))
+         {
+             tx_metadata->flags |= MMDRV_TX_FLAG_AMPDU_ENABLED;

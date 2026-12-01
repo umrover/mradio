@@ -75,7 +75,7 @@ if(NOT HALOW_TX_POWER_DBM MATCHES "^([0-9]|[12][0-9]|30)$")
     message(FATAL_ERROR "HALOW_TX_POWER_DBM must be 0 to 30, got '${HALOW_TX_POWER_DBM}'")
 endif()
 
-set(LINK_TEST OFF CACHE BOOL "Run the HaLow link test, a UDP receiver with 5 s reports, instead of the plain ping")
+set(LINK_TEST OFF CACHE BOOL "Run the HaLow link test, a UDP receiver with 1 s reports, instead of the plain ping")
 set(LINK_TEST_FLOOD OFF CACHE BOOL "With LINK_TEST, also flood UDP at the peer once it is up")
 set(LINK_TEST_RATE_KBPS 0 CACHE STRING "HaLow flood payload rate in kbps, 0 for as fast as the link takes it")
 set(LINK_TEST_WIFI_RATE_KBPS 0 CACHE STRING "Wi-Fi flood payload rate in kbps, 0 for as fast as the driver takes it")

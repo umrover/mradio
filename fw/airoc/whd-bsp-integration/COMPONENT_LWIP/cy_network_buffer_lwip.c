@@ -33,6 +33,46 @@
 
 #define  SDIO_BLOCK_SIZE (64U)
 
+// mradio: the 16 frame queue plus those waiting on bus credits, 61 held at once ran the heap dry under a flood
+#define WIFI_TX_FRAMES_MAX (24U)
+// mradio: unused by lwIP, marks a frame cy_wifi_tx_frame_copy counted, whichever path WHD frees it on
+#define PBUF_FLAG_WIFI_TX_COUNTED (0x80U)
+
+static uint32_t wifi_tx_frames_held = 0;
+
+
+//--------------------------------------------------------------------------------------------------
+// cy_wifi_tx_frame_copy
+//--------------------------------------------------------------------------------------------------
+struct pbuf* cy_wifi_tx_frame_copy(const struct pbuf* frame)
+{
+    uint32_t held = __atomic_load_n(&wifi_tx_frames_held, __ATOMIC_RELAXED);
+    do
+    {
+        if (held >= WIFI_TX_FRAMES_MAX)
+        {
+            return NULL;
+        }
+    } while (!__atomic_compare_exchange_n(&wifi_tx_frames_held, &held, held + 1U, true,
+                                          __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+
+    struct pbuf* copy = pbuf_alloc(PBUF_LINK, frame->tot_len, PBUF_RAM);
+    if (copy == NULL)
+    {
+        (void)__atomic_fetch_sub(&wifi_tx_frames_held, 1U, __ATOMIC_RELAXED);
+        return NULL;
+    }
+    (void)pbuf_copy(copy, frame);
+    copy->flags = frame->flags | PBUF_FLAG_WIFI_TX_COUNTED;
+    return copy;
+}
+
+uint32_t cy_wifi_tx_frames_held(void)
+{
+    return __atomic_load_n(&wifi_tx_frames_held, __ATOMIC_RELAXED);
+}
+
+
 //--------------------------------------------------------------------------------------------------
 // cy_buffer_pool_init
 //--------------------------------------------------------------------------------------------------
@@ -63,9 +103,8 @@ whd_result_t cy_host_buffer_get(whd_buffer_t* buffer, whd_buffer_dir_t direction
         counter++;
         if (direction == WHD_NETWORK_TX)
         {
-            // Allocate from the POOL if possible to avoid dynamic memory allocation
-            pbuf_type type = (size <= PBUF_POOL_BUFSIZE) ? PBUF_POOL : PBUF_RAM;
-            p = pbuf_alloc(PBUF_RAW, size, type);
+            // mradio: from the heap, since an ioctl waits forever on lwIP's shared pool and Wi-Fi must not drain it
+            p = pbuf_alloc(PBUF_RAW, size, PBUF_RAM);
         }
         else
         {
@@ -103,7 +142,12 @@ whd_result_t cy_host_buffer_get(whd_buffer_t* buffer, whd_buffer_dir_t direction
 void cy_buffer_release(whd_buffer_t buffer, whd_buffer_dir_t direction)
 {
     CY_UNUSED_PARAMETER(direction);
-    (void)pbuf_free((struct pbuf*)buffer);
+    struct pbuf* p = (struct pbuf*)buffer;
+    if ((p->flags & PBUF_FLAG_WIFI_TX_COUNTED) != 0U)
+    {
+        (void)__atomic_fetch_sub(&wifi_tx_frames_held, 1U, __ATOMIC_RELAXED);
+    }
+    (void)pbuf_free(p);
 }
 
 

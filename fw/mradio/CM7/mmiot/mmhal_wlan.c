@@ -71,9 +71,9 @@ uint8_t mmhal_wlan_spi_rw(uint8_t data) {
 /* in flash, since a cached stack copy could hold the value only in the D-cache where DMA cannot see it */
 static const uint8_t spi_tx_dummy = 0xFF;
 
-/* DMA lands here rather than in the caller's buffer, whose cache lines may share live neighbouring data */
-#define DMA_RX_BOUNCE_SIZE 2048
-static uint8_t dma_rx_bounce[DMA_RX_BOUNCE_SIZE] __attribute__((aligned(__SCB_DCACHE_LINE_SIZE)));
+/* DMA uses this rather than the caller's buffer, which may share cache lines with live data or sit in DTCM where DMA1 cannot reach */
+#define DMA_BOUNCE_SIZE 2048
+static uint8_t dma_bounce[DMA_BOUNCE_SIZE] __attribute__((aligned(__SCB_DCACHE_LINE_SIZE)));
 
 static void mmhal_wlan_spi_read_chunk_dma(uint8_t *buf, unsigned len) {
     /* Ensure DMA Channels are disabled before configuration */
@@ -121,11 +121,11 @@ static void mmhal_wlan_spi_read_chunk_dma(uint8_t *buf, unsigned len) {
 
 static void mmhal_wlan_spi_read_buf_dma(uint8_t *buf, unsigned len) {
     while (len > 0) {
-        const unsigned chunk = len < DMA_RX_BOUNCE_SIZE ? len : DMA_RX_BOUNCE_SIZE;
-        mmhal_wlan_spi_read_chunk_dma(dma_rx_bounce, chunk);
+        const unsigned chunk = len < DMA_BOUNCE_SIZE ? len : DMA_BOUNCE_SIZE;
+        mmhal_wlan_spi_read_chunk_dma(dma_bounce, chunk);
         /* after the transfer, since speculative reads may have refilled lines while it ran */
-        SCB_InvalidateDCache_by_Addr(dma_rx_bounce, (int32_t)chunk);
-        memcpy(buf, dma_rx_bounce, chunk);
+        SCB_InvalidateDCache_by_Addr(dma_bounce, (int32_t)chunk);
+        memcpy(buf, dma_bounce, chunk);
         buf += chunk;
         len -= chunk;
     }
@@ -146,9 +146,10 @@ void mmhal_wlan_spi_read_buf(uint8_t *buf, unsigned len) {
     }
 }
 
-static void mmhal_wlan_spi_write_buf_dma(const uint8_t *buf, unsigned len) {
-    /* only ever written by DMA and never read, so its cache line going stale is harmless */
-    uint32_t spi_rx_data;
+/* only ever written by DMA and never read, so its cache line going stale is harmless */
+static uint32_t spi_rx_sink;
+
+static void mmhal_wlan_spi_write_chunk_dma(const uint8_t *buf, unsigned len) {
 
     SCB_CleanDCache_by_Addr((void *)buf, (int32_t)len);
 
@@ -166,7 +167,7 @@ static void mmhal_wlan_spi_write_buf_dma(const uint8_t *buf, unsigned len) {
 
     /* Configure Transaction */
     LL_DMA_ConfigAddresses(SPI_DMA_PERIPH, SPI_RX_DMA_STREAM, LL_SPI_DMA_GetRxRegAddr(SPI_PERIPH),
-                           (uint32_t)&spi_rx_data,
+                           (uint32_t)&spi_rx_sink,
                            LL_DMA_GetDataTransferDirection(SPI_DMA_PERIPH, SPI_RX_DMA_STREAM));
     LL_DMA_SetDataLength(SPI_DMA_PERIPH, SPI_RX_DMA_STREAM, (uint32_t)len);
 
@@ -194,6 +195,16 @@ static void mmhal_wlan_spi_write_buf_dma(const uint8_t *buf, unsigned len) {
 
     LL_DMA_DisableStream(SPI_DMA_PERIPH, SPI_RX_DMA_STREAM);
     LL_DMA_DisableStream(SPI_DMA_PERIPH, SPI_TX_DMA_STREAM);
+}
+
+static void mmhal_wlan_spi_write_buf_dma(const uint8_t *buf, unsigned len) {
+    while (len > 0) {
+        const unsigned chunk = len < DMA_BOUNCE_SIZE ? len : DMA_BOUNCE_SIZE;
+        memcpy(dma_bounce, buf, chunk);
+        mmhal_wlan_spi_write_chunk_dma(dma_bounce, chunk);
+        buf += chunk;
+        len -= chunk;
+    }
 }
 
 void mmhal_wlan_spi_write_buf(const uint8_t *buf, unsigned len) {
