@@ -67,6 +67,7 @@ extern "C" {
 void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
+void eth_port_run(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
@@ -74,6 +75,8 @@ void Error_Handler(void);
 #define M4_DBG1_GPIO_Port GPIOF
 #define M4_DBG2_Pin LL_GPIO_PIN_8
 #define M4_DBG2_GPIO_Port GPIOF
+#define ETH_RESET_Pin LL_GPIO_PIN_4
+#define ETH_RESET_GPIO_Port GPIOA
 #define LED_WIFI_5_Pin LL_GPIO_PIN_15
 #define LED_WIFI_5_GPIO_Port GPIOD
 #define LED_WIFI_2_4_Pin LL_GPIO_PIN_6
