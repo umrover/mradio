@@ -104,9 +104,11 @@ void record_heartbeats(Link link, std::uint32_t sent, std::uint32_t acked,
     state.rtt_ms = rtt_ms;
 }
 
-void set_rssi(Link link, std::optional<std::int32_t> rssi_dbm) {
+void set_signal(Link link, std::optional<std::int32_t> rssi_dbm,
+                std::optional<std::int32_t> noise_dbm) {
     const CriticalSection lock;
     entry(link).rssi_dbm = rssi_dbm;
+    entry(link).noise_dbm = noise_dbm;
 }
 
 void set_tx_stats(Link link, const TxStats &tx) {

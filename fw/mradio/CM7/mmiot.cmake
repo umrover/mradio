@@ -11,10 +11,12 @@ set(MORSELIB_PATCHES
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-tx-wake.patch
     # an AP restarted with mmwlan_shutdown() asserts on a NULL station once traffic resumes
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-null-connection.patch
-    # a scan abort that failed or went unconfirmed stayed pending forever, holding the datapath paused
-    ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-scan-abort.patch
+    # the chip has left both a scan and a scan abort unfinished forever, so the host ends them
+    ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-scan-timeouts.patch
     # mmwlan_shutdown() waited forever on a chip that never confirmed the scan abort
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-shutdown-timeout.patch
+    # an AP reported no RSSI or rate stats for its stations, and neither side kept the noise floor
+    ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-link-stats.patch
 )
 foreach(MORSELIB_PATCH IN LISTS MORSELIB_PATCHES)
     execute_process(COMMAND git apply --reverse --check ${MORSELIB_PATCH}
@@ -31,6 +33,8 @@ endforeach()
 # reapply on submodule reset
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MORSELIB_PATCHES}
     ${MMIOT_ROOT}/morselib/src/umac/datapath/umac_datapath.c
+    ${MMIOT_ROOT}/morselib/src/umac/datapath/umac_datapath_ap.c
+    ${MMIOT_ROOT}/morselib/include/mmwlan_stats.h
     ${MMIOT_ROOT}/morselib/src/umac/interface/umac_interface.c
     ${MMIOT_ROOT}/morselib/src/umac/scan/hw_scan.c
     ${MMIOT_ROOT}/morselib/src/umac/umac.c)

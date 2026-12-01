@@ -165,7 +165,8 @@ link_status::TxStats HalowRadio::sample_tx_stats() {
     link_status::TxStats tx{.mcs = std::nullopt,
                             .packets = std::nullopt,
                             .failed = std::nullopt,
-                            .queue_drops = std::nullopt};
+                            .queue_drops = std::nullopt,
+                            .rate_kbps = std::nullopt};
     mmwlan_stats_umac_data umac_stats{};
     if (mmwlan_get_umac_stats(&umac_stats) == MMWLAN_SUCCESS) {
         tx.queue_drops = m_queue_drops.add(umac_stats.datapath_txq_frames_dropped);
@@ -198,16 +199,16 @@ link_status::TxStats HalowRadio::sample_tx_stats() {
     return tx;
 }
 
-std::optional<int32_t> HalowRadio::read_rssi() const {
-    // morselib takes RSSI from beacons only, which an AP never receives
-    if (is_ap()) {
-        return std::nullopt;
+Radio::Signal HalowRadio::read_signal() const {
+    Signal signal;
+    if (const int32_t rssi = mmwlan_get_rssi(); rssi != INT32_MIN) {
+        signal.rssi_dbm = rssi;
     }
-    const int32_t rssi = mmwlan_get_rssi();
-    if (rssi == INT32_MIN) {
-        return std::nullopt;
+    mmwlan_stats_umac_data stats{};
+    if (mmwlan_get_umac_stats(&stats) == MMWLAN_SUCCESS) {
+        signal.noise_dbm = stats.noise_dbm;
     }
-    return rssi;
+    return signal;
 }
 
 bool HalowRadio::start() {

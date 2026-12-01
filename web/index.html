@@ -58,6 +58,10 @@
         text-align: right;
         font-variant-numeric: tabular-nums;
       }
+      td.na {
+        color: #999;
+        background: #f4f4f4;
+      }
       button:not(:disabled) {
         cursor: pointer;
       }
@@ -198,6 +202,15 @@
       const statusSection = document.getElementById("status");
       const statusOutputs = statusSection.querySelectorAll("h2 output");
       const linkNames = ["halow", "wifi_2_4", "wifi_5"];
+      // never reported, so these show N/A instead of a dash that reads as a failure
+      const unsupportedPaths = new Set([
+        "local.links.halow.tx_rate_mbps",
+        "local.links.wifi_2_4.mcs",
+        "local.links.wifi_2_4.txq_drops",
+        "local.links.wifi_5.mcs",
+        "local.links.wifi_5.txq_drops",
+        "local.system.cm4_load_pct",
+      ]);
 
       function show(outputs, text) {
         for (const output of outputs) output.textContent = text;
@@ -240,7 +253,14 @@
         for (const field of fieldNames) {
           const row = body.insertRow();
           row.append(headerCell(field));
-          for (const column of columnNames) row.insertCell().dataset.path = pathOf(field, column);
+          for (const column of columnNames) {
+            const cell = row.insertCell();
+            const path = pathOf(field, column);
+            if (unsupportedPaths.has(path)) {
+              cell.textContent = "N/A";
+              cell.className = "na";
+            } else cell.dataset.path = path;
+          }
         }
         statusSection.append(heading, table);
       }
@@ -252,7 +272,7 @@
       }
 
       function fillStatus(status) {
-        for (const cell of statusSection.querySelectorAll("td")) {
+        for (const cell of statusSection.querySelectorAll("td[data-path]")) {
           const value = cell.dataset.path.split(".").reduce((parent, key) => parent?.[key], status);
           cell.textContent = formatStatus(value);
         }
@@ -296,15 +316,20 @@
           : values;
       }
 
+      function linkPath(field, link) {
+        if (field === "sub_band/ch") field = link === "halow" ? "sub_band" : "channel";
+        return `links.${link}.${field}`;
+      }
+
       addStatusTable(
         "Links",
-        ["state", "state_s", "sub_band", "channel", "bw_mhz", "rtt_ms", "heartbeats_sent", "heartbeats_acked"],
+        ["state", "state_s", "sub_band/ch", "bw_mhz", "rtt_ms", "heartbeats_sent", "heartbeats_acked"],
         linkNames,
-        (field, link) => `links.${link}.${field}`,
+        linkPath,
       );
       addStatusTable(
         "Local links",
-        ["rssi_dbm", "mcs", "tx_bytes", "rx_bytes", "tx_packets", "tx_failed", "txq_depth", "txq_drops"],
+        ["rssi_dbm", "noise_dbm", "snr_db", "mcs", "tx_rate_mbps", "tx_bytes", "rx_bytes", "tx_packets", "tx_failed", "txq_drops"],
         linkNames,
         (field, link) => `local.links.${link}.${field}`,
       );

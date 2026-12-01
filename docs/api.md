@@ -35,13 +35,15 @@ Base URL `http://<radio-ip>/api`
 | `local.ip`                        | string        | IPv4                                                         |
 | `local.uptime_ms`                 | int           |                                                              |
 | `local.fw`                        | string        | fw version                                                   |
-| `local.links.<link>.rssi_dbm`     | int or null   | the peer's signal, null on a HaLow AP                        |
-| `local.links.<link>.mcs`          | int or null   | busiest MCS since the last poll, HaLow station only          |
+| `local.links.<link>.rssi_dbm`     | int or null   | the peer's signal                                            |
+| `local.links.<link>.noise_dbm`    | int or null   | the channel's noise floor                                    |
+| `local.links.<link>.snr_db`       | int or null   | rssi_dbm minus noise_dbm                                     |
+| `local.links.<link>.mcs`          | int or null   | busiest MCS since the last poll, HaLow only                  |
+| `local.links.<link>.tx_rate_mbps` | int or null   | rate of the latest frame sent, Wi-Fi only                    |
 | `local.links.<link>.tx_bytes`     | int           | IP bytes handed to the radio                                 |
 | `local.links.<link>.rx_bytes`     | int           | IP bytes taken from the radio                                |
-| `local.links.<link>.tx_packets`   | int or null   | packets sent, null on a HaLow AP                             |
-| `local.links.<link>.tx_failed`    | int or null   | packets not acked after all retries, null on a HaLow AP      |
-| `local.links.<link>.txq_depth`    | null          | neither driver exposes its queue depth                       |
+| `local.links.<link>.tx_packets`   | int or null   | packets sent                                                 |
+| `local.links.<link>.tx_failed`    | int or null   | packets not acked after all retries                          |
 | `local.links.<link>.txq_drops`    | int or null   | packets dropped from the queue, HaLow only                   |
 | `local.system.mcu_temp_c`         | int or null   | MCU die temperature in °C, null if the ADC failed to start   |
 | `local.system.heap_free`          | int           | bytes free in the FreeRTOS heap, which malloc and new share  |

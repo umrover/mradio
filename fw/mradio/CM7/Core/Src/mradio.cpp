@@ -151,8 +151,9 @@ void halow_monitor_task(void *) {
             continue;
         }
         replies_seen = stats.ping_recv_count;
-        const std::optional<int32_t> rssi = radio.rssi_dbm();
-        link_status::set_rssi(Link::halow, rssi);
+        const Radio::Signal signal = radio.signal();
+        const std::optional<int32_t> rssi = signal.rssi_dbm;
+        link_status::set_signal(Link::halow, rssi, signal.noise_dbm);
         std::printf("halow: reply %lu/%lu avg %lu ms", static_cast<unsigned long>(replies_seen),
                     static_cast<unsigned long>(stats.ping_total_count),
                     static_cast<unsigned long>(stats.ping_avg_time_ms));
@@ -184,9 +185,10 @@ void wifi_monitor_task(void *) {
             ++replies;
         }
         link_test::record_ping(WIFI_LINK, rtt_ms);
-        const std::optional<int32_t> rssi = wifi.rssi_dbm();
+        const Radio::Signal signal = wifi.signal();
+        const std::optional<int32_t> rssi = signal.rssi_dbm;
         link_status::record_heartbeats(WIFI_LINK, sent, replies, rtt_ms);
-        link_status::set_rssi(WIFI_LINK, rssi);
+        link_status::set_signal(WIFI_LINK, rssi, signal.noise_dbm);
         if (!rtt_ms.has_value()) {
             std::printf("wifi: no reply from %s, %lu/%lu\n", peer,
                         static_cast<unsigned long>(replies), static_cast<unsigned long>(sent));

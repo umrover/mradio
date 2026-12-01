@@ -23,10 +23,15 @@ public:
     Radio(const Radio &) = delete;
     Radio &operator=(const Radio &) = delete;
 
+    struct Signal {
+        std::optional<int32_t> rssi_dbm;
+        std::optional<int32_t> noise_dbm;
+    };
+
     bool is_on() const;
     bool is_peer_up() const;
-    // station only
-    std::optional<int32_t> rssi_dbm() const;
+    // empty until the peer is up
+    Signal signal() const;
 
 protected:
     Radio() = default;
@@ -38,7 +43,7 @@ protected:
     void set_peer_up(bool up);
 
 private:
-    virtual std::optional<int32_t> read_rssi() const = 0;
+    virtual Signal read_signal() const = 0;
 
     enum class State : uint8_t { off, failed, on };
 

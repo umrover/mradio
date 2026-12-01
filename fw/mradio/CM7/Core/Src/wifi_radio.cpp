@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstring>
 #include <iterator>
 
 #include "c_string.hpp"
@@ -14,6 +15,7 @@
 #include "tcpip_lock.hpp"
 #include "whd_types.h"
 #include "whd_wifi_api.h"
+#include "whd_wlioctl.h"
 #include "wifi_bt_if.h"
 
 extern "C" {
@@ -37,6 +39,7 @@ constexpr uint32_t JOIN_RETRY_MS = 1000;
 constexpr uint8_t MAX_AP_CLIENTS = 8;
 // about a second of beacons, so a station hears the move even if it misses a few
 constexpr uint8_t CHANNEL_SWITCH_BEACONS = 10;
+constexpr std::size_t STA_INFO_BUFFER_BYTES = 512;
 
 constexpr osThreadAttr_t JOIN_TASK_ATTRIBUTES = {
     .name = "wifi_join",
@@ -325,34 +328,66 @@ link_status::TxStats WifiRadio::sample_tx_stats() {
     link_status::TxStats tx{.mcs = std::nullopt,
                             .packets = std::nullopt,
                             .failed = std::nullopt,
-                            .queue_drops = std::nullopt};
-    // only a station has counters, and an ioctl racing the join's netif setup hangs the join
-    cy_wcm_wlan_statistics_t stats{};
+                            .queue_drops = std::nullopt,
+                            .rate_kbps = std::nullopt};
     const MutexLock lock{m_wcm_mutex};
-    if (is_on() && !is_ap() && is_peer_up() &&
-        cy_wcm_get_wlan_statistics(interface_type(), &stats) == CY_RSLT_SUCCESS) {
-        tx.packets = m_tx_packets.add(stats.tx_packets);
-        tx.failed = m_tx_failed.add(stats.tx_failed);
+    // an ioctl racing the join's netif setup hangs the join
+    if (!is_on() || !is_peer_up()) {
+        return tx;
     }
+    if (!is_ap()) {
+        cy_wcm_wlan_statistics_t stats{};
+        if (cy_wcm_get_wlan_statistics(interface_type(), &stats) == CY_RSLT_SUCCESS) {
+            tx.packets = m_tx_packets.add(stats.tx_packets);
+            tx.failed = m_tx_failed.add(stats.tx_failed);
+            tx.rate_kbps = stats.tx_bitrate;
+        }
+        return tx;
+    }
+    // the firmware rejects a buffer shorter than its own sta_info, which outgrew WHD's copy
+    whd_interface_t interface = nullptr;
+    if (!m_client_mac || cy_wcm_get_whd_interface(interface_type(), &interface) != CY_RSLT_SUCCESS) {
+        return tx;
+    }
+    std::array<uint8_t, STA_INFO_BUFFER_BYTES> response{};
+    whd_mac_t client = *m_client_mac;
+    if (whd_wifi_get_iovar_buffer_with_param(interface, "sta_info", &client, sizeof client,
+                                             response.data(), response.size()) != WHD_SUCCESS) {
+        return tx;
+    }
+    sta_info_t info{};
+    std::memcpy(&info, response.data(), sizeof info);
+    tx.packets = m_tx_packets.add(info.tx_pkts);
+    tx.failed = m_tx_failed.add(info.tx_failures);
+    tx.rate_kbps = info.tx_rate;
     return tx;
 }
 
-std::optional<int32_t> WifiRadio::read_rssi() const {
+Radio::Signal WifiRadio::read_signal() const {
     const MutexLock lock{m_wcm_mutex};
+    whd_interface_t interface = nullptr;
+    if (cy_wcm_get_whd_interface(interface_type(), &interface) != CY_RSLT_SUCCESS) {
+        return {};
+    }
+    Signal signal;
     if (is_ap()) {
-        whd_interface_t interface = nullptr;
         int32_t rssi = 0;
-        if (!m_client_mac || cy_wcm_get_whd_interface(interface_type(), &interface) != CY_RSLT_SUCCESS ||
-            whd_wifi_get_ap_client_rssi(interface, &rssi, &*m_client_mac) != WHD_SUCCESS) {
-            return std::nullopt;
+        if (m_client_mac &&
+            whd_wifi_get_ap_client_rssi(interface, &rssi, &*m_client_mac) == WHD_SUCCESS) {
+            signal.rssi_dbm = rssi;
         }
-        return rssi;
     }
-    cy_wcm_associated_ap_info_t info{};
-    if (cy_wcm_get_associated_ap_info(&info) != CY_RSLT_SUCCESS) {
-        return std::nullopt;
+    else {
+        cy_wcm_associated_ap_info_t info{};
+        if (cy_wcm_get_associated_ap_info(&info) == CY_RSLT_SUCCESS) {
+            signal.rssi_dbm = info.signal_strength;
+        }
     }
-    return info.signal_strength;
+    uint32_t noise = 0;
+    if (whd_wifi_get_ioctl_value(interface, WLC_GET_PHY_NOISE, &noise) == WHD_SUCCESS) {
+        signal.noise_dbm = static_cast<int32_t>(noise);
+    }
+    return signal;
 }
 
 std::optional<uint32_t> WifiRadio::ping(std::string_view peer_ip, uint32_t timeout_ms) const {

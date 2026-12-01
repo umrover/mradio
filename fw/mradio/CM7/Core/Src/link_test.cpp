@@ -294,7 +294,7 @@ void print_window(LinkState &state, uint32_t window_ms, const PingWindow &ping,
     const uint64_t received_bytes = state.rx_bytes.exchange(0, std::memory_order_relaxed);
 
     std::array<char, 16> rssi_text{"na"};
-    const std::optional<int32_t> rssi = state.settings.radio->rssi_dbm();
+    const std::optional<int32_t> rssi = state.settings.radio->signal().rssi_dbm;
     if (rssi.has_value()) {
         std::snprintf(rssi_text.data(), rssi_text.size(), "%ld", static_cast<long>(*rssi));
     }

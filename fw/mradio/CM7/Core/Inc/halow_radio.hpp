@@ -36,11 +36,10 @@ public:
 
     SubBand sub_band() const;
     halow::Bandwidth bandwidth() const;
-    // only a station keeps rate stats
     link_status::TxStats sample_tx_stats();
 
 private:
-    std::optional<int32_t> read_rssi() const override;
+    Signal read_signal() const override;
     [[nodiscard]] bool restart();
     [[nodiscard]] bool boot();
     [[nodiscard]] bool start();

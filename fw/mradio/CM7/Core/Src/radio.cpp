@@ -4,11 +4,11 @@ namespace mrover {
 
 bool Radio::is_peer_up() const { return m_peer_up; }
 
-std::optional<int32_t> Radio::rssi_dbm() const {
+Radio::Signal Radio::signal() const {
     if (!is_peer_up()) {
-        return std::nullopt;
+        return {};
     }
-    return read_rssi();
+    return read_signal();
 }
 
 bool Radio::begin_init(Role role) {

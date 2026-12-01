@@ -43,7 +43,7 @@ public:
     link_status::TxStats sample_tx_stats();
 
 private:
-    std::optional<int32_t> read_rssi() const override;
+    Signal read_signal() const override;
     cy_wcm_interface_t interface_type() const;
     [[nodiscard]] bool start_ap();
     [[nodiscard]] bool restart_ap();

@@ -13,6 +13,7 @@ struct TxStats {
     std::optional<std::uint64_t> packets;
     std::optional<std::uint64_t> failed;
     std::optional<std::uint64_t> queue_drops;
+    std::optional<std::uint32_t> rate_kbps;
 };
 
 // turns a driver counter that restarts at zero into a total since boot
@@ -37,6 +38,7 @@ struct Snapshot {
     std::uint32_t heartbeats_sent = 0;
     std::uint32_t heartbeats_acked = 0;
     std::optional<std::int32_t> rssi_dbm;
+    std::optional<std::int32_t> noise_dbm;
     std::uint64_t tx_bytes = 0;
     std::uint64_t rx_bytes = 0;
     TxStats tx;
@@ -46,7 +48,8 @@ void set_active(Link link, bool active);
 void set_up(Link link, bool up);
 void record_heartbeats(Link link, std::uint32_t sent, std::uint32_t acked,
                        std::optional<std::uint32_t> rtt_ms);
-void set_rssi(Link link, std::optional<std::int32_t> rssi_dbm);
+void set_signal(Link link, std::optional<std::int32_t> rssi_dbm,
+                std::optional<std::int32_t> noise_dbm);
 void set_tx_stats(Link link, const TxStats &tx);
 Snapshot snapshot(Link link);
 std::string_view state_name(const Snapshot &link);

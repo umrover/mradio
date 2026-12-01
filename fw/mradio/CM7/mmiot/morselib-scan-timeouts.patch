@@ -1,5 +1,5 @@
 diff --git a/framework/morselib/src/umac/scan/hw_scan.c b/framework/morselib/src/umac/scan/hw_scan.c
-index 2eaa3a46..3b5bd319 100644
+index 2eaa3a46..0000000 100644
 --- a/framework/morselib/src/umac/scan/hw_scan.c
 +++ b/framework/morselib/src/umac/scan/hw_scan.c
 @@ -15,6 +15,7 @@
@@ -10,7 +10,37 @@ index 2eaa3a46..3b5bd319 100644
  #include "hw_scan.h"
  
  #define HW_SCAN_FSM_LOG(format_str, ...) MMLOG_DBG(format_str, __VA_ARGS__)
-@@ -498,6 +499,21 @@ static void hw_scan_fsm_inactive_entry(struct hw_scan_fsm_instance *inst,
+@@ -448,6 +449,21 @@
+ }
+ 
+ 
++/* mradio: the chip has been seen to accept a scan and never finish it, which left a STA scanning forever */
++#define HW_SCAN_TIMEOUT_MS 10000
++
++static void hw_scan_timeout(void *arg1, void *arg2)
++{
++    struct hw_scan_fsm_instance *inst = (struct hw_scan_fsm_instance *)arg1;
++    MM_UNUSED(arg2);
++
++    if (inst->current_state == HW_SCAN_FSM_STATE_IN_PROGRESS)
++    {
++        MMLOG_ERR("HW scan not finished, aborting it\n");
++        hw_scan_fsm_handle_event(inst, HW_SCAN_FSM_EVENT_ABORT_ALL);
++    }
++}
++
+ static void hw_scan_fsm_in_progress_entry(struct hw_scan_fsm_instance *inst,
+                                           enum hw_scan_fsm_state prev_state)
+ {
+@@ -482,6 +498,7 @@
+         hw_scan_fsm_handle_event(inst, HW_SCAN_FSM_EVENT_ABORT);
+         return;
+     }
++    (void)umac_core_register_timeout(umacd, HW_SCAN_TIMEOUT_MS, hw_scan_timeout, inst, NULL);
+ }
+ 
+ static void hw_scan_fsm_inactive_entry(struct hw_scan_fsm_instance *inst,
+@@ -498,6 +515,21 @@
  }
  
  
@@ -32,7 +62,7 @@ index 2eaa3a46..3b5bd319 100644
  static void hw_scan_fsm_req_abort(struct hw_scan_fsm_instance *inst, enum hw_scan_fsm_event event)
  {
      struct umac_data *umacd = (struct umac_data *)inst->arg;
-@@ -505,7 +521,17 @@ static void hw_scan_fsm_req_abort(struct hw_scan_fsm_instance *inst, enum hw_sca
+@@ -505,7 +537,17 @@
  
      data->hw_scan_data.abort_all = (event == HW_SCAN_FSM_EVENT_ABORT_ALL);
  
@@ -51,19 +81,21 @@ index 2eaa3a46..3b5bd319 100644
  }
  
  static void hw_scan_fsm_scan_aborted(struct hw_scan_fsm_instance *inst,
-@@ -518,6 +544,7 @@ static void hw_scan_fsm_scan_aborted(struct hw_scan_fsm_instance *inst,
+@@ -518,6 +560,8 @@
  
      MM_UNUSED(event);
  
 +    (void)umac_core_cancel_timeout(umacd, hw_scan_abort_timeout, inst, NULL);
++    (void)umac_core_cancel_timeout(umacd, hw_scan_timeout, inst, NULL);
      data->active_scan_req = NULL;
      if (data->hw_scan_data.abort_all)
      {
-@@ -546,6 +573,7 @@ static void hw_scan_fsm_scan_done(struct hw_scan_fsm_instance *inst, enum hw_sca
+@@ -546,6 +590,8 @@
  
      MM_UNUSED(event);
  
 +    (void)umac_core_cancel_timeout(umacd, hw_scan_abort_timeout, inst, NULL);
++    (void)umac_core_cancel_timeout(umacd, hw_scan_timeout, inst, NULL);
      data->prev_scan_completion_time = mmosal_get_time_ms();
  
      if (data->hw_scan_data.abort_all)
