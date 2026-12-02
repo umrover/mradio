@@ -840,6 +840,9 @@ whd_result_t whd_chip_specific_init(whd_driver_t whd_driver)
 
 whd_result_t whd_allow_wlan_bus_to_sleep(whd_driver_t whd_driver)
 {
+    /* mradio: no sleep */
+    return WHD_SUCCESS;
+
     /* Get chip number */
     uint16_t wlan_chip_id = whd_chip_get_chip_id(whd_driver);
     whd_bt_dev_t btdev = whd_driver->bt_dev;

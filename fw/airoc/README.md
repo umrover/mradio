@@ -29,6 +29,7 @@ trimmed, uses lwIP and FreeRTOS from morselib
   - the card interrupt stays masked from the ISR until WHD re-arms it before sleeping
   - thread-side `MASK` updates run in a critical section
   - `SDMMC_R5_ERROR` is bit 11, as in the SDIO spec
+- `whd_allow_wlan_bus_to_sleep` keeps the bus awake, since waking the chip through KSO sometimes failed every retry until a reset
 - `whd_bus_sdio_wait_for_wlan_event` re-arms the card interrupt
 - `whd_bus_sdio_send_buffer` no longer sends 4 bytes past each packet
 - `whd_cdc_bdc.c`
