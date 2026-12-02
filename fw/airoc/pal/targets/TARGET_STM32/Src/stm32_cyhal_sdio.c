@@ -692,9 +692,8 @@ void stm32_cyhal_sdio_irq_handler(void)
 
     if (!_cyhal_sdio_bulk_active)
     {
-        /* Data flags can still land between the give below and the thread masking them */
-        sdmmc->ICR = sta_reg & (SDMMC_STA_DCRCFAIL | SDMMC_STA_DTIMEOUT | SDMMC_STA_TXUNDERR |
-                                SDMMC_STA_RXOVERR | SDMMC_STA_DATAEND);
+        /* mradio: flags can land before the thread masks them, and an unmasked one left set re-enters forever */
+        sdmmc->ICR = sta_reg & sdmmc->MASK & _CYHAL_SDIO_BULK_IT_MASK;
         return;
     }
 
