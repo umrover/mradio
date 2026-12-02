@@ -6,8 +6,10 @@
 - CM4 runs the MAC in promiscuous mode and sorts each received frame.
   - UDP over IPv4 with a TOS byte of 0, 1 or 2 is grouped by that value as camera, telemetry or command.
   - Everything else crosses to CM7 alone.
-- A group is a run of frames, each behind a 2-byte little-endian length, up to 1536 bytes in all.
+- A group is a run of frames, each behind a 2-byte little-endian length, up to 1529 bytes in all.
+  - That keeps a group within HaLow's 1530 bytes once the tunnel adds its slot type byte.
   - It is sent when the next frame would not fit, or 10 ms after its first frame.
+  - A frame too big to fit a group alone crosses as a single frame.
 - Each `BufferSlot` in the SRAM4 rings says whether it holds one frame or a group.
 - CM7 ungroups and hands each frame to lwIP until the radio tunnel below exists.
 - CM4 ungroups anything CM7 sends it before putting the frames on the wire.
@@ -17,8 +19,12 @@
 ## Layer 2 tunnel
 
 - CM7 bridges the Ethernet port to the peer radio, so both Ethernet sides share one subnet and hosts need no setup.
-  - Each frame, or each of Nate's groups, rides in a UDP packet on port 5004 to the peer's address on the chosen radio, behind one byte saying which it is.
+  - Each frame, or each of Nate's groups, rides inside an Ethernet frame from this radio to the peer radio on the chosen link, behind one byte saying which it is.
+  - That outer frame has EtherType `0x88B5`, one of IEEE 802's two values for local experiments, and goes straight to the radio driver's `linkoutput`.
+  - The peer radio's MAC comes from lwIP's ARP entry for its address on that link, which the 1 s heartbeats keep fresh.
+  - lwIP hands the EtherType to `eth.cpp` through `LWIP_HOOK_UNKNOWN_ETH_PROTOCOL`, which drops frames that did not come from a peer radio's MAC.
   - The peer unwraps it onto its Ethernet port, and into its own lwIP when the frame is for its MAC or is broadcast or multicast.
+- The tunnel carries no IP or UDP header, since the two radios are always one hop apart and the EtherType alone marks tunnel traffic.
 - Frames from the port go to lwIP when they are for the radio's MAC, and over the tunnel when they are not.
   - Broadcast and multicast go both ways.
 - lwIP's own frames go over the tunnel when the destination MAC was last heard from the peer, and out the port otherwise.
@@ -28,23 +34,16 @@
 - The tunnel uses Wi-Fi while it is up and HaLow otherwise, and is not configurable.
   - TODO per-class link selection, with control and telemetry over HaLow and camera over Wi-Fi, set from the web page's Packet Prioritization section.
 
-## MTU
+## Frame size
 
 - Hosts keep the default MTU of 1500.
-- A full 1500-byte host packet is 1543 bytes once wrapped, and a full group is 1565.
-- A packet bigger than the radio's MTU is split by lwIP and rejoined by the peer.
-  - It still arrives, but it costs two frames on the air.
-- Each radio's MTU is fixed in `eth.cpp`, since it is a limit of the radio and any lower value only splits more packets.
-- Wi-Fi carried a 1565-byte packet whole, so its MTU is 1565 and nothing on Wi-Fi is split.
-  - The SDIO copy buffer in `cybsp.h` holds up to 2000, and nothing past 1565 has been tested.
-- The MM6108 on firmware 2.1.1 carried 1530 bytes whole and dropped 1531, so the HaLow MTU is 1530.
+- A full host frame is 1514 bytes, so the tunnel carries 1515 after the slot type byte, and a full group 1530.
+- Each radio's limit on those bytes is fixed in `eth.cpp`, and a bigger one is dropped and counted as failed, since nothing splits it.
+- The MM6108 on firmware 2.1.1 carried 1530 bytes whole after the radio's Ethernet header and dropped 1531, so HaLow's limit is 1530.
   - Morselib allows 2346, so the limit is inside the chip's firmware.
-  - Full-size host packets are always split on HaLow, since the wrapper adds 43 bytes and only 30 fit.
-- TODO shrink the HaLow wrapper below 30 bytes, so full-size host packets cross HaLow whole.
-  - The wrapper is the host's 14-byte Ethernet header, 20 bytes of IP, 8 of UDP and the 1-byte slot type.
-  - Sending a raw frame with a private EtherType through `mmwlan_tx` drops the IP and UDP headers, leaving 15 bytes.
-  - The receive side would take that EtherType before lwIP, and the tunnel would check HaLow's flow control itself.
-  - Groups sent over HaLow would have to stop at 1530 bytes.
+- Wi-Fi carried 1565 bytes whole, so its limit is 1565.
+  - The SDIO copy buffer in `cybsp.h` holds up to 2000, and nothing past 1565 has been tested.
+- So every host packet crosses either radio as one frame on the air.
 
 ## Backpressure
 
@@ -72,3 +71,15 @@
 - The base board reset itself from supply sag at 60 Mbps and up until it moved to a battery.
 - The rover once failed to boot because CM4 took longer than CubeMX's 0xFFFF polls to reach stop mode, so CM7 now polls up to 0x7FFFFF.
 - The AP's Wi-Fi bus once failed to wake after Wi-Fi sat idle, the same `whd_kso_enable failed` fault seen before on the rover board.
+
+## Bench results, 2026-12-02
+
+- The tunnel moved from UDP to the raw EtherType frame, with HaLow capped at 1 dBm as on 2026-12-01.
+- Wi-Fi carried 95 Mbps one way with no loss, the same as before.
+- With the base's Wi-Fi chip powered off, 1500-byte pings with fragmentation forbidden crossed HaLow at about 9 ms.
+- HaLow carried everything to 12 Mbps and levelled off at 12.7 to 13 Mbps when offered 20, against 11 to 12 Mbps while every packet was split.
+- 200-byte UDP crossed HaLow about 4.5 frames to a group with no failures.
+- TODO the base reset itself several times when its Wi-Fi bus died while the tunnel was busy.
+  - The reset comes from `MMOSAL_ASSERT(ok)` in `mmhal_wlan_spi_write_chunk_dma`, where the HaLow SPI DMA did not finish within its 10 ms wait.
+  - gdb caught it in morselib's driver task writing a TX page.
+  - HaLow saturated on its own for 40 s did not reset it, so whatever holds off the DMA interrupt comes with the Wi-Fi bus failing.

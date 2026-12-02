@@ -1,12 +1,9 @@
 #include "EthDriver.hpp"
 
 #include <array>
-#include <cstddef>
 #include <cstring>
-#include <optional>
 
 #include "FreeRTOS.h"
-#include "RingBuffer.hpp"
 #include "PacketInfo.hpp"
 #include "main.h"
 

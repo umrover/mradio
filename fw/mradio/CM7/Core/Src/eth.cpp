@@ -7,7 +7,6 @@
 #include <cstring>
 #include <optional>
 
-#include "FreeRTOS.h"
 #include "PacketHandler.hpp"
 #include "RingBuffer.hpp"
 #include "cmsis_os2.h"
@@ -17,7 +16,7 @@
 #include "lwip/etharp.h"
 #include "lwip/ip4.h"
 #include "lwip/pbuf.h"
-#include "lwip/udp.h"
+#include "lwip_hooks.h"
 #include "mmwlan.h"
 #include "mradio.hpp"
 #include "tcpip_lock.hpp"
@@ -39,17 +38,17 @@ constexpr uint32_t PORT_START_POLL_MS = 10;
 constexpr uint32_t STATS_PRINT_MS = 5000;
 constexpr uint32_t BACKLOG_RETRY_MS = 1;
 
-constexpr uint16_t TUNNEL_PORT = 5004;
-// the largest packet the MM6108 on firmware 2.1.1 carried whole, 1531 was dropped
-constexpr uint16_t HALOW_MTU = 1530;
-// a full group, the largest tunnel packet, which Wi-Fi carried whole
-constexpr uint16_t WIFI_MTU = 1565;
+// IEEE 802 local experimental ethertype
+constexpr uint16_t TUNNEL_ETHERTYPE = 0x88B5;
+constexpr uint16_t TUNNEL_HEADER_BYTES = ETH_HEADER_BYTES + 1;
+constexpr uint16_t HALOW_TUNNEL_MAX = 1530;
+constexpr uint16_t WIFI_TUNNEL_MAX = 1565;
 constexpr std::size_t REMOTE_MAC_SLOTS = 32;
 constexpr uint32_t REMOTE_MAC_TTL_MS = 300000;
-// below WHD's 16-frame queue, so heartbeats and ARP still find room while the tunnel saturates Wi-Fi
+// below WHD's 16-frame queue, so heartbeats and ARP still while the tunnel saturates Wi-Fi
 constexpr uint32_t TUNNEL_WIFI_FRAMES_MAX = 12;
 
-// level with WHD, since a busier forwarder starves the Wi-Fi queue it fills and collapses under load
+// same priority as WHD
 constexpr osThreadAttr_t ETH_TASK_ATTRIBUTES = {
     .name = "eth",
     .stack_size = 1024 * 4,
@@ -64,8 +63,14 @@ struct RemoteMac {
 
 struct Peer {
     ip_addr_t address{};
-    uint16_t mtu = 0;
+    uint16_t max_bytes = 0;
     bool wifi = false;
+};
+
+struct Hop {
+    netif *radio = nullptr;
+    eth_addr mac{};
+    uint16_t max_bytes = 0;
 };
 
 enum class SendResult : uint8_t { sent, no_link, backlogged, failed };
@@ -82,7 +87,9 @@ eth_bridge::MacAddress mac_address;
 netif eth_netif;
 osSemaphoreId_t frames_ready = nullptr;
 
-udp_pcb *tunnel_pcb = nullptr;
+// stop tunnel frames from going through until eth_netif is up
+// this is because halow starts first
+bool tunnel_open = false;
 std::optional<ip_addr_t> halow_peer;
 std::optional<ip_addr_t> wifi_peer;
 Link wifi_link = Link::wifi_5;
@@ -96,7 +103,8 @@ bool is_up(PortState state) { return state >= PortState::up_10_half; }
 PortState port_state() { return eth_bridge::read_from_cm4(eth_bridge::shared.port_state); }
 
 PortState wait_for_port() {
-    for (uint32_t waited_ms = 0; waited_ms < PORT_START_TIMEOUT_MS; waited_ms += PORT_START_POLL_MS) {
+    for (uint32_t waited_ms = 0; waited_ms < PORT_START_TIMEOUT_MS;
+         waited_ms += PORT_START_POLL_MS) {
         if (const PortState state = port_state(); state != PortState::starting) {
             return state;
         }
@@ -128,12 +136,34 @@ std::optional<Peer> choose_peer() {
     const bool wifi_ready = wifi_peer && link_up(wifi_link);
     const bool halow_ready = halow_peer && link_up(Link::halow);
     if (wifi_ready) {
-        return Peer{.address = *wifi_peer, .mtu = WIFI_MTU, .wifi = true};
+        return Peer{.address = *wifi_peer, .max_bytes = WIFI_TUNNEL_MAX, .wifi = true};
     }
     if (halow_ready) {
-        return Peer{.address = *halow_peer, .mtu = HALOW_MTU, .wifi = false};
+        return Peer{.address = *halow_peer, .max_bytes = HALOW_TUNNEL_MAX, .wifi = false};
     }
     return std::nullopt;
+}
+
+std::optional<eth_addr> arp_mac(netif *radio, const ip_addr_t &address) {
+    eth_addr *mac = nullptr;
+    const ip4_addr_t *found = nullptr;
+    if (etharp_find_addr(radio, ip_2_ip4(&address), &mac, &found) < 0) {
+        return std::nullopt;
+    }
+    return *mac;
+}
+
+bool from_peer(netif *radio, const uint8_t *source) {
+    for (const std::optional<ip_addr_t> &peer : {halow_peer, wifi_peer}) {
+        if (!peer) {
+            continue;
+        }
+        const std::optional<eth_addr> mac = arp_mac(radio, *peer);
+        if (mac && std::memcmp(mac->addr, source, ETH_HWADDR_LEN) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void learn_remote(const uint8_t *source) {
@@ -175,63 +205,91 @@ bool radio_backlogged(const Peer &peer) {
 }
 
 struct Route {
-    std::optional<Peer> peer;
+    std::optional<Hop> hop;
     SendResult refusal = SendResult::sent;
 };
+
+Route refuse(SendResult refusal) {
+    if (refusal == SendResult::no_link) {
+        tunnel_stats.no_link.fetch_add(1, std::memory_order_relaxed);
+    }
+    return {.hop = std::nullopt, .refusal = refusal};
+}
 
 Route route_to_peer() {
     const std::optional<Peer> peer = choose_peer();
     if (!peer) {
-        tunnel_stats.no_link.fetch_add(1, std::memory_order_relaxed);
-        return {.peer = std::nullopt, .refusal = SendResult::no_link};
+        return refuse(SendResult::no_link);
     }
     if (radio_backlogged(*peer)) {
-        return {.peer = std::nullopt, .refusal = SendResult::backlogged};
+        return refuse(SendResult::backlogged);
     }
-    return {.peer = peer};
+    netif *const radio = ip4_route(ip_2_ip4(&peer->address));
+    if (radio == nullptr || !ip4_addr_net_eq(ip_2_ip4(&peer->address), netif_ip4_addr(radio),
+                                             netif_ip4_netmask(radio))) {
+        return refuse(SendResult::no_link);
+    }
+    // the heartbeats resolve and refresh the peer's entry, so a miss means the link is not really
+    // up
+    const std::optional<eth_addr> mac = arp_mac(radio, peer->address);
+    if (!mac) {
+        return refuse(SendResult::no_link);
+    }
+    return {.hop = Hop{.radio = radio, .mac = *mac, .max_bytes = peer->max_bytes}};
 }
 
-// frees packet, whose first byte is the slot type
-SendResult send_via(const Peer &peer, pbuf *packet) {
-    // the Wi-Fi netif is rebuilt on a width change, so the MTU is reapplied on every send
-    netif *const radio = ip4_route(ip_2_ip4(&peer.address));
-    if (radio != nullptr && radio->mtu != peer.mtu &&
-        ip4_addr_net_eq(ip_2_ip4(&peer.address), netif_ip4_addr(radio), netif_ip4_netmask(radio))) {
-        radio->mtu = peer.mtu;
+void write_tunnel_header(uint8_t *out, const Hop &hop, SlotType slot_type) {
+    std::memcpy(out, hop.mac.addr, ETH_HWADDR_LEN);
+    std::memcpy(out + ETH_HWADDR_LEN, hop.radio->hwaddr, ETH_HWADDR_LEN);
+    out[12] = static_cast<uint8_t>(TUNNEL_ETHERTYPE >> 8);
+    out[13] = static_cast<uint8_t>(TUNNEL_ETHERTYPE & 0xFF);
+    out[14] = static_cast<uint8_t>(slot_type);
+}
+
+// frees packet, which starts with the tunnel header
+SendResult send_via(const Hop &hop, pbuf *packet) {
+    if (packet->tot_len - ETH_HEADER_BYTES > hop.max_bytes) {
+        pbuf_free(packet);
+        tunnel_stats.failed.fetch_add(1, std::memory_order_relaxed);
+        return SendResult::failed;
     }
-    const err_t result = udp_sendto(tunnel_pcb, packet, &peer.address, TUNNEL_PORT);
+    const err_t result = hop.radio->linkoutput(hop.radio, packet);
     pbuf_free(packet);
     if (result == ERR_MEM) {
         return SendResult::backlogged;
     }
-    (result == ERR_OK ? tunnel_stats.sent : tunnel_stats.failed).fetch_add(1, std::memory_order_relaxed);
+    (result == ERR_OK ? tunnel_stats.sent : tunnel_stats.failed)
+        .fetch_add(1, std::memory_order_relaxed);
     return result == ERR_OK ? SendResult::sent : SendResult::failed;
 }
 
 // caller holds the core lock, and fill writes exactly length bytes
-template <typename Fill> SendResult send_to_peer(SlotType slot_type, uint16_t length, Fill &&fill) {
+template <typename Fill>
+SendResult send_to_peer(SlotType slot_type, uint16_t length, Fill &&fill) {
     const Route route = route_to_peer();
-    if (!route.peer) {
+    if (!route.hop) {
         return route.refusal;
     }
-    pbuf *const packet = pbuf_alloc(PBUF_TRANSPORT, static_cast<u16_t>(length + 1), PBUF_RAM);
+    pbuf *const packet =
+        pbuf_alloc(PBUF_RAW_TX, static_cast<u16_t>(TUNNEL_HEADER_BYTES + length), PBUF_RAM);
     if (packet == nullptr) {
         tunnel_stats.failed.fetch_add(1, std::memory_order_relaxed);
         return SendResult::failed;
     }
     auto *const bytes = static_cast<uint8_t *>(packet->payload);
-    bytes[0] = static_cast<uint8_t>(slot_type);
-    fill(bytes + 1);
-    return send_via(*route.peer, packet);
+    write_tunnel_header(bytes, *route.hop, slot_type);
+    fill(bytes + TUNNEL_HEADER_BYTES);
+    return send_via(*route.hop, packet);
 }
 
-// caller holds the core lock, and bytes go by reference since WHD copies them before udp_sendto returns
+// caller holds the core lock, and bytes go by reference since both radio drivers copy them before
+// linkoutput returns
 SendResult send_bytes_to_peer(SlotType slot_type, const uint8_t *bytes, uint16_t length) {
     const Route route = route_to_peer();
-    if (!route.peer) {
+    if (!route.hop) {
         return route.refusal;
     }
-    pbuf *const header = pbuf_alloc(PBUF_TRANSPORT, 1, PBUF_RAM);
+    pbuf *const header = pbuf_alloc(PBUF_RAW_TX, TUNNEL_HEADER_BYTES, PBUF_RAM);
     pbuf *const body = pbuf_alloc(PBUF_RAW, length, PBUF_REF);
     if (header == nullptr || body == nullptr) {
         if (header != nullptr) {
@@ -243,10 +301,10 @@ SendResult send_bytes_to_peer(SlotType slot_type, const uint8_t *bytes, uint16_t
         tunnel_stats.failed.fetch_add(1, std::memory_order_relaxed);
         return SendResult::failed;
     }
-    static_cast<uint8_t *>(header->payload)[0] = static_cast<uint8_t>(slot_type);
+    write_tunnel_header(static_cast<uint8_t *>(header->payload), *route.hop, slot_type);
     body->payload = const_cast<uint8_t *>(bytes);
     pbuf_cat(header, body);
-    return send_via(*route.peer, header);
+    return send_via(*route.hop, header);
 }
 
 void input_frame(const uint8_t *bytes, uint16_t length) {
@@ -260,8 +318,10 @@ void input_frame(const uint8_t *bytes, uint16_t length) {
     }
 }
 
-// lwIP's transmit and the tunnel's receive both run under the core lock, so the ring keeps one producer
-template <typename Fill> bool push_to_port(SlotType slot_type, uint16_t length, Fill &&fill) {
+// lwIP's transmit and the tunnel's receive both run under the core lock, so the ring keeps one
+// producer
+template <typename Fill>
+bool push_to_port(SlotType slot_type, uint16_t length, Fill &&fill) {
     BufferSlot *const buf_slot = rx_ring_buf.reserve();
     if (buf_slot == nullptr) {
         eth_bridge::count_drop(eth_bridge::shared.rx_ring_dropped);
@@ -301,7 +361,8 @@ bool receive_frames() {
         front_delivered = true;
         if (tunnel) {
             const TcpipCoreLock lock;
-            const SendResult result = send_bytes_to_peer(slot->slot_type, slot->packet.data(), slot->len);
+            const SendResult result =
+                send_bytes_to_peer(slot->slot_type, slot->packet.data(), slot->len);
             if (result == SendResult::backlogged) {
                 tunnel_stats.backlogged.fetch_add(1, std::memory_order_relaxed);
                 return true;
@@ -313,22 +374,26 @@ bool receive_frames() {
     return false;
 }
 
-void on_tunnel_packet(void * /*arg*/, udp_pcb * /*pcb*/, pbuf *packet, const ip_addr_t *source,
-                      u16_t /*port*/) {
-    const bool from_peer = (halow_peer && ip_addr_cmp(source, &*halow_peer)) ||
-                           (wifi_peer && ip_addr_cmp(source, &*wifi_peer));
-    uint8_t slot_type = 0;
-    if (!from_peer || packet->tot_len < 1 + ETH_HEADER_BYTES || packet->tot_len > 1 + MTU ||
-        pbuf_copy_partial(packet, &slot_type, 1, 0) != 1 ||
+// lwIP frees packet unless this returns ERR_OK
+err_t on_tunnel_frame(pbuf *packet, netif *radio) {
+    std::array<uint8_t, TUNNEL_HEADER_BYTES> header{};
+    if (!tunnel_open || radio == &eth_netif ||
+        pbuf_copy_partial(packet, header.data(), header.size(), 0) != header.size() ||
+        ((header[12] << 8) | header[13]) != TUNNEL_ETHERTYPE) {
+        return ERR_VAL;
+    }
+    const uint8_t slot_type = header[14];
+    if (!from_peer(radio, header.data() + ETH_HWADDR_LEN) ||
+        packet->tot_len < TUNNEL_HEADER_BYTES + ETH_HEADER_BYTES ||
+        packet->tot_len > TUNNEL_HEADER_BYTES + MTU ||
         slot_type > static_cast<uint8_t>(SlotType::GROUPED_PACKET)) {
         tunnel_stats.failed.fetch_add(1, std::memory_order_relaxed);
         pbuf_free(packet);
-        return;
+        return ERR_OK;
     }
-    BufferSlot &slot = tunnel_rx_slot;
-    slot.slot_type = static_cast<SlotType>(slot_type);
-    slot.len = static_cast<uint16_t>(packet->tot_len - 1);
-    pbuf_copy_partial(packet, slot.packet.data(), slot.len, 1);
+    tunnel_rx_slot.slot_type = static_cast<SlotType>(slot_type);
+    tunnel_rx_slot.len = static_cast<uint16_t>(packet->tot_len - TUNNEL_HEADER_BYTES);
+    pbuf_copy_partial(packet, tunnel_rx_slot.packet.data(), tunnel_rx_slot.len, TUNNEL_HEADER_BYTES);
     pbuf_free(packet);
     tunnel_stats.received.fetch_add(1, std::memory_order_relaxed);
 
@@ -343,17 +408,18 @@ void on_tunnel_packet(void * /*arg*/, udp_pcb * /*pcb*/, pbuf *packet, const ip_
         }
         to_port = to_port || !is_ours(frame);
     };
-    if (slot.slot_type == SlotType::GROUPED_PACKET) {
+    if (tunnel_rx_slot.slot_type == SlotType::GROUPED_PACKET) {
         PacketHandler packet_handler;
-        packet_handler.degroupPackets(slot.packet.data(), slot.len, handle);
+        packet_handler.degroupPackets(tunnel_rx_slot.packet.data(), tunnel_rx_slot.len, handle);
     }
     else {
-        handle(slot.packet.data(), slot.len);
+        handle(tunnel_rx_slot.packet.data(), tunnel_rx_slot.len);
     }
     if (to_port) {
-        push_to_port(slot.slot_type, slot.len,
-                     [&slot](uint8_t *out) { std::memcpy(out, slot.packet.data(), slot.len); });
+        push_to_port(tunnel_rx_slot.slot_type, tunnel_rx_slot.len,
+                     [](uint8_t *out) { std::memcpy(out, tunnel_rx_slot.packet.data(), tunnel_rx_slot.len); });
     }
+    return ERR_OK;
 }
 
 // the bridge reaches hosts through the tunnel even with the cable out
@@ -390,11 +456,12 @@ void print_tunnel_stats() {
         return;
     }
     printed = now;
-    std::printf("eth: tunnel sent %lu received %lu no link %lu failed %lu backlogged %lu, cm4 %lu%%\n",
-                static_cast<unsigned long>(now[0]), static_cast<unsigned long>(now[1]),
-                static_cast<unsigned long>(now[2]), static_cast<unsigned long>(now[3]),
-                static_cast<unsigned long>(now[4]),
-                static_cast<unsigned long>(eth_bridge::read_from_cm4(eth_bridge::shared.cm4_load_pct)));
+    std::printf(
+        "eth: tunnel sent %lu received %lu no link %lu failed %lu backlogged %lu, cm4 %lu%%\n",
+        static_cast<unsigned long>(now[0]), static_cast<unsigned long>(now[1]),
+        static_cast<unsigned long>(now[2]), static_cast<unsigned long>(now[3]),
+        static_cast<unsigned long>(now[4]),
+        static_cast<unsigned long>(eth_bridge::read_from_cm4(eth_bridge::shared.cm4_load_pct)));
 }
 
 void eth_task(void *) {
@@ -429,16 +496,18 @@ err_t transmit(netif * /*interface*/, pbuf *packet) {
     const bool multicast = is_multicast(destination.data());
     const bool remote = !multicast && is_remote(destination.data());
     if (multicast || remote) {
-        static_cast<void>(send_to_peer(SlotType::SINGLE_FRAME, packet->tot_len, [packet](uint8_t *out) {
-            pbuf_copy_partial(packet, out, packet->tot_len, 0);
-        }));
+        static_cast<void>(
+            send_to_peer(SlotType::SINGLE_FRAME, packet->tot_len, [packet](uint8_t *out) {
+                pbuf_copy_partial(packet, out, packet->tot_len, 0);
+            }));
     }
     if (remote) {
         return ERR_OK;
     }
-    const bool pushed = push_to_port(SlotType::SINGLE_FRAME, packet->tot_len, [packet](uint8_t *out) {
-        pbuf_copy_partial(packet, out, packet->tot_len, 0);
-    });
+    const bool pushed =
+        push_to_port(SlotType::SINGLE_FRAME, packet->tot_len, [packet](uint8_t *out) {
+            pbuf_copy_partial(packet, out, packet->tot_len, 0);
+        });
     return pushed ? ERR_OK : ERR_MEM;
 }
 
@@ -464,7 +533,8 @@ bool add_netif(const ip4_addr_t &ip, const ip4_addr_t &mask) {
     return true;
 }
 
-bool open_tunnel() {
+void open_tunnel() {
+    const TcpipCoreLock lock;
     halow_peer = parse_peer(Link::halow);
     for (const Link link : {Link::wifi_5, Link::wifi_2_4}) {
         if (const std::optional<ip_addr_t> peer = parse_peer(link)) {
@@ -472,13 +542,7 @@ bool open_tunnel() {
             wifi_link = link;
         }
     }
-    const TcpipCoreLock lock;
-    tunnel_pcb = udp_new();
-    if (tunnel_pcb == nullptr || udp_bind(tunnel_pcb, IP_ANY_TYPE, TUNNEL_PORT) != ERR_OK) {
-        return false;
-    }
-    udp_recv(tunnel_pcb, on_tunnel_packet, nullptr);
-    return true;
+    tunnel_open = true;
 }
 
 } // namespace
@@ -508,18 +572,17 @@ bool init(const ip4_addr_t &ip, const ip4_addr_t &mask) {
         std::printf("eth: netif add failed\n");
         return false;
     }
-    if (!open_tunnel()) {
-        std::printf("eth: tunnel port %u bind failed\n", TUNNEL_PORT);
-        return false;
-    }
+    open_tunnel();
     eth_bridge::listen(eth_bridge::HSEM_TX_RING, HSEM1_IRQn);
     if (osThreadNew(eth_task, nullptr, &ETH_TASK_ATTRIBUTES) == nullptr) {
         std::printf("eth: task create failed\n");
         return false;
     }
-    std::printf("eth: on CM4, phy at %lu, mac %02x:%02x:%02x:%02x:%02x:%02x\n",
-                static_cast<unsigned long>(eth_bridge::read_from_cm4(eth_bridge::shared.phy_address)), mac_address[0],
-                mac_address[1], mac_address[2], mac_address[3], mac_address[4], mac_address[5]);
+    std::printf(
+        "eth: on CM4, phy at %lu, mac %02x:%02x:%02x:%02x:%02x:%02x\n",
+        static_cast<unsigned long>(eth_bridge::read_from_cm4(eth_bridge::shared.phy_address)),
+        mac_address[0], mac_address[1], mac_address[2], mac_address[3], mac_address[4],
+        mac_address[5]);
     return true;
 }
 
@@ -543,6 +606,10 @@ std::string_view link_state() {
 } // namespace mrover::eth
 
 extern "C" {
+
+err_t mradio_tunnel_input(pbuf *packet, netif *radio) {
+    return mrover::eth::on_tunnel_frame(packet, radio);
+}
 
 void HSEM1_IRQHandler(void) { HAL_HSEM_IRQHandler(); }
 

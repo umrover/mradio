@@ -21,6 +21,7 @@ trimmed, uses lwIP and FreeRTOS from morselib
 - `stm32_cyhal_sdio.c`
   - SDIO errors and timeouts reach WHD instead of being cleared in the ISR and returned as success
   - the ISR handles command and data flags only during a CMD53, so it no longer steals CMDREND from a polled CMD52
+  - outside a CMD53 the ISR clears any CMD53 flag still unmasked, since one landing before the thread masks it re-entered forever
   - function 2 transfers are not retried, since a replayed read of the F2 FIFO returns the next bytes
   - read cache maintenance covers exactly the DMA length instead of one line past the buffer
   - the bounce buffer must be a whole number of 64-byte blocks, since a read DMAs whole blocks

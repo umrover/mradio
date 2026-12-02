@@ -1,0 +1,7 @@
+Diagnostics:
+  Includes:
+    # umbrella headers: FreeRTOS.h must precede its other headers, and the rest wrap headers not meant to be included directly
+    IgnoreHeader:
+      - FreeRTOS\.h
+      - stm32h7xx_hal\.h
+      - unistd\.h

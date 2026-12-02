@@ -11,12 +11,12 @@ namespace mrover {
         uint16_t subframe_size = sizeof(len) + len;
 
         // check if packet is valid
-        if (subframe_size > MTU) {
+        if (subframe_size > GROUP_MAX_BYTES) {
             return;
         }
 
         // check if flush is needed
-        if (subframe_size + group_buf[slot].len > MTU) {
+        if (subframe_size + group_buf[slot].len > GROUP_MAX_BYTES) {
             flushGroup(type);
         }
 

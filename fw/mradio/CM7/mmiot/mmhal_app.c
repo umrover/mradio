@@ -9,7 +9,7 @@
 #include "mmosal.h"
 #include "mmutils.h"
 
-#include "main.h"
+#include "stm32h7xx_ll_rtc.h"
 
 static mmhal_button_state_cb_t mmhal_button_state_cb = NULL;
 

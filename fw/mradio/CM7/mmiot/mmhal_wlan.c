@@ -7,7 +7,6 @@
 #include <string.h>
 
 #include "mmhal_wlan.h"
-#include "mmlog.h"
 #include "mmosal.h"
 #include "mmutils.h"
 
@@ -15,6 +14,7 @@
 
 #ifndef EXCLUDE_MMCONFIG
 #include "mmconfig.h"
+#include "mmlog.h"
 #endif
 /**
  * The number of bytes to send as part of @ref mmhal_wlan_send_training_seq for SD over SPI.

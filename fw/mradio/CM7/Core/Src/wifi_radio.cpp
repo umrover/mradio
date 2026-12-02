@@ -11,7 +11,6 @@
 #include "lwip/def.h"
 #include "lwip/netif.h"
 #include "mutex_lock.hpp"
-#include "stm32h7xx_hal.h"
 #include "tcpip_lock.hpp"
 #include "whd_types.h"
 #include "whd_wifi_api.h"

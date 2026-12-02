@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <stdatomic.h>
 #include <stdbool.h>
 
 #include "FreeRTOS.h"
@@ -16,7 +15,6 @@
 #include "main.h"
 #include "mm_hal_common.h"
 #include "mmutils.h"
-#include "mmwlan.h"
 
 const uint32_t mmhal_system_clock = 200000000;
 

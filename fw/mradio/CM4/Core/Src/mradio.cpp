@@ -32,7 +32,7 @@ namespace mrover {
                 uint8_t ip_tos = frame[15]; // get tos
 
                 // if this is a udp packet with a valid type then group it
-                if (ip_proto == 17 && ip_tos < NUM_PACKET_TYPES) {
+                if (ip_proto == 17 && ip_tos < NUM_PACKET_TYPES && sizeof(uint16_t) + len <= GROUP_MAX_BYTES) {
                     packet_handler.groupPacket(frame, len, static_cast<PacketType>(ip_tos));
                     return;
                 }

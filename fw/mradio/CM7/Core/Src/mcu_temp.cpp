@@ -3,8 +3,9 @@
 #include <cstdio>
 
 #include "cmsis_os2.h"
-#include "main.h"
+#include "stm32h7xx_hal.h"
 #include "stm32h7xx_ll_adc.h"
+#include "stm32h7xx_ll_rcc.h"
 
 namespace mrover::mcu_temp {
 namespace {
