@@ -46,6 +46,12 @@ def main() -> None:
     assert range_log.link_rates(rebooted, "halow").tx_mbps is None
     assert range_log.link_rates(history[:1], "halow").tx_mbps is None
     assert range_log.link_rates(history, "wifi_5").tx_mbps is None
+
+    assert range_log.restarted(history[-1][1], rebooted[-1][1])
+    assert not range_log.restarted(history[0][1], history[1][1])
+    assert range_log.any_link_up({"links": {"halow": {"state": "down"}, "wifi_5": {"state": "up"}}})
+    assert not range_log.any_link_up({"links": {"halow": {"state": "associating"}, "wifi_5": {"state": "down"}}})
+    assert not range_log.any_link_up({"error": "timed out"})
     print("ok")
 
 

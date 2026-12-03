@@ -20,17 +20,27 @@ These measure the link between the radios with the normal firmware.
   - `l` turns the load on and off.
   - `q` stops.
 - `--load MBPS` sends paced UDP to the base's control port, which drops it without a reply.
-  - The tunnel's throughput is then the base's `rx Mbps`.
-  - Under load the status polls queue behind the load, so a full link also shows as slow or failed base polls.
+  - The tunnel's throughput is then the base's `rx Mbps`, and the rover's `tx Mbps` is what it sent.
+  - The polls of the base queue behind the load, so a load above what the link carries stops the base answering.
+  - The screen then says the load is likely saturating it rather than calling the base unreachable, as long as the rover still reports a link up.
+  - The rover's `tx Mbps` keeps showing the rate while the base is silent.
+- Keep the load low while measuring range, and press `l` for short bursts above the link's rate to measure throughput.
+  - Wi-Fi carries up to about 95 Mbps and HaLow about 13 Mbps at 8 MHz.
+  - Mark each burst with `m` so the plots show where it was.
 - Each run is `runs/<date>-<time>[-name].jsonl`, `--name` adds the name.
   - Every line is one record with the laptop's Unix time `t` and its source `src`.
   - Sources: `meta` with both radios' config, `status:<radio>` with the whole status answer or the error, `gps` and `console:<radio>` with raw lines, then `base`, `mark`, `load` and `event`.
   - Each line is written and flushed as it comes, so a crash keeps everything before it.
 - `./range_report.py [run]` reads a run, the newest by default, into a folder of the same name.
-  - `time.png` plots distance, RSSI, SNR, MCS, rx rate and tx loss over time, with base outages in red and marks as lines.
-  - `distance.png` plots RSSI, rx rate and MCS against distance while each link was up.
-  - `track.geojson` colors the drive green on Wi-Fi, amber on HaLow only and red with the base unreachable. Open it in geojson.io or QGIS.
-  - `summary.txt` has the furthest distance each link stayed up, and the base outages.
+  - `time.png` plots distance, RSSI, SNR, MCS, Mbps from rover to base and tx loss over time.
+    - Red spans are where the rover reported no link up.
+    - Gray spans are where the base stopped answering, which includes polls starved by the load.
+    - Dashed lines are radio restarts, dotted lines are marks.
+  - `distance.png` plots RSSI, Mbps from rover to base and MCS against distance while each link was up.
+  - Mbps from rover to base is drawn solid for what the rover sent and dashed for what the base received.
+  - `track.geojson` colors the drive green on Wi-Fi, amber on HaLow only and red with no link up. Open it in geojson.io or QGIS.
+  - `summary.txt` has the furthest distance each link stayed up, the outages, the unanswered base polls and each radio restart with its reset reason.
+- The byte counters count whole radio frames, so the rates include each frame's outer Ethernet header, about 1% over the IP payload.
 - `python3 test_range_log.py` checks the GPS parsing and the rate math.
 
 ```sh

@@ -38,8 +38,8 @@ Base URL `http://<radio-ip>/api`
 | `local.links.<link>.noise_dbm`       | int or null   | the channel's noise floor                                          |
 | `local.links.<link>.snr_db`          | int or null   | rssi_dbm minus noise_dbm                                           |
 | `local.links.<link>.mcs`             | int or null   | busiest MCS since the last poll, HaLow only                        |
-| `local.links.<link>.tx_bytes`        | int           | IP bytes handed to the radio                                       |
-| `local.links.<link>.rx_bytes`        | int           | IP bytes taken from the radio                                      |
+| `local.links.<link>.tx_bytes`        | int           | Ethernet frame bytes handed to the radio, tunnel frames included  |
+| `local.links.<link>.rx_bytes`        | int           | Ethernet frame bytes taken from the radio, tunnel frames included |
 | `local.links.<link>.tx_packets`      | int or null   | packets sent, HaLow counts each retry as another                   |
 | `local.links.<link>.tx_failed`       | int or null   | packets not acked after all retries, HaLow counts each unacked try |
 | `local.links.<link>.tx_pkt_loss_pct` | float or null | tx_failed over tx_packets as a percent, to 0.01, null if none sent |

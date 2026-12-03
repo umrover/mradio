@@ -152,6 +152,16 @@ class LinkRates:
     tx_loss_pct: float | None
 
 
+def any_link_up(status: object) -> bool:
+    return any(lookup(status, "links", link, "state") == "up" for link in LINKS)
+
+
+def restarted(older: object, newer: object) -> bool:
+    older_uptime = number(lookup(older, "local", "uptime_ms"))
+    newer_uptime = number(lookup(newer, "local", "uptime_ms"))
+    return older_uptime is None or newer_uptime is None or newer_uptime < older_uptime
+
+
 def counter_delta(oldest: object, newest: object, link: str, key: str) -> float | None:
     before = number(lookup(oldest, "local", "links", link, key))
     after = number(lookup(newest, "local", "links", link, key))
@@ -170,10 +180,7 @@ def link_rates(history: Sequence[tuple[float, object]], link: str) -> LinkRates:
             break
         oldest_t, oldest = sample_t, sample
     span_s = newest_t - oldest_t
-    oldest_uptime = number(lookup(oldest, "local", "uptime_ms"))
-    newest_uptime = number(lookup(newest, "local", "uptime_ms"))
-    rebooted = oldest_uptime is None or newest_uptime is None or newest_uptime < oldest_uptime
-    if span_s < MIN_RATE_SPAN_S or rebooted:
+    if span_s < MIN_RATE_SPAN_S or restarted(oldest, newest):
         return LinkRates(None, None, None)
     tx_bytes = counter_delta(oldest, newest, link, "tx_bytes")
     rx_bytes = counter_delta(oldest, newest, link, "rx_bytes")
@@ -555,10 +562,18 @@ def draw(screen: curses.window, state: State, load: Load | None, run_log: RunLog
             on = load.shared_rate.value > 0
             put(screen, 4, f"LOAD      {'on' if on else 'off'} at {load.rate_mbps:g} Mbps, sent {text_or_dash(load.sent_mbps, '.1f', ' Mbps')}")
 
+        rover = state.radios.get("rover")
+        rover_link_up = (
+            rover is not None and rover.down_since is None and bool(rover.history) and any_link_up(rover.history[-1][1])
+        )
         row = 6
         for name, radio in state.radios.items():
             if radio.down_since is None:
                 line = f"{name.upper():<9} {radio.address} up, poll {text_or_dash(radio.poll_ms, '.0f', ' ms')}"
+                attribute = 0
+            elif name != "rover" and rover_link_up:
+                # polls of the base queue behind the load in the tunnel, so a full link stops them answering
+                line = f"{name.upper():<9} {radio.address} no answer {now - radio.down_since:.1f} s, rover link up so the load is likely saturating it"
                 attribute = 0
             else:
                 line = f"{name.upper():<9} {radio.address} UNREACHABLE {now - radio.down_since:.1f} s  {radio.last_error[:60]}"

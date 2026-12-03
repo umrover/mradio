@@ -26,7 +26,7 @@ FIX_MATCH_S = 1.5
 TRACK_STEP_S = 1.0
 # a longer silence than this is an outage or a missing fix, so the line breaks instead of bridging it
 GAP_S = 2.0
-COLORS = {"wifi": "#2e9e44", "halow": "#e0a100", "down": "#d62728"}
+COLORS = {"wifi": "#2e9e44", "halow": "#e0a100", "down": "#d62728", "starved": "#7f7f7f"}
 LINK_COLORS = {"halow": COLORS["halow"], "wifi_5": COLORS["wifi"]}
 
 
@@ -42,6 +42,8 @@ class Radio:
     samples: list[Sample] = field(default_factory=lambda: list[Sample]())
     # (start, end) of each run of failed polls, from the last answer before it
     outages: list[tuple[float, float]] = field(default_factory=lambda: list[tuple[float, float]]())
+    # (time, reset_reason) of each answer whose uptime went backwards
+    restarts: list[tuple[float, str]] = field(default_factory=lambda: list[tuple[float, str]]())
 
 
 @dataclass
@@ -122,6 +124,9 @@ def load_run(path: Path) -> Run:
                     radio.outages.append((down_since.pop(name), t))
                 _ = down_since.pop(name, None)
                 last_ok[name] = t
+                if radio.samples and range_log.restarted(radio.samples[-1].status, record["status"]):
+                    reason = range_log.lookup(record["status"], "local", "system", "reset_reason")
+                    radio.restarts.append((t, reason if isinstance(reason, str) else "unknown"))
                 history = histories[name]
                 history.append((t, record["status"]))
                 rates = {link: range_log.link_rates(history, link) for link in range_log.LINKS}
@@ -166,6 +171,32 @@ def link_up(sample: Sample, link: str) -> bool:
     return range_log.lookup(sample.status, "links", link, "state") == "up"
 
 
+# the rover answers over its own cable, so a span where it reports no link up is a real outage, while a
+# base that stops answering with a link up only had its polls starved by the load
+def link_down_spans(run: Run) -> list[tuple[float, float]]:
+    spans: list[tuple[float, float]] = []
+    start: float | None = None
+    for sample in run.radios.get("rover", Radio()).samples:
+        if not range_log.any_link_up(sample.status):
+            if start is None:
+                start = sample.t
+        elif start is not None:
+            spans.append((start, sample.t))
+            start = None
+    if start is not None:
+        spans.append((start, run.ended))
+    return spans
+
+
+def throughput(sample: Sample, name: str, link: str) -> float | None:
+    rates = sample.rates[link]
+    return rates.tx_mbps if name == "rover" else rates.rx_mbps
+
+
+def throughput_label(name: str, link: str) -> str:
+    return f"{link} rover sent" if name == "rover" else f"{link} base received"
+
+
 def plot_time(run: Run, out: Path) -> None:
     def to_minutes(t: float) -> float:
         return (t - run.started) / 60
@@ -175,7 +206,7 @@ def plot_time(run: Run, out: Path) -> None:
         ("RSSI (dBm)", "rssi_dbm"),
         ("SNR (dB)", "snr_db"),
         ("MCS", "mcs"),
-        ("rx Mbps", "rx"),
+        ("Mbps rover to base", "throughput"),
         ("tx loss %", "loss"),
     ]
     figure = Figure(figsize=(14, 2.2 * len(panels)))
@@ -192,24 +223,31 @@ def plot_time(run: Run, out: Path) -> None:
             for name, radio in run.radios.items():
                 for link in range_log.LINKS:
                     # a radio keeps reporting its last signal after a link drops, so only rates show while down
-                    if key == "rx":
-                        values = [s.rates[link].rx_mbps for s in radio.samples]
+                    if key == "throughput":
+                        values = [throughput(s, name, link) for s in radio.samples]
                     elif key == "loss":
                         values = [s.rates[link].tx_loss_pct if link_up(s, link) else None for s in radio.samples]
                     else:
                         values = [link_value(s, link, key) if link_up(s, link) else None for s in radio.samples]
                     points = [(to_minutes(s.t), v) for s, v in zip(radio.samples, values, strict=True) if v is not None]
                     if points:
+                        label = throughput_label(name, link) if key == "throughput" else f"{link} {name}"
                         _ = axis.plot(*broken_line(points, GAP_S / 60), linewidth=1, color=LINK_COLORS[link],
-                                      linestyle="-" if name == "rover" else "--", label=f"{link} {name}")
+                                      linestyle="-" if name == "rover" else "--", label=label)
         for start, end in run.radios.get("base", Radio()).outages:
-            _ = axis.axvspan(to_minutes(start), to_minutes(end), color=COLORS["down"], alpha=0.15, linewidth=0)
+            _ = axis.axvspan(to_minutes(start), to_minutes(end), color=COLORS["starved"], alpha=0.15, linewidth=0)
+        for start, end in link_down_spans(run):
+            _ = axis.axvspan(to_minutes(start), to_minutes(end), color=COLORS["down"], alpha=0.25, linewidth=0)
         for t, _note in run.marks:
             _ = axis.axvline(to_minutes(t), color="gray", linestyle=":", linewidth=1)
+        for radio in run.radios.values():
+            for t, _reason in radio.restarts:
+                _ = axis.axvline(to_minutes(t), color="black", linestyle="--", linewidth=1)
     for t, note in run.marks:
         _ = axes[0].annotate(note, (to_minutes(t), 1), xycoords=("data", "axes fraction"), fontsize=8, rotation=90, va="top")
     _ = axes[1].legend(loc="upper right", fontsize=8, ncols=4)
-    _ = axes[-1].set_xlabel("minutes, red = base unreachable through the tunnel")
+    _ = axes[4].legend(loc="upper right", fontsize=8, ncols=4)
+    _ = axes[-1].set_xlabel("minutes, red = no link up, gray = base polls unanswered, dashed = a radio restarted")
     save(figure, out / "time.png")
 
 
@@ -222,16 +260,18 @@ def plot_distance(run: Run, out: Path) -> None:
             rows = [(d, s) for d, s in rows if d is not None]
             marker = "o" if name == "rover" else "x"
             rssi = [(d, v) for d, s in rows if (v := link_value(s, link, "rssi_dbm")) is not None]
-            rx = [(d, v) for d, s in rows if (v := s.rates[link].rx_mbps) is not None]
+            rx = [(d, v) for d, s in rows if (v := throughput(s, name, link)) is not None]
             mcs = [(d, v) for d, s in rows if (v := link_value(s, link, "mcs")) is not None]
             for axis, points in zip(axes, (rssi, rx, mcs), strict=True):
                 if points:
+                    label = throughput_label(name, link) if axis is axes[1] else f"{link} {name}"
                     _ = axis.scatter([p[0] for p in points], [p[1] for p in points], s=4, marker=marker, color=LINK_COLORS[link],
-                                      label=f"{link} {name}")
-    for axis, label in zip(axes, ("RSSI (dBm), link up", "rx Mbps, link up", "MCS, link up"), strict=True):
+                                      label=label)
+    for axis, label in zip(axes, ("RSSI (dBm), link up", "Mbps rover to base, link up", "MCS, link up"), strict=True):
         _ = axis.set_ylabel(label)
         axis.grid(alpha=0.3)
     _ = axes[0].legend(fontsize=8, ncols=4)
+    _ = axes[1].legend(fontsize=8, ncols=4)
     _ = axes[-1].set_xlabel("distance from base (m)")
     save(figure, out / "distance.png")
 
@@ -254,11 +294,11 @@ def write_track(run: Run, out: Path) -> None:
         wifi_up = sample is not None and link_up(sample, "wifi_5")
         halow_up = sample is not None and link_up(sample, "halow")
         reachable = base_reachable(run, fix.t)
-        color = COLORS["down"] if not reachable else COLORS["wifi"] if wifi_up else COLORS["halow"]
+        color = COLORS["wifi"] if wifi_up else COLORS["halow"] if halow_up else COLORS["down"]
         properties: dict[str, object] = {
             "time_s": round(fix.t - run.started, 1),
             "distance_m": run.distance_m(fix.t),
-            "base_reachable": reachable,
+            "base_answered": reachable,
             "wifi_up": wifi_up,
             "halow_up": halow_up,
             "marker-color": color,
@@ -300,17 +340,26 @@ def summarize(run: Run) -> list[str]:
     for link in range_log.LINKS:
         furthest = furthest_up(run, "rover", link)
         lines.append(f"{link} furthest up {'unknown' if furthest is None else f'{furthest:.0f} m'}")
-    for name, radio in run.radios.items():
-        outages = radio.outages
-        if not outages:
-            lines.append(f"{name} never unreachable after first answering")
-            continue
-        lengths = [end - start for start, end in outages]
-        first = run.distance_m(outages[0][0])
-        lines.append(
-            f"{name} unreachable {len(outages)} times, {sum(lengths):.1f} s total, longest {max(lengths):.1f} s, "
+    def describe(label: str, spans: list[tuple[float, float]]) -> str:
+        if not spans:
+            return f"{label} never"
+        lengths = [end - start for start, end in spans]
+        first = run.distance_m(spans[0][0])
+        return (
+            f"{label} {len(spans)} times, {sum(lengths):.1f} s total, longest {max(lengths):.1f} s, "
             + f"first at {'unknown distance' if first is None else f'{first:.0f} m'}"
         )
+
+    lines.append(describe("no link up at the rover", link_down_spans(run)))
+    for name, radio in run.radios.items():
+        label = f"{name} polls unanswered, including while the load saturated the link" if name != "rover" else "rover polls unanswered"
+        lines.append(describe(label, radio.outages))
+        for t, reason in radio.restarts:
+            distance = run.distance_m(t)
+            lines.append(
+                f"{name} restarted at {(t - run.started) / 60:.1f} min, "
+                + f"{'unknown distance' if distance is None else f'{distance:.0f} m'}, reset_reason {reason}"
+            )
     return lines
 
 
