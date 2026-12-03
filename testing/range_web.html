@@ -1,0 +1,905 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>range_log</title>
+<style>
+  *, ::before, ::after { box-sizing: border-box; border-radius: 0; border-color: #262626; }
+  * { scrollbar-width: thin; scrollbar-color: #404040 transparent; }
+  html { color-scheme: dark; accent-color: #f5f5f5; scrollbar-gutter: stable; }
+  body { margin: 0; background: #0a0a0a; color: #f5f5f5; font: 14px system-ui, sans-serif; }
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px;
+           border: 1px solid #404040; background: transparent; color: inherit; font: inherit; white-space: nowrap; }
+  button:not(:disabled) { cursor: pointer; }
+  button:hover:not(:disabled) { background: #262626; border-color: #525252; }
+  button:disabled { opacity: 0.4; }
+  button:focus-visible { outline: 1px solid #a3a3a3; outline-offset: -1px; }
+  button.active { background: #f5f5f5; border-color: #f5f5f5; color: #171717; }
+  button.active:hover:not(:disabled) { background: #e5e5e5; }
+  button.running { background: #2563eb; border-color: #2563eb; color: #fff; }
+  button.running:hover:not(:disabled) { background: #3b82f6; }
+  input, select { height: 32px; padding: 0 12px; border: 1px solid #404040; background: #171717; color: inherit; font: inherit; }
+  input:focus, select:focus { outline: none; border-color: #737373; }
+  h2 { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: #737373; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+  .muted { color: #737373; }
+  .up { color: #4ade80; }
+  .warn { color: #fbbf24; }
+  .down { color: #f87171; }
+  .truncate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  header { display: flex; align-items: center; gap: 12px; height: 49px; padding: 0 12px; border-bottom: 1px solid #262626; }
+  header .title { font-weight: 600; }
+  header .spacer { flex: 1; }
+  #message { flex: 1; min-width: 0; text-align: right; }
+  #note { width: 240px; }
+  #offline { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 1; max-width: calc(100% - 24px);
+             padding: 8px 12px; border: 1px solid #f87171; background: #2a1111; }
+  #offline[hidden] { display: none; }
+
+  .headline { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid #262626; }
+  .headline > div { display: flex; flex-direction: column; gap: 4px; padding: 12px; min-width: 0; }
+  .headline > div + div { border-left: 1px solid #262626; }
+  .headline .value { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 30px; line-height: 36px; }
+
+  main { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 12px; padding: 12px; }
+  section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .column { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .panel { border: 1px solid #262626; }
+  .rows > div { display: flex; align-items: baseline; gap: 12px; height: 36px; padding: 0 12px; line-height: 36px; }
+  .rows > div + div { border-top: 1px solid #262626; }
+  .rows .label { width: 56px; flex-shrink: 0; color: #737373; }
+
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { height: 36px; padding: 0 12px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  th { font-size: 12px; font-weight: 600; color: #737373; }
+  th:nth-child(-n+3), td:nth-child(-n+3) { text-align: left; }
+  tr + tr td, thead + tbody tr:first-child td { border-top: 1px solid #262626; }
+  col.link { width: 72px; } col.radio { width: 64px; } col.state { width: 104px; }
+
+  #map-panel { position: relative; flex: 1; min-height: 420px; }
+  #map { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  #map.dragging { cursor: grabbing; }
+  .map-controls { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
+  .map-controls button:not(.active) { background: #171717; }
+
+  .charts-head { display: flex; align-items: center; gap: 12px; padding: 0 12px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; flex: 1; min-width: 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; color: #a3a3a3; font-size: 12px; }
+  .swatch { display: inline-block; width: 20px; border-top: 2px solid; }
+  .charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 0 12px 12px; }
+  .chart { display: flex; flex-direction: column; gap: 4px; padding: 8px 0 0; }
+  .chart h2 { padding: 0 12px; }
+  .chart canvas { display: block; width: 100%; height: 160px; }
+
+  @media (max-width: 1100px) {
+    main { grid-template-columns: minmax(0, 1fr); }
+    .charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .headline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <span class="title">range_log</span>
+  <span class="mono muted truncate" id="file" title="">&nbsp;</span>
+  <span class="mono" id="elapsed">0:00</span>
+  <span class="truncate" id="message" title="">&nbsp;</span>
+  <button id="base-button" title="b">Set base here</button>
+  <input id="note" placeholder="mark note, m to focus, enter saves" maxlength="200">
+  <button id="mark-button">Mark</button>
+  <button id="load-button" title="l" disabled>No load</button>
+</header>
+<div id="offline" class="down" hidden>&nbsp;</div>
+
+<div class="headline">
+  <div><h2>Distance to base</h2><span class="value" id="big-distance">-</span><span class="truncate muted" id="big-distance-sub">&nbsp;</span></div>
+  <div><h2>HaLow at the rover</h2><span class="value" id="big-halow">-</span><span class="truncate muted mono" id="big-halow-sub">&nbsp;</span></div>
+  <div><h2>Wi-Fi 5 at the rover</h2><span class="value" id="big-wifi_5">-</span><span class="truncate muted mono" id="big-wifi_5-sub">&nbsp;</span></div>
+  <div><h2>Base polls</h2><span class="value" id="big-base">-</span><span class="truncate muted" id="big-base-sub">&nbsp;</span></div>
+</div>
+
+<main>
+  <div class="column">
+    <section>
+      <h2>Links</h2>
+      <div class="panel">
+        <table>
+          <colgroup><col class="link"><col class="radio"><col class="state"><col><col><col><col><col><col><col></colgroup>
+          <thead><tr><th>link</th><th>radio</th><th>state</th><th>rssi</th><th>snr</th><th>mcs</th><th>rtt</th><th>loss</th><th>tx Mbps</th><th>rx Mbps</th></tr></thead>
+          <tbody id="links"></tbody>
+        </table>
+      </div>
+    </section>
+    <section>
+      <h2>Radios</h2>
+      <div class="panel rows" id="radios"></div>
+    </section>
+    <section>
+      <h2>GPS and load</h2>
+      <div class="panel rows">
+        <div><span class="label">gps</span><span class="mono truncate" id="gps" title="">&nbsp;</span></div>
+        <div><span class="label">base</span><span class="mono truncate" id="base-point">&nbsp;</span></div>
+        <div><span class="label">load</span><span class="mono truncate" id="load">&nbsp;</span></div>
+        <div><span class="label">mark</span><span class="truncate" id="last-mark" title="">&nbsp;</span></div>
+      </div>
+    </section>
+    <section>
+      <h2>Consoles</h2>
+      <div class="panel rows">
+        <div><span class="label">rover</span><span class="mono truncate" id="console-rover" title="">&nbsp;</span></div>
+        <div><span class="label">base</span><span class="mono truncate" id="console-base" title="">&nbsp;</span></div>
+      </div>
+    </section>
+  </div>
+  <section>
+    <h2>Track, green Wi-Fi up, amber HaLow only, red no link</h2>
+    <div class="panel" id="map-panel">
+      <canvas id="map"></canvas>
+      <div class="map-controls">
+        <button id="zoom-out" title="zoom out">-</button>
+        <button id="zoom-in" title="zoom in">+</button>
+        <button id="follow" class="active">Follow</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<section>
+  <div class="charts-head">
+    <div class="legend" id="legend"></div>
+    <select id="window">
+      <option value="300">last 5 min</option>
+      <option value="900" selected>last 15 min</option>
+      <option value="3600">last 60 min</option>
+      <option value="0">whole run</option>
+    </select>
+  </div>
+  <div class="charts" id="charts"></div>
+</section>
+
+<script>
+"use strict";
+
+const POLL_MS = 250;
+const GAP_S = 2.5;
+const TILE = 256;
+const MIN_ZOOM = 3;
+const MAX_ZOOM = 22;
+const EARTH_CIRCUMFERENCE_M = 40075016.686;
+const RADIOS = ["rover", "base"];
+const LINK_COLORS = { halow: "#fbbf24", wifi_5: "#4ade80" };
+const TRACK_COLORS = { wifi: "#4ade80", halow: "#fbbf24", down: "#f87171", unknown: "#737373" };
+const CHARTS = [
+  { title: "distance (m)", kind: "distance" },
+  { title: "RSSI (dBm), link up", kind: "link", key: "rssi_dbm" },
+  { title: "SNR (dB), link up", kind: "link", key: "snr_db" },
+  { title: "MCS, link up", kind: "link", key: "mcs" },
+  { title: "Mbps rover to base, rover sent, base received", kind: "throughput" },
+  { title: "tx loss %, link up", kind: "link", key: "tx_loss_pct" },
+];
+
+let latest = null;
+let points = [];
+let currentFile = null;
+let pollInFlight = false;
+let chartsDirty = true;
+let mapDirty = true;
+let baseArmedUntil = 0;
+const map = { zoom: 16, center: null, follow: true, drag: null };
+const tileCache = new Map();
+
+function byId(id) {
+  const element = document.getElementById(id);
+  if (element === null) throw new Error(`missing #${id}`);
+  return element;
+}
+
+// className is one of up, warn, down, muted, or empty for plain text
+function setText(id, text, className = "") {
+  const element = byId(id);
+  const shown = text === "" ? "\u00a0" : text;
+  if (element.textContent !== shown) element.textContent = shown;
+  if (element.classList.contains("truncate")) element.title = text;
+  for (const name of ["up", "warn", "down", "muted"]) element.classList.toggle(name, name === className);
+}
+
+function fmt(value, digits = 0, suffix = "") {
+  return value === null || value === undefined ? "-" : `${value.toFixed(digits)}${suffix}`;
+}
+
+function stateClass(state) {
+  if (state === "up") return "up";
+  if (state === "associating") return "warn";
+  return "down";
+}
+
+function minutes(seconds) {
+  const whole = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+function showMessage(text, ok) {
+  setText("message", text, ok === true ? "muted" : ok === false ? "down" : "warn");
+}
+
+async function act(body) {
+  try {
+    const response = await fetch("/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    showMessage(result.message, result.ok === true);
+  } catch (error) {
+    showMessage(`not sent: ${error instanceof Error ? error.message : String(error)}`, false);
+  }
+  await poll();
+}
+
+function setBase() {
+  if (latest !== null && latest.base !== null && performance.now() > baseArmedUntil) {
+    baseArmedUntil = performance.now() + 3000;
+    showMessage("the base is already set, press again within 3 s to move it here", null);
+    return;
+  }
+  baseArmedUntil = 0;
+  void act({ action: "base" });
+}
+
+function saveMark() {
+  const input = byId("note");
+  const note = input.value;
+  input.value = "";
+  input.blur();
+  void act({ action: "mark", note });
+}
+
+function toggleLoad() {
+  if (latest !== null && latest.load !== null) void act({ action: "load" });
+}
+
+async function poll() {
+  if (pollInFlight) return;
+  pollInFlight = true;
+  try {
+    const response = await fetch(`/state?since=${points.length}`, { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (data.file !== currentFile || data.series_from === 0) {
+      points = data.series;
+      currentFile = data.file;
+    } else {
+      for (const point of data.series) points.push(point);
+    }
+    if (data.series.length > 0) {
+      chartsDirty = true;
+      mapDirty = true;
+    }
+    latest = data;
+    byId("offline").hidden = true;
+    render();
+  } catch (error) {
+    const offline = byId("offline");
+    offline.hidden = false;
+    offline.textContent = `the logger is not answering, is range_log.py still running? ${error instanceof Error ? error.message : String(error)}`;
+  } finally {
+    pollInFlight = false;
+  }
+}
+
+function linkCells(view) {
+  if (view === null) return null;
+  return [
+    `${view.state ?? "-"} ${fmt(view.state_s, 0, "s")}`,
+    fmt(view.rssi_dbm), fmt(view.snr_db), fmt(view.mcs), fmt(view.rtt_ms, 0, "ms"),
+    fmt(view.tx_loss_pct, 1, "%"), fmt(view.tx_mbps, 2), fmt(view.rx_mbps, 2),
+  ];
+}
+
+function buildStatic(data) {
+  const body = byId("links");
+  body.textContent = "";
+  for (const link of data.links) {
+    for (const radio of RADIOS) {
+      const row = document.createElement("tr");
+      row.id = `row-${link}-${radio}`;
+      for (let index = 0; index < 10; index++) {
+        const cell = document.createElement("td");
+        cell.textContent = index === 0 ? link : index === 1 ? radio : "\u00a0";
+        if (index >= 2) cell.className = "mono";
+        row.appendChild(cell);
+      }
+      body.appendChild(row);
+    }
+  }
+  const radios = byId("radios");
+  radios.textContent = "";
+  for (const radio of RADIOS) {
+    const row = document.createElement("div");
+    row.innerHTML = `<span class="label"></span><span class="mono truncate" id="radio-${radio}">&nbsp;</span>`;
+    row.firstElementChild.textContent = radio;
+    radios.appendChild(row);
+  }
+  const legend = byId("legend");
+  legend.textContent = "";
+  for (const link of data.links) {
+    for (const radio of RADIOS) {
+      const item = document.createElement("span");
+      const swatch = document.createElement("i");
+      swatch.className = "swatch";
+      swatch.style.borderTopColor = LINK_COLORS[link] ?? "#d4d4d4";
+      swatch.style.borderTopStyle = radio === "rover" ? "solid" : "dashed";
+      item.append(swatch, `${link} ${radio}`);
+      legend.appendChild(item);
+    }
+  }
+  const charts = byId("charts");
+  charts.textContent = "";
+  for (const [index, chart] of CHARTS.entries()) {
+    const panel = document.createElement("div");
+    panel.className = "panel chart";
+    const title = document.createElement("h2");
+    title.textContent = chart.title;
+    const canvas = document.createElement("canvas");
+    canvas.id = `chart-${index}`;
+    panel.append(title, canvas);
+    charts.appendChild(panel);
+  }
+}
+
+function render() {
+  const data = latest;
+  if (data === null) return;
+  if (byId("links").childElementCount === 0) buildStatic(data);
+
+  setText("file", data.file, "muted");
+  setText("elapsed", minutes(data.now - data.started));
+
+  const gps = data.gps;
+  const located = gps.lat !== null && gps.lon !== null;
+  if (data.distance_m !== null) {
+    setText("big-distance", `${data.distance_m.toFixed(0)} m`);
+    setText("big-distance-sub", located ? `fix ${gps.age_s.toFixed(1)} s old` : "no GPS fix, last known", located && gps.age_s < 2 ? "muted" : "warn");
+  } else {
+    setText("big-distance", "-");
+    setText("big-distance-sub", data.base === null ? "base not set, press Set base here at the base" : "no GPS fix", "warn");
+  }
+
+  const rover = data.radios.rover;
+  for (const link of data.links) {
+    const view = rover && rover.answering ? rover.links[link] : null;
+    if (view === null || view === undefined) {
+      setText(`big-${link}`, "?", "down");
+      setText(`big-${link}-sub`, "rover not answering, check the cable", "down");
+    } else {
+      setText(`big-${link}`, view.state === "up" ? fmt(view.rssi_dbm, 0, " dBm") : (view.state ?? "-"), stateClass(view.state));
+      setText(`big-${link}-sub`, `${view.state ?? "-"} ${fmt(view.state_s, 0, " s")}, snr ${fmt(view.snr_db)}, mcs ${fmt(view.mcs)}, tx ${fmt(view.tx_mbps, 2)} Mbps`, "muted");
+    }
+  }
+
+  const base = data.radios.base;
+  if (base === undefined) {
+    setText("big-base", "-");
+    setText("big-base-sub", "");
+  } else if (base.answering) {
+    setText("big-base", "answering", "up");
+    setText("big-base-sub", `poll ${fmt(base.poll_ms, 0, " ms")}, ${base.outages} outages`, "muted");
+  } else if (base.likely_saturated) {
+    setText("big-base", `silent ${fmt(base.silent_s, 0, " s")}`, "warn");
+    setText("big-base-sub", "rover link up, so the load is likely saturating it", "warn");
+  } else {
+    setText("big-base", `silent ${fmt(base.silent_s, 0, " s")}`, "down");
+    setText("big-base-sub", base.error || "no answer yet", "down");
+  }
+
+  for (const link of data.links) {
+    for (const radio of RADIOS) {
+      const row = document.getElementById(`row-${link}-${radio}`);
+      if (row === null) continue;
+      const state = data.radios[radio];
+      const view = state && state.answering ? state.links[link] : null;
+      const cells = linkCells(view ?? null);
+      for (let index = 2; index < row.children.length; index++) {
+        const cell = row.children[index];
+        const text = cells === null ? (index === 2 ? "no answer" : "") : cells[index - 2];
+        const shown = text === "" ? "\u00a0" : text;
+        if (cell.textContent !== shown) cell.textContent = shown;
+      }
+      row.classList.toggle("muted", view === null || view === undefined || view.state !== "up");
+    }
+  }
+
+  for (const radio of RADIOS) {
+    const state = data.radios[radio];
+    if (state === undefined) continue;
+    let text;
+    let className;
+    if (state.answering) {
+      text = `${state.address} answering, poll ${fmt(state.poll_ms, 0, " ms")}`;
+      className = "";
+    } else if (state.likely_saturated) {
+      text = `${state.address} silent ${fmt(state.silent_s, 1, " s")}, load likely saturating the link`;
+      className = "warn";
+    } else {
+      text = `${state.address} silent ${fmt(state.silent_s, 1, " s")} ${state.error}`;
+      className = "down";
+    }
+    if (state.outages > 0) {
+      text += `, outages ${state.outages}, last ${fmt(state.last_outage_s, 1, " s")}, longest ${fmt(state.longest_outage_s, 1, " s")}`;
+    }
+    setText(`radio-${radio}`, text, className);
+  }
+
+  if (gps.error) {
+    setText("gps", gps.error, "down");
+  } else if (!gps.has_data) {
+    setText("gps", "no data, started without a GPS or it sends nothing", "warn");
+  } else if (!located) {
+    setText("gps", `no fix, ${gps.satellites} sats, age ${fmt(gps.age_s, 1, " s")}`, "warn");
+  } else {
+    setText("gps", `${gps.lat.toFixed(6)} ${gps.lon.toFixed(6)}  ${gps.satellites} sats  hdop ${fmt(gps.hdop, 1)}  ${gps.hz.toFixed(1)} Hz  age ${gps.age_s.toFixed(1)} s`, gps.age_s > 2 ? "warn" : "");
+  }
+  setText("base-point", data.base === null ? "not set" : `${data.base[0].toFixed(6)} ${data.base[1].toFixed(6)}`, data.base === null ? "warn" : "");
+  if (data.load === null) {
+    setText("load", "none, start with --load MBPS");
+  } else {
+    setText("load", `${data.load.on ? "on" : "off"} at ${data.load.rate_mbps} Mbps, sent ${fmt(data.load.sent_mbps, 2, " Mbps")}`);
+  }
+  const lastMark = data.marks.length > 0 ? data.marks[data.marks.length - 1] : null;
+  setText("last-mark", lastMark === null ? "none" : `${new Date(lastMark.t * 1000).toLocaleTimeString()} ${lastMark.note}`, lastMark === null ? "muted" : "");
+  for (const role of RADIOS) {
+    const console_ = data.consoles[role];
+    if (console_.error) setText(`console-${role}`, console_.error, "down");
+    else setText(`console-${role}`, console_.line ?? "not captured", console_.line ? "" : "muted");
+  }
+
+  const loadButton = byId("load-button");
+  loadButton.disabled = data.load === null;
+  loadButton.textContent = data.load === null ? "No load" : data.load.on ? `Load on, ${data.load.rate_mbps} Mbps` : "Load off";
+  loadButton.classList.toggle("running", data.load !== null && data.load.on);
+
+  mapDirty = true;
+}
+
+function setupCanvas(canvas) {
+  const ratio = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+  }
+  const context = canvas.getContext("2d");
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  return { context, width, height };
+}
+
+function niceStep(rough, steps) {
+  for (const step of steps) if (step >= rough) return step;
+  return steps[steps.length - 1];
+}
+
+function valueStep(span) {
+  const magnitude = 10 ** Math.floor(Math.log10(span / 4));
+  for (const factor of [1, 2, 5, 10]) if (span / (factor * magnitude) <= 5) return factor * magnitude;
+  return 10 * magnitude;
+}
+
+function roverDown(point) {
+  const rover = point.radios.rover;
+  if (rover === undefined || rover === null) return false;
+  const views = Object.values(rover);
+  if (views.some((view) => view === null)) return false;
+  return !views.some((view) => view.up);
+}
+
+function chartLines(chart) {
+  if (chart.kind === "distance") {
+    return [{ color: "#d4d4d4", dash: false, values: points.map((point) => point.distance_m) }];
+  }
+  const lines = [];
+  for (const link of latest.links) {
+    for (const radio of RADIOS) {
+      const values = points.map((point) => {
+        const view = point.radios[radio] ? point.radios[radio][link] : null;
+        if (view === null || view === undefined) return null;
+        if (chart.kind === "throughput") return radio === "rover" ? view.tx_mbps : view.rx_mbps;
+        return view.up ? view[chart.key] : null;
+      });
+      lines.push({ color: LINK_COLORS[link] ?? "#d4d4d4", dash: radio !== "rover", values });
+    }
+  }
+  return lines;
+}
+
+function drawChart(canvas, chart, start, end) {
+  const { context, width, height } = setupCanvas(canvas);
+  context.clearRect(0, 0, width, height);
+  const left = 44;
+  const right = width - 12;
+  const top = 8;
+  const bottom = height - 20;
+  const lines = chartLines(chart);
+  let low = Infinity;
+  let high = -Infinity;
+  for (const line of lines) {
+    line.values.forEach((value, index) => {
+      if (value === null || value === undefined || points[index].t < start) return;
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    });
+  }
+  context.font = "11px ui-monospace, monospace";
+  context.fillStyle = "#737373";
+  if (!Number.isFinite(low)) {
+    context.fillText("no data yet", left, (top + bottom) / 2);
+    return;
+  }
+  if (high - low < 1) {
+    low -= 0.5;
+    high += 0.5;
+  }
+  const padding = (high - low) * 0.08;
+  low -= padding;
+  high += padding;
+  const x = (t) => left + ((t - start) / Math.max(end - start, 1)) * (right - left);
+  const y = (value) => bottom - ((value - low) / (high - low)) * (bottom - top);
+
+  context.fillStyle = "rgba(248, 113, 113, 0.18)";
+  let downFrom = null;
+  points.forEach((point, index) => {
+    const down = roverDown(point) && point.t >= start;
+    if (down && downFrom === null) downFrom = point.t;
+    const last = index === points.length - 1;
+    if (downFrom !== null && (!down || last)) {
+      context.fillRect(x(downFrom), top, Math.max(x(point.t) - x(downFrom), 1), bottom - top);
+      downFrom = null;
+    }
+  });
+
+  context.strokeStyle = "#262626";
+  context.fillStyle = "#737373";
+  context.lineWidth = 1;
+  context.setLineDash([]);
+  const step = valueStep(high - low);
+  context.textAlign = "right";
+  context.textBaseline = "middle";
+  for (let tick = Math.ceil(low / step) * step; tick <= high; tick += step) {
+    const tickY = Math.round(y(tick)) + 0.5;
+    context.beginPath();
+    context.moveTo(left, tickY);
+    context.lineTo(right, tickY);
+    context.stroke();
+    context.fillText(Number(tick.toFixed(6)).toString(), left - 6, tickY);
+  }
+  const timeStep = niceStep((end - start) / 5, [30, 60, 120, 300, 600, 900, 1800, 3600, 7200]);
+  context.textAlign = "center";
+  context.textBaseline = "top";
+  for (let ago = 0; end - ago >= start; ago += timeStep) {
+    const tickX = Math.round(x(end - ago)) + 0.5;
+    context.beginPath();
+    context.moveTo(tickX, top);
+    context.lineTo(tickX, bottom);
+    context.stroke();
+    context.fillText(ago === 0 ? "now" : `-${ago / 60} min`, Math.min(Math.max(tickX, left + 20), right - 24), bottom + 4);
+  }
+
+  context.strokeStyle = "#a3a3a3";
+  context.setLineDash([1, 3]);
+  for (const mark of latest.marks) {
+    if (mark.t < start) continue;
+    const markX = Math.round(x(mark.t)) + 0.5;
+    context.beginPath();
+    context.moveTo(markX, top);
+    context.lineTo(markX, bottom);
+    context.stroke();
+  }
+
+  context.lineWidth = 1.5;
+  for (const line of lines) {
+    context.strokeStyle = line.color;
+    context.setLineDash(line.dash ? [5, 3] : []);
+    context.beginPath();
+    let drawing = false;
+    let previousT = null;
+    line.values.forEach((value, index) => {
+      const t = points[index].t;
+      if (t < start || value === null || value === undefined) {
+        drawing = false;
+        return;
+      }
+      const pointX = x(t);
+      const pointY = y(value);
+      if (!drawing || (previousT !== null && t - previousT > GAP_S)) context.moveTo(pointX, pointY);
+      else context.lineTo(pointX, pointY);
+      drawing = true;
+      previousT = t;
+    });
+    context.stroke();
+  }
+  context.setLineDash([]);
+}
+
+function drawCharts() {
+  if (latest === null || points.length === 0) return;
+  const windowS = Number(byId("window").value);
+  const end = points[points.length - 1].t;
+  const start = windowS > 0 ? Math.max(end - windowS, points[0].t) : points[0].t;
+  CHARTS.forEach((chart, index) => {
+    const canvas = document.getElementById(`chart-${index}`);
+    if (canvas !== null) drawChart(canvas, chart, start, end);
+  });
+}
+
+function worldPixel(lat, lon, zoom) {
+  const scale = TILE * 2 ** zoom;
+  const sine = Math.min(Math.max(Math.sin((lat * Math.PI) / 180), -0.9999), 0.9999);
+  return [((lon + 180) / 360) * scale, (0.5 - Math.log((1 + sine) / (1 - sine)) / (4 * Math.PI)) * scale];
+}
+
+function latLonAt(pixelX, pixelY, zoom) {
+  const scale = TILE * 2 ** zoom;
+  const n = Math.PI - (2 * Math.PI * pixelY) / scale;
+  return [(180 / Math.PI) * Math.atan(Math.sinh(n)), (pixelX / scale) * 360 - 180];
+}
+
+function metersPerPixel(lat, zoom) {
+  return (EARTH_CIRCUMFERENCE_M * Math.cos((lat * Math.PI) / 180)) / (TILE * 2 ** zoom);
+}
+
+function currentFix() {
+  if (latest === null) return null;
+  const gps = latest.gps;
+  if (gps.lat === null || gps.lon === null || gps.age_s > 3) return null;
+  return [gps.lat, gps.lon];
+}
+
+function tileEntry(zoom, tileX, tileY) {
+  const key = `${zoom}/${tileX}/${tileY}`;
+  let entry = tileCache.get(key);
+  if (entry === undefined) {
+    if (tileCache.size > 4000) tileCache.clear();
+    const image = new Image();
+    entry = { image, state: "loading" };
+    const created = entry;
+    image.onload = () => { created.state = "ok"; mapDirty = true; };
+    image.onerror = () => { created.state = "missing"; mapDirty = true; };
+    image.src = `/tiles/${key}.png`;
+    tileCache.set(key, entry);
+  }
+  return entry;
+}
+
+// a missing tile is drawn from the nearest cached ancestor, since the cache holds fewer high zooms far from its center
+function drawTile(context, zoom, tileX, tileY, screenX, screenY) {
+  for (let up = 0; up <= 8 && zoom - up >= 0; up++) {
+    const parentX = tileX >> up;
+    const parentY = tileY >> up;
+    const entry = tileEntry(zoom - up, parentX, parentY);
+    if (entry.state === "ok") {
+      const size = TILE >> up;
+      context.drawImage(entry.image, (tileX - (parentX << up)) * size, (tileY - (parentY << up)) * size, size, size, screenX, screenY, TILE, TILE);
+      return;
+    }
+    if (entry.state === "loading") return;
+  }
+}
+
+function drawSquare(context, x, y, size, fill) {
+  context.fillStyle = "#0a0a0a";
+  context.fillRect(x - size / 2 - 1, y - size / 2 - 1, size + 2, size + 2);
+  context.fillStyle = fill;
+  context.fillRect(x - size / 2, y - size / 2, size, size);
+}
+
+function trackColor(point) {
+  const rover = point.radios.rover;
+  if (rover === undefined || rover === null || rover.halow === undefined) return TRACK_COLORS.unknown;
+  if (rover.wifi_5 && rover.wifi_5.up) return TRACK_COLORS.wifi;
+  if (rover.halow && rover.halow.up) return TRACK_COLORS.halow;
+  if (rover.halow === null || rover.wifi_5 === null) return TRACK_COLORS.unknown;
+  return TRACK_COLORS.down;
+}
+
+function drawMap() {
+  const canvas = byId("map");
+  const { context, width, height } = setupCanvas(canvas);
+  context.fillStyle = "#171717";
+  context.fillRect(0, 0, width, height);
+  if (latest === null) return;
+  const fix = currentFix();
+  if (map.follow && fix !== null) map.center = fix;
+  if (map.center === null) map.center = latest.base ?? fix;
+  if (map.center === null) {
+    context.fillStyle = "#737373";
+    context.font = "14px system-ui, sans-serif";
+    context.fillText("waiting for a GPS fix or a base point", 12, 24);
+    return;
+  }
+  const zoom = map.zoom;
+  const [centerX, centerY] = worldPixel(map.center[0], map.center[1], zoom);
+  const originX = centerX - width / 2;
+  const originY = centerY - height / 2;
+  const toScreen = (lat, lon) => {
+    const [worldX, worldY] = worldPixel(lat, lon, zoom);
+    return [worldX - originX, worldY - originY];
+  };
+
+  if (latest.tiles) {
+    const count = 2 ** zoom;
+    for (let tileY = Math.floor(originY / TILE); tileY * TILE < originY + height; tileY++) {
+      if (tileY < 0 || tileY >= count) continue;
+      for (let tileX = Math.floor(originX / TILE); tileX * TILE < originX + width; tileX++) {
+        drawTile(context, zoom, ((tileX % count) + count) % count, tileY, tileX * TILE - originX, tileY * TILE - originY);
+      }
+    }
+  }
+
+  const metersPixel = metersPerPixel(map.center[0], zoom);
+  if (latest.base !== null) {
+    const [baseX, baseY] = toScreen(latest.base[0], latest.base[1]);
+    const ring = niceStep(90 * metersPixel, [10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000]);
+    const farthest = Math.hypot(Math.max(baseX, width - baseX), Math.max(baseY, height - baseY));
+    context.strokeStyle = "rgba(245, 245, 245, 0.35)";
+    context.fillStyle = "rgba(245, 245, 245, 0.7)";
+    context.lineWidth = 1;
+    context.font = "11px ui-monospace, monospace";
+    context.textAlign = "center";
+    context.textBaseline = "bottom";
+    for (let radius = ring; radius / metersPixel <= farthest && radius / ring <= 60; radius += ring) {
+      const pixels = radius / metersPixel;
+      context.beginPath();
+      context.arc(baseX, baseY, pixels, 0, 2 * Math.PI);
+      context.stroke();
+      context.fillText(radius >= 1000 ? `${radius / 1000} km` : `${radius} m`, baseX, baseY - pixels - 2);
+    }
+  }
+
+  for (const point of points) {
+    if (point.lat === null || point.lon === null) continue;
+    const [pointX, pointY] = toScreen(point.lat, point.lon);
+    if (pointX < -4 || pointY < -4 || pointX > width + 4 || pointY > height + 4) continue;
+    context.fillStyle = trackColor(point);
+    context.fillRect(pointX - 2, pointY - 2, 4, 4);
+  }
+
+  context.textAlign = "left";
+  context.textBaseline = "middle";
+  context.font = "12px system-ui, sans-serif";
+  for (const mark of latest.marks) {
+    if (mark.lat === null || mark.lon === null) continue;
+    const [markX, markY] = toScreen(mark.lat, mark.lon);
+    drawSquare(context, markX, markY, 6, "#a3a3a3");
+    context.fillStyle = "#f5f5f5";
+    context.fillText(mark.note, markX + 7, markY);
+  }
+  if (latest.base !== null) {
+    const [baseX, baseY] = toScreen(latest.base[0], latest.base[1]);
+    drawSquare(context, baseX, baseY, 10, "#f5f5f5");
+    context.fillStyle = "#f5f5f5";
+    context.fillText("base", baseX + 9, baseY);
+  }
+  if (fix !== null) {
+    const [fixX, fixY] = toScreen(fix[0], fix[1]);
+    drawSquare(context, fixX, fixY, 12, "#3b82f6");
+  }
+
+  const barMeters = niceStep(100 * metersPixel, [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000]);
+  const barPixels = barMeters / metersPixel;
+  context.fillStyle = "rgba(10, 10, 10, 0.7)";
+  context.fillRect(8, height - 28, barPixels + 16, 20);
+  context.fillStyle = "#f5f5f5";
+  context.fillRect(16, height - 14, barPixels, 2);
+  context.textBaseline = "bottom";
+  context.font = "11px ui-monospace, monospace";
+  context.fillText(barMeters >= 1000 ? `${barMeters / 1000} km` : `${barMeters} m`, 16, height - 15);
+  if (latest.tiles) {
+    context.textAlign = "right";
+    context.fillStyle = "rgba(245, 245, 245, 0.7)";
+    context.fillText("Imagery © Google", width - 8, height - 6);
+  }
+}
+
+function setFollow(follow) {
+  map.follow = follow;
+  byId("follow").classList.toggle("active", follow);
+  mapDirty = true;
+}
+
+function zoomAt(delta, screenX, screenY) {
+  if (map.center === null) return;
+  const canvas = byId("map");
+  const next = Math.min(Math.max(map.zoom + delta, MIN_ZOOM), MAX_ZOOM);
+  if (next === map.zoom) return;
+  const [centerX, centerY] = worldPixel(map.center[0], map.center[1], map.zoom);
+  const offsetX = screenX - canvas.clientWidth / 2;
+  const offsetY = screenY - canvas.clientHeight / 2;
+  const anchor = latLonAt(centerX + offsetX, centerY + offsetY, map.zoom);
+  const [anchorX, anchorY] = worldPixel(anchor[0], anchor[1], next);
+  map.zoom = next;
+  if (!map.follow) map.center = latLonAt(anchorX - offsetX, anchorY - offsetY, next);
+  mapDirty = true;
+}
+
+function setupMapInput() {
+  const canvas = byId("map");
+  canvas.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    const bounds = canvas.getBoundingClientRect();
+    zoomAt(event.deltaY < 0 ? 1 : -1, event.clientX - bounds.left, event.clientY - bounds.top);
+  }, { passive: false });
+  canvas.addEventListener("pointerdown", (event) => {
+    if (map.center === null) return;
+    canvas.setPointerCapture(event.pointerId);
+    canvas.classList.add("dragging");
+    map.drag = { x: event.clientX, y: event.clientY, center: worldPixel(map.center[0], map.center[1], map.zoom) };
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (map.drag === null) return;
+    const movedX = event.clientX - map.drag.x;
+    const movedY = event.clientY - map.drag.y;
+    if (map.follow && Math.hypot(movedX, movedY) < 4) return;
+    setFollow(false);
+    map.center = latLonAt(map.drag.center[0] - movedX, map.drag.center[1] - movedY, map.zoom);
+    mapDirty = true;
+  });
+  const endDrag = () => {
+    map.drag = null;
+    canvas.classList.remove("dragging");
+  };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+  byId("zoom-in").addEventListener("click", () => zoomAt(1, canvas.clientWidth / 2, canvas.clientHeight / 2));
+  byId("zoom-out").addEventListener("click", () => zoomAt(-1, canvas.clientWidth / 2, canvas.clientHeight / 2));
+  byId("follow").addEventListener("click", () => setFollow(!map.follow));
+}
+
+function setupControls() {
+  byId("base-button").addEventListener("click", setBase);
+  byId("mark-button").addEventListener("click", saveMark);
+  byId("load-button").addEventListener("click", toggleLoad);
+  byId("window").addEventListener("change", () => { chartsDirty = true; });
+  const note = byId("note");
+  note.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") saveMark();
+    else if (event.key === "Escape") note.blur();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target;
+    if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) return;
+    if (event.key === "b") setBase();
+    else if (event.key === "m") {
+      event.preventDefault();
+      note.focus();
+    } else if (event.key === "l") toggleLoad();
+  });
+  window.addEventListener("resize", () => {
+    chartsDirty = true;
+    mapDirty = true;
+  });
+}
+
+function frame() {
+  if (mapDirty) {
+    mapDirty = false;
+    drawMap();
+  }
+  if (chartsDirty) {
+    chartsDirty = false;
+    drawCharts();
+  }
+  requestAnimationFrame(frame);
+}
+
+setupControls();
+setupMapInput();
+void poll();
+setInterval(() => { void poll(); }, POLL_MS);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

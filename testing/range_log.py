@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import collections
 import http.client
+import http.server
 import curses
 import json
 import math
@@ -13,6 +14,7 @@ import multiprocessing
 import os
 import re
 import select
+import signal
 import socket
 import struct
 import sys
@@ -22,6 +24,7 @@ import time
 import tty
 import urllib.parse
 import urllib.request
+import webbrowser
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -51,6 +54,16 @@ MAX_GPS_HZ = 10.0
 LINE_LIMIT_BYTES = 4096
 NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 ROLE_KEYS = {"g": "gps", "r": "rover", "b": "base"}
+BASE_FIX_MAX_AGE_S = 3.0
+WEB_PAGE = Path(__file__).resolve().parent / "range_web.html"
+# where the rover team's download_offline_maps.py leaves its z/x/y.png tiles
+DEFAULT_TILES = Path.home() / "ros2_ws/src/mrover/teleoperation/basestation_gui/frontend/public/map"
+TILE_PATH = re.compile(r"/tiles/(\d{1,2})/(\d{1,8})/(\d{1,8})\.png")
+MAX_POST_BYTES = 4096
+MAX_NOTE_CHARS = 200
+SERIES_STEP_S = 1.0
+TRACK_FIX_MAX_AGE_S = 2.0
+SERIES_KEYS = ("rssi_dbm", "snr_db", "mcs", "tx_loss_pct", "tx_mbps", "rx_mbps")
 
 
 def lookup(tree: object, *keys: str) -> object:
@@ -64,6 +77,8 @@ def lookup(tree: object, *keys: str) -> object:
 
 def number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value):
         return None
     return float(value)
 
@@ -234,6 +249,14 @@ class RadioState:
 
 
 @dataclass
+class Mark:
+    t: float
+    note: str
+    lat: float | None
+    lon: float | None
+
+
+@dataclass
 class State:
     started: float
     radios: dict[str, RadioState]
@@ -242,7 +265,7 @@ class State:
     base: tuple[float, float] | None = None
     console_lines: dict[str, str] = field(default_factory=lambda: dict[str, str]())
     port_errors: dict[str, str] = field(default_factory=lambda: dict[str, str]())
-    last_mark: str = ""
+    marks: list[Mark] = field(default_factory=lambda: list[Mark]())
 
     def located_fix(self) -> Fix | None:
         for fix in reversed(self.fixes):
@@ -255,6 +278,11 @@ class State:
         if fix is None or fix.lat is None or fix.lon is None or self.base is None:
             return None
         return haversine_m(self.base[0], self.base[1], fix.lat, fix.lon)
+
+    # call with the lock held
+    def rover_link_up(self) -> bool:
+        rover = self.radios.get("rover")
+        return rover is not None and rover.down_since is None and bool(rover.history) and any_link_up(rover.history[-1][1])
 
 
 def fetch_json(url: str, timeout_s: float) -> object:
@@ -384,6 +412,8 @@ def read_port(port: Port, gps_hz: float | None, state: State, run_log: RunLog, s
 
 
 def send_load(target: str, rate_mbps: Synchronized[float], sent: Synchronized[int], stop: ProcessEvent) -> None:
+    # Ctrl-C reaches this process too, but the parent ends it through stop
+    _ = signal.signal(signal.SIGINT, signal.SIG_IGN)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     payload = bytes(PAYLOAD_BYTES)
     count = 0
@@ -525,6 +555,43 @@ class Load:
     sent_mbps: float | None = None
 
 
+def sample_load(load: Load, run_log: RunLog) -> None:
+    now = time.monotonic()
+    count = load.sent.value
+    if load.last_t > 0:
+        load.sent_mbps = (count - load.last_count) * IP_PACKET_BYTES * 8 / (now - load.last_t) / 1e6
+    load.last_count, load.last_t = count, now
+    run_log.write("load", rate_mbps=load.shared_rate.value, sent_packets=count)
+
+
+def toggle_load(load: Load, run_log: RunLog) -> bool:
+    with load.shared_rate.get_lock():
+        turning_on = load.shared_rate.value <= 0
+        load.shared_rate.value = load.rate_mbps if turning_on else 0.0
+    run_log.write("event", text=f"load {'on' if turning_on else 'off'} at {load.rate_mbps:g} Mbps")
+    return turning_on
+
+
+def set_base_here(state: State, run_log: RunLog) -> bool:
+    with state.lock:
+        fix = state.located_fix()
+        if fix is None or fix.lat is None or fix.lon is None or time.time() - fix.t >= BASE_FIX_MAX_AGE_S:
+            return False
+        state.base = (fix.lat, fix.lon)
+    run_log.write("base", lat=fix.lat, lon=fix.lon, origin="gps")
+    return True
+
+
+def save_mark(state: State, run_log: RunLog, note: str) -> None:
+    with state.lock:
+        fix = state.located_fix()
+        distance = state.distance_m()
+        lat = None if fix is None else fix.lat
+        lon = None if fix is None else fix.lon
+        state.marks.append(Mark(time.time(), note, lat, lon))
+    run_log.write("mark", note=note, distance_m=distance)
+
+
 def draw(screen: curses.window, state: State, load: Load | None, run_log: RunLog) -> None:
     screen.erase()
     now = time.time()
@@ -562,10 +629,7 @@ def draw(screen: curses.window, state: State, load: Load | None, run_log: RunLog
             on = load.shared_rate.value > 0
             put(screen, 4, f"LOAD      {'on' if on else 'off'} at {load.rate_mbps:g} Mbps, sent {text_or_dash(load.sent_mbps, '.1f', ' Mbps')}")
 
-        rover = state.radios.get("rover")
-        rover_link_up = (
-            rover is not None and rover.down_since is None and bool(rover.history) and any_link_up(rover.history[-1][1])
-        )
+        rover_link_up = state.rover_link_up()
         row = 6
         for name, radio in state.radios.items():
             if radio.down_since is None:
@@ -621,8 +685,9 @@ def draw(screen: curses.window, state: State, load: Load | None, run_log: RunLog
             elif role in state.console_lines:
                 put(screen, row, f"{role} console: {state.console_lines[role]}")
                 row += 1
-        if state.last_mark:
-            put(screen, row, f"last mark: {state.last_mark}")
+        if state.marks:
+            mark = state.marks[-1]
+            put(screen, row, f"last mark: {datetime.fromtimestamp(mark.t):%H:%M:%S} {mark.note}".rstrip())
     height, width = screen.getmaxyx()
     try:
         screen.addnstr(height - 1, 0, "b set base here   m mark   l load on/off   q quit", width - 1, curses.A_DIM)
@@ -641,37 +706,264 @@ def run_ui(screen: curses.window, state: State, load: Load | None, run_log: RunL
     while True:
         now = time.monotonic()
         if load is not None and now - last_load_log >= 1.0:
-            count = load.sent.value
-            if load.last_t > 0:
-                load.sent_mbps = (count - load.last_count) * IP_PACKET_BYTES * 8 / (now - load.last_t) / 1e6
-            load.last_count, load.last_t = count, now
-            run_log.write("load", rate_mbps=load.shared_rate.value, sent_packets=count)
+            sample_load(load, run_log)
             last_load_log = now
         draw(screen, state, load, run_log)
         key = screen.getch()
         if key in (ord("q"), ord("Q")):
             return
         if key == ord("b"):
-            new_base: tuple[float, float] | None = None
-            with state.lock:
-                fix = state.located_fix()
-                if fix is not None and fix.lat is not None and fix.lon is not None and time.time() - fix.t < 3.0:
-                    new_base = (fix.lat, fix.lon)
-                    state.base = new_base
-            if new_base is None:
+            if not set_base_here(state, run_log):
                 curses.beep()
-            else:
-                run_log.write("base", lat=new_base[0], lon=new_base[1], origin="gps")
         elif key == ord("m"):
-            note = prompt(screen, "mark note, enter to save: ")
-            with state.lock:
-                state.last_mark = f"{datetime.now():%H:%M:%S} {note}".strip()
-                distance = state.distance_m()
-            run_log.write("mark", note=note, distance_m=distance)
+            save_mark(state, run_log, prompt(screen, "mark note, enter to save: "))
         elif key == ord("l") and load is not None:
-            turning_on = load.shared_rate.value <= 0
-            load.shared_rate.value = load.rate_mbps if turning_on else 0.0
-            run_log.write("event", text=f"load {'on' if turning_on else 'off'} at {load.rate_mbps:g} Mbps")
+            _ = toggle_load(load, run_log)
+
+
+@dataclass
+class WebContext:
+    state: State
+    load: Load | None
+    run_log: RunLog
+    page: bytes
+    tiles: Path | None
+    # one point a second for the page's charts and track, kept whole so a reloaded page gets the run back
+    series: list[dict[str, object]] = field(default_factory=lambda: list[dict[str, object]]())
+
+
+# call with the lock held
+def link_view(radio: RadioState, link: str) -> dict[str, object] | None:
+    if not radio.history or radio.down_since is not None:
+        return None
+    status = radio.history[-1][1]
+    link_state = lookup(status, "links", link, "state")
+    local = lookup(status, "local", "links", link)
+    rates = link_rates(radio.history, link)
+    return {
+        "state": link_state if isinstance(link_state, str) else None,
+        "state_s": number(lookup(status, "links", link, "state_s")),
+        "rssi_dbm": number(lookup(local, "rssi_dbm")),
+        "snr_db": number(lookup(local, "snr_db")),
+        "mcs": number(lookup(local, "mcs")),
+        "rtt_ms": number(lookup(status, "links", link, "rtt_ms")),
+        "tx_loss_pct": rates.tx_loss_pct,
+        "tx_mbps": rates.tx_mbps,
+        "rx_mbps": rates.rx_mbps,
+    }
+
+
+def series_point(state: State) -> dict[str, object]:
+    now = time.time()
+    with state.lock:
+        lat: float | None = None
+        lon: float | None = None
+        distance: float | None = None
+        fix = state.located_fix()
+        if fix is not None and now - fix.t <= TRACK_FIX_MAX_AGE_S:
+            lat, lon, distance = fix.lat, fix.lon, state.distance_m()
+        radios: dict[str, object] = {}
+        for name, radio in state.radios.items():
+            links: dict[str, object] = {}
+            for link in LINKS:
+                view = link_view(radio, link)
+                if view is None:
+                    links[link] = None
+                else:
+                    links[link] = {"up": view["state"] == "up", **{key: view[key] for key in SERIES_KEYS}}
+            radios[name] = links
+    return {"t": round(now, 2), "lat": lat, "lon": lon, "distance_m": distance, "radios": radios}
+
+
+def snapshot(context: WebContext) -> dict[str, object]:
+    state = context.state
+    load = context.load
+    now = time.time()
+    load_view: dict[str, object] | None = None
+    if load is not None:
+        load_view = {"on": load.shared_rate.value > 0, "rate_mbps": load.rate_mbps, "sent_mbps": load.sent_mbps}
+    with state.lock:
+        fix = state.fixes[-1] if state.fixes else None
+        recent_fixes = sum(1 for item in state.fixes if item.t > now - FIX_RATE_WINDOW_S)
+        gps: dict[str, object] = {
+            "error": state.port_errors.get("gps"),
+            "has_data": fix is not None,
+            "lat": None if fix is None else fix.lat,
+            "lon": None if fix is None else fix.lon,
+            "satellites": None if fix is None else fix.satellites,
+            "hdop": None if fix is None else fix.hdop,
+            "age_s": None if fix is None else now - fix.t,
+            "hz": recent_fixes / FIX_RATE_WINDOW_S,
+        }
+        rover_link_up = state.rover_link_up()
+        radios: dict[str, object] = {}
+        for name, radio in state.radios.items():
+            silent = radio.down_since is not None
+            radios[name] = {
+                "address": radio.address,
+                "answering": not silent,
+                "poll_ms": radio.poll_ms,
+                "silent_s": None if radio.down_since is None else now - radio.down_since,
+                # polls of the base queue behind the load in the tunnel, so a full link stops them answering
+                "likely_saturated": silent and name != "rover" and rover_link_up,
+                "error": radio.last_error,
+                "outages": len(radio.outages),
+                "last_outage_s": radio.outages[-1] if radio.outages else None,
+                "longest_outage_s": max(radio.outages) if radio.outages else None,
+                "links": {link: link_view(radio, link) for link in LINKS},
+            }
+        consoles = {
+            role: {"line": state.console_lines.get(role), "error": state.port_errors.get(role)}
+            for role in ("rover", "base")
+        }
+        marks = [{"t": mark.t, "note": mark.note, "lat": mark.lat, "lon": mark.lon} for mark in state.marks]
+        return {
+            "file": context.run_log.path.name,
+            "now": now,
+            "started": state.started,
+            "links": list(LINKS),
+            "tiles": context.tiles is not None,
+            "gps": gps,
+            "base": None if state.base is None else list(state.base),
+            "distance_m": state.distance_m(),
+            "load": load_view,
+            "radios": radios,
+            "consoles": consoles,
+            "marks": marks,
+        }
+
+
+class WebServer(http.server.ThreadingHTTPServer):
+    daemon_threads: bool = True
+
+    def __init__(self, port: int) -> None:
+        super().__init__(("127.0.0.1", port), WebHandler)
+        self.port: int = port
+        # served only once run_web sets it, after the run has started
+        self.context: WebContext | None = None
+        # a page on another site can reach 127.0.0.1 by DNS rebinding, but it cannot forge the Host header
+        self.allowed_hosts: frozenset[str] = frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
+
+
+class WebHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
+        del format, args
+
+    def web_server(self) -> WebServer | None:
+        server = self.server
+        return server if isinstance(server, WebServer) else None
+
+    def send_body(self, code: int, content_type: str, body: bytes, cache: str = "no-store") -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+        _ = self.wfile.write(body)
+
+    def send_json(self, code: int, value: object) -> None:
+        self.send_body(code, "application/json", json.dumps(value, separators=(",", ":"), allow_nan=False).encode())
+
+    def checked_context(self) -> WebContext | None:
+        server = self.web_server()
+        if server is None or server.context is None:
+            self.send_error(503)
+            return None
+        if self.headers.get("Host", "") not in server.allowed_hosts:
+            self.send_error(403)
+            return None
+        return server.context
+
+    def do_GET(self) -> None:
+        context = self.checked_context()
+        if context is None:
+            return
+        url = urllib.parse.urlsplit(self.path)
+        tile = TILE_PATH.fullmatch(url.path)
+        if url.path == "/":
+            self.send_body(200, "text/html; charset=utf-8", context.page)
+        elif url.path == "/state":
+            since_text = urllib.parse.parse_qs(url.query).get("since", ["0"])[0]
+            since = int(since_text) if since_text.isdigit() else 0
+            view = snapshot(context)
+            with context.state.lock:
+                # a page left open across a restart asks past the end, so it gets the new run from the start
+                series_from = since if since <= len(context.series) else 0
+                view["series_from"] = series_from
+                view["series"] = context.series[series_from:]
+            self.send_json(200, view)
+        elif tile is not None and context.tiles is not None:
+            path = context.tiles / tile.group(1) / tile.group(2) / f"{tile.group(3)}.png"
+            try:
+                body = path.read_bytes()
+            except OSError:
+                self.send_error(404)
+                return
+            self.send_body(200, "image/png", body, cache="max-age=86400")
+        else:
+            self.send_error(404)
+
+    def do_POST(self) -> None:
+        context = self.checked_context()
+        if context is None:
+            return
+        if self.path != "/action":
+            self.send_json(404, {"ok": False, "message": "unknown path"})
+            return
+        # a JSON body forces a CORS preflight, which this server never answers, so other sites cannot post here
+        if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+            self.send_json(415, {"ok": False, "message": "send application/json"})
+            return
+        length_text = self.headers.get("Content-Length", "")
+        if not length_text.isdigit() or int(length_text) > MAX_POST_BYTES:
+            self.send_json(400, {"ok": False, "message": "bad Content-Length"})
+            return
+        try:
+            request = cast(object, json.loads(self.rfile.read(int(length_text))))
+        except ValueError:
+            self.send_json(400, {"ok": False, "message": "body is not JSON"})
+            return
+        action = lookup(request, "action")
+        if action == "base":
+            if set_base_here(context.state, context.run_log):
+                self.send_json(200, {"ok": True, "message": "base set here"})
+            else:
+                self.send_json(200, {"ok": False, "message": f"no GPS fix in the last {BASE_FIX_MAX_AGE_S:g} s"})
+        elif action == "mark":
+            note = lookup(request, "note")
+            if not isinstance(note, str):
+                self.send_json(400, {"ok": False, "message": "note must be text"})
+                return
+            note = note.strip()[:MAX_NOTE_CHARS]
+            save_mark(context.state, context.run_log, note)
+            self.send_json(200, {"ok": True, "message": f"mark saved: {note}" if note else "mark saved"})
+        elif action == "load":
+            if context.load is None:
+                self.send_json(200, {"ok": False, "message": "started without --load"})
+                return
+            turned_on = toggle_load(context.load, context.run_log)
+            self.send_json(200, {"ok": True, "message": f"load {'on' if turned_on else 'off'}"})
+        else:
+            self.send_json(400, {"ok": False, "message": "unknown action"})
+
+
+def run_web(server: WebServer, context: WebContext) -> None:
+    server.context = context
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.port}/"
+    print(f"live view at {url}, Ctrl-C here stops the run", flush=True)
+    _ = webbrowser.open(url)
+    try:
+        while True:
+            if context.load is not None:
+                sample_load(context.load, context.run_log)
+            point = series_point(context.state)
+            with context.state.lock:
+                context.series.append(point)
+            time.sleep(SERIES_STEP_S)
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def main() -> None:
@@ -686,6 +978,11 @@ def main() -> None:
     _ = parser.add_argument("--poll-hz", type=positive, default=4.0, help="status polls per second for each radio")
     _ = parser.add_argument("--gps-hz", type=positive, default=5.0, help=f"GPS fix rate to ask for, up to {MAX_GPS_HZ:g}")
     _ = parser.add_argument("--load", type=positive, help="UDP Mbps to send to the base radio, starts on, l toggles it")
+    _ = parser.add_argument(
+        "--web", nargs="?", const=8080, type=int, metavar="PORT",
+        help="show the live view in a browser instead of the terminal, on port 8080 unless given",
+    )
+    _ = parser.add_argument("--tiles", type=Path, help=f"map tiles as z/x/y.png for --web, {DEFAULT_TILES} when it exists")
     args = parser.parse_args()
     name = cast(str | None, args.name)
     gps_hz = cast(float, args.gps_hz)
@@ -695,6 +992,28 @@ def main() -> None:
         sys.exit("--name takes letters, digits, - and _ only")
     if gps_hz > MAX_GPS_HZ:
         sys.exit(f"--gps-hz is at most {MAX_GPS_HZ:g}, the u-blox 7's limit")
+
+    web_port = cast(int | None, args.web)
+    tiles = cast(Path | None, args.tiles)
+    if tiles is not None and web_port is None:
+        sys.exit("--tiles only applies with --web")
+    if tiles is not None and not tiles.is_dir():
+        sys.exit(f"--tiles {tiles} is not a folder")
+    if tiles is None and DEFAULT_TILES.is_dir():
+        tiles = DEFAULT_TILES
+    server: WebServer | None = None
+    page = b""
+    if web_port is not None:
+        if not 1 <= web_port <= 65535:
+            sys.exit("--web takes a port from 1 to 65535")
+        try:
+            page = WEB_PAGE.read_bytes()
+        except OSError as error:
+            sys.exit(f"cannot read the page: {error}")
+        try:
+            server = WebServer(web_port)
+        except OSError as error:
+            sys.exit(f"cannot serve on port {web_port}: {error}")
 
     gps_path = cast(str | None, args.gps)
     console_specs = cast(list[str], args.console)
@@ -755,7 +1074,10 @@ def main() -> None:
         run_log.write("event", text=f"load on at {load_mbps:g} Mbps")
 
     try:
-        curses.wrapper(run_ui, state, load, run_log)
+        if server is None:
+            curses.wrapper(run_ui, state, load, run_log)
+        else:
+            run_web(server, WebContext(state, load, run_log, page, tiles))
     except KeyboardInterrupt:
         pass
     finally:

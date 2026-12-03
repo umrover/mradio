@@ -40,6 +40,18 @@ These measure the link between the radios with the normal firmware.
   - The polls of the base queue behind the load, so a load above what the link carries stops the base answering.
   - The screen then says the load is likely saturating it rather than calling the base unreachable, as long as the rover still reports a link up.
 - Mark each link drop and recovery with `m` so the plots show where it was.
+- `--web` shows the live view in a browser at `http://127.0.0.1:8080/` instead of the terminal, `--web PORT` for another port.
+  - It logs the same file, and the terminal view stays the default as the fallback.
+  - The page adds a map of the track and charts of distance, RSSI, SNR, MCS, Mbps and tx loss over the last 5, 15 or 60 minutes or the whole run.
+  - The track is green on Wi-Fi, amber on HaLow only and red with no link up, with distance rings around the base.
+  - The buttons do what the keys do, and the page takes `b`, `m` and `l` too. Moving a base that is already set takes a second press.
+  - Ctrl-C in the terminal stops the run, so closing or reloading the page loses nothing.
+  - The page only answers on this laptop, since it serves on `127.0.0.1`.
+- The map draws satellite tiles when it has them, from `--tiles DIR` laid out as `z/x/y.png`.
+  - Without `--tiles` it uses the folder the rover's `download_offline_maps.py` fills, `~/ros2_ws/src/mrover/teleoperation/basestation_gui/frontend/public/map`, when that exists.
+  - Download the area before leaving, such as `download_offline_maps.py --location a2 --large`, since the car has no internet.
+  - That cache keeps fewer high zoom levels far from its center, so the map scales up a coarser tile where a fine one is missing.
+  - Without tiles the track still draws on a plain background with the rings and a scale bar.
 - Each run is `runs/<date>-<time>[-name].jsonl`, `--name` adds the name.
   - Every line is one record with the laptop's Unix time `t` and its source `src`.
   - Sources: `meta` with both radios' config, `status:<radio>` with the whole status answer or the error, `gps` and `console:<radio>` with raw lines, then `base`, `mark`, `load` and `event`.
@@ -57,7 +69,7 @@ These measure the link between the radios with the normal firmware.
 - `python3 test_range_log.py` checks the GPS parsing and the rate math.
 
 ```sh
-./range_log.py --name drive1 --load 0.5
+./range_log.py --name drive1 --load 0.5 --web
 ./range_report.py
 ```
 
