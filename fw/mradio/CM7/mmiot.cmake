@@ -24,6 +24,8 @@ set(MORSELIB_PATCHES
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-ba-tx-window.patch
     # traveling pilots behind a bench switch in debug_knobs.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-traveling-pilots-knob.patch
+    # HaLow's linkoutput waited up to 1 s for flow control under the lwIP core lock, stalling Wi-Fi and the tunnel
+    ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-netif-no-wait.patch
 )
 foreach(MORSELIB_PATCH IN LISTS MORSELIB_PATCHES)
     execute_process(COMMAND git apply --reverse --check ${MORSELIB_PATCH}

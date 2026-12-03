@@ -1,0 +1,20 @@
+diff --git a/framework/src/mmipal/lwip/mmnetif.c b/framework/src/mmipal/lwip/mmnetif.c
+index b330f3c2..bdc29271 100644
+--- a/framework/src/mmipal/lwip/mmnetif.c
++++ b/framework/src/mmipal/lwip/mmnetif.c
+@@ -173,12 +173,13 @@ static err_t mmnetif_tx(struct netif *netif, struct pbuf *p)
+         .vif = state->vif,
+     };
+ 
+-    status = mmwlan_tx_wait_until_ready(1000);
++    /* mradio: lwIP holds its core lock here, so waiting out a pause froze every other netif too */
++    status = mmwlan_tx_wait_until_ready(0);
+     if (status != MMWLAN_SUCCESS)
+     {
+         LWIP_DEBUGF(NETIF_DEBUG | LWIP_DBG_LEVEL_SERIOUS, ("mmnetif: transmit blocked\n"));
+         LINK_STATS_INC(link.drop);
+-        return ERR_BUF;
++        return ERR_MEM;
+     }
+ 
+     pkt = mmwlan_alloc_mmpkt_for_tx(p->tot_len, metadata.tid);
