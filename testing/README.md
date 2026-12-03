@@ -48,8 +48,9 @@ These measure the link between the radios with the normal firmware.
   - Ctrl-C in the terminal stops the run, so closing or reloading the page loses nothing.
   - The page only answers on this laptop, since it serves on `127.0.0.1`.
 - The map draws satellite tiles when it has them, from `--tiles DIR` laid out as `z/x/y.png`.
-  - Without `--tiles` it uses the folder the rover's `download_offline_maps.py` fills, `~/ros2_ws/src/mrover/teleoperation/basestation_gui/frontend/public/map`, when that exists.
-  - Download the area before leaving, such as `download_offline_maps.py --location a2 --large`, since the car has no internet.
+  - Without `--tiles` it uses `testing/tiles`, which `download_offline_maps.py` fills and git ignores, when that exists.
+  - Download the area before leaving, such as `./download_offline_maps.py --large`, since the car has no internet.
+  - `--dry-run` prints the tile count without downloading. Rerunning skips tiles already on disk.
   - That cache keeps fewer high zoom levels far from its center, so the map scales up a coarser tile where a fine one is missing.
   - Without tiles the track still draws on a plain background with the rings and a scale bar.
 - Each run is `runs/<date>-<time>[-name].jsonl`, `--name` adds the name.

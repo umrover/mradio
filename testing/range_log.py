@@ -56,8 +56,7 @@ NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 ROLE_KEYS = {"g": "gps", "r": "rover", "b": "base"}
 BASE_FIX_MAX_AGE_S = 3.0
 WEB_PAGE = Path(__file__).resolve().parent / "range_web.html"
-# where the rover team's download_offline_maps.py leaves its z/x/y.png tiles
-DEFAULT_TILES = Path.home() / "ros2_ws/src/mrover/teleoperation/basestation_gui/frontend/public/map"
+DEFAULT_TILES = Path(__file__).resolve().parent / "tiles"
 TILE_PATH = re.compile(r"/tiles/(\d{1,2})/(\d{1,8})/(\d{1,8})\.png")
 MAX_POST_BYTES = 4096
 MAX_NOTE_CHARS = 200
