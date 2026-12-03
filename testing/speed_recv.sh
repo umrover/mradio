@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# usage: speed_recv.sh [nic cabled to the far radio] [address/prefix], asks for the nic when not given, Ctrl-C hands it back
+# usage: speed_recv.sh [nic cabled to the far radio] [address/prefix], asks for the nic when not given, Ctrl-C removes the receiver
 set -euo pipefail
-# the nic gets its own namespace, otherwise traffic between two of this PC's addresses goes over loopback
+# a macvlan in its own namespace stops loopback shortcuts on one PC while the nic keeps its address for the web pages
 NAMESPACE=mradio_far
+RECEIVER_LINK=mradio_far0
 # speed_send.sh reads the address from here, since only root can look inside the namespace
 ADDRESS_FILE=${XDG_RUNTIME_DIR:-/tmp}/mradio_far_address
 command -v iperf3 >/dev/null || { echo "iperf3 is not installed, run: sudo dnf install iperf3" >&2; exit 1; }
@@ -24,7 +25,7 @@ pick_nic() {
     for name in "${nics[@]}"; do
         labels+=("$(ip -br addr show dev "$name" | tr -s ' ')")
     done
-    echo "Which interface is cabled to the far radio? It leaves this PC's network until Ctrl-C." >&2
+    echo "Which interface is cabled to the far radio? It keeps its own address." >&2
     local PS3="number: "
     local label
     select label in "${labels[@]}"; do
@@ -50,14 +51,20 @@ if ip netns list | grep -qw "^$NAMESPACE"; then
     echo "namespace $NAMESPACE already exists, remove it with: sudo ip netns del $NAMESPACE" >&2
     exit 1
 fi
+if ip -br addr show dev "$nic" | grep -qF " ${address%/*}/"; then
+    echo "$nic already has ${address%/*}, give it another address such as 192.168.1.22 so the receiver can take ${address%/*}" >&2
+    exit 1
+fi
 
 sudo ip netns add "$NAMESPACE"
-trap 'rm -f "$ADDRESS_FILE"; sudo ip netns del "$NAMESPACE"' EXIT
+trap 'rm -f "$ADDRESS_FILE"; sudo ip link del "$RECEIVER_LINK" 2>/dev/null || true; sudo ip netns del "$NAMESPACE"' EXIT
 trap 'exit 130' INT TERM
-sudo ip link set "$nic" netns "$NAMESPACE"
+sudo ip link set "$nic" up
+sudo ip link add "$RECEIVER_LINK" link "$nic" type macvlan mode bridge
+sudo ip link set "$RECEIVER_LINK" netns "$NAMESPACE"
 sudo ip -n "$NAMESPACE" link set lo up
-sudo ip -n "$NAMESPACE" addr add "$address" dev "$nic"
-sudo ip -n "$NAMESPACE" link set "$nic" up
+sudo ip -n "$NAMESPACE" addr add "$address" dev "$RECEIVER_LINK"
+sudo ip -n "$NAMESPACE" link set "$RECEIVER_LINK" up
 echo "${address%/*}" > "$ADDRESS_FILE"
 echo "receiving on ${address%/*} through $nic"
 if [[ ${address%/*} != "192.168.1.21" ]]; then

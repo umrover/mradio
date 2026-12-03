@@ -81,16 +81,20 @@ These measure the link between the radios with the normal firmware.
 - iperf3 comes from `sudo dnf install iperf3`.
 - In the field a laptop at the base receives and the car laptop sends.
   - `./speed_recv.sh` on the base laptop serves at `192.168.1.21`, and `./speed_send.sh` on the car laptop sends there without being told.
+  - The base laptop's port keeps its own address for the web pages, such as `192.168.1.22/24`, which must not be `.21`.
   - The car laptop needs an address in `192.168.1.0/24` other than `.10`, `.11` and `.21`, such as `192.168.1.20/24`.
 - Stop at a few distances, such as 100 m, 300 m, 600 m, 1 km and the edge, and run UDP and TCP at each.
   - Offer UDP above the link's rate, about 100 Mbps on Wi-Fi and 25 on HaLow, so the receiver shows the most the link carries.
   - Run `range_log.py` alongside without `--load` and press `m` at each stop, so the distance and signal sit next to the result.
 - On the bench, one PC with two Ethernet ports does both, one port cabled to each radio.
   - The near port needs an address in `192.168.1.0/24` other than the radios' `.10` and `.11`, such as `192.168.1.20/24`.
-- `speed_recv.sh [far nic]` moves the far port into a network namespace and runs the iperf3 server there at `192.168.1.21`.
+- `speed_recv.sh [far nic]` adds a macvlan on the far port in a network namespace and runs the iperf3 server there at `192.168.1.21`.
   - Without a nic it lists the wired interfaces with their addresses and asks which one.
   - Without the namespace, traffic between two of the PC's own addresses goes over loopback and never reaches the radios.
-  - It asks for sudo, and Ctrl-C deletes the namespace, which hands the port back down and without an address.
+  - The port itself keeps its address, so the radios' web pages still load while it runs.
+  - The namespace has no firewall rules, so iperf3 needs no firewall port opened.
+  - On the bench, leave the far port without an address in `192.168.1.0/24`, otherwise the PC may send to `.21` out the far port and miss the radios.
+  - It asks for sudo, and Ctrl-C deletes the namespace and the macvlan.
 - `speed_send.sh <Mbps|tcp> [seconds]` sends 1500-byte UDP at that rate, or TCP, for 10 s by default.
   - It sends to the address `speed_recv.sh` is serving on, which that script leaves in `$XDG_RUNTIME_DIR/mradio_far_address` while it runs.
   - With the receiver on another machine it sends to `192.168.1.21`, the receiver's default, so neither operator has to pass an address.
