@@ -1,6 +1,42 @@
-# Throughput tests
+# Range and throughput tests
 
-These measure traffic through the Ethernet ports and the tunnel between the radios, with the normal firmware.
+These measure the link between the radios with the normal firmware.
+
+## Range test
+
+`range_log.py` logs a drive into one file on the car laptop, and `range_report.py` turns that file into plots and a map.
+
+- Plug the car laptop into the rover's Ethernet port with an address in `192.168.1.0/24`, such as `192.168.1.20/24`.
+- Plug in the GPS, and the rover's ST-LINK to capture its console too. The base needs only power.
+- Reading the ports needs the `dialout` group: `sudo usermod -aG dialout $USER`, then log out and back in.
+- `./range_log.py` lists the serial ports and asks which is the GPS and which is a console.
+  - It then prints the `--gps` and `--console` flags that skip the questions next time.
+- It polls `/api/status` on both radios 4 times a second, `--poll-hz` to change it.
+  - The base answers through the tunnel, so a failed poll of the base is a tunnel outage.
+- It asks the GPS for 5 fixes a second, `--gps-hz` to change it. The screen shows the rate the GPS really sends.
+- Keys while it runs:
+  - `b` takes the current fix as the base point. `--base-point LAT,LON` sets it from the start instead.
+  - `m` saves a mark with a note, such as a landmark or where a link dropped.
+  - `l` turns the load on and off.
+  - `q` stops.
+- `--load MBPS` sends paced UDP to the base's control port, which drops it without a reply.
+  - The tunnel's throughput is then the base's `rx Mbps`.
+  - Under load the status polls queue behind the load, so a full link also shows as slow or failed base polls.
+- Each run is `runs/<date>-<time>[-name].jsonl`, `--name` adds the name.
+  - Every line is one record with the laptop's Unix time `t` and its source `src`.
+  - Sources: `meta` with both radios' config, `status:<radio>` with the whole status answer or the error, `gps` and `console:<radio>` with raw lines, then `base`, `mark`, `load` and `event`.
+  - Each line is written and flushed as it comes, so a crash keeps everything before it.
+- `./range_report.py [run]` reads a run, the newest by default, into a folder of the same name.
+  - `time.png` plots distance, RSSI, SNR, MCS, rx rate and tx loss over time, with base outages in red and marks as lines.
+  - `distance.png` plots RSSI, rx rate and MCS against distance while each link was up.
+  - `track.geojson` colors the drive green on Wi-Fi, amber on HaLow only and red with the base unreachable. Open it in geojson.io or QGIS.
+  - `summary.txt` has the furthest distance each link stayed up, and the base outages.
+- `python3 test_range_log.py` checks the GPS parsing and the rate math.
+
+```sh
+./range_log.py --name drive1 --load 2
+./range_report.py
+```
 
 ## Tunnel throughput
 
