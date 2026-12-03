@@ -70,7 +70,16 @@ Base URL `http://<radio-ip>/api`
 | `wifi_5.channel`        | int         | US channels           |
 | `wifi_5.bw_mhz`         | int         | 20, 40, 80            |
 | `wifi_5.tx_power_dbm`   | int         | 0 to 24 or 0 to 30    |
+| `port_rules`            | array       | up to 16 rules        |
+| `port_rules.<n>.priority` | string    | `low`, `medium`, `high` |
+| `port_rules.<n>.port_begin` | int     | 1 to 65535            |
+| `port_rules.<n>.port_end` | int       | `port_begin` to 65535 |
 
+- each port rule gives every port from `port_begin` to `port_end` its priority
+  - a port in several ranges takes the highest of their priorities
+  - a port in no range is `low`
+  - a patch with `port_rules` replaces the whole list, and every rule needs all three fields
+  - the rules are saved but nothing classifies traffic by them yet
 - channel 165 has no 40 or 80 MHz partner, so it only takes 20 MHz
 - transmit power is conducted and capped at the FCC limit, 30 dBm under 15.247, and 24 dBm on 5 GHz channels 36 to 144 under 15.407
 - `halow.sub_band` is the competition sub-band, `low` 902 to 910, `mid` 911 to 919, `high` 920 to 928 MHz
@@ -94,6 +103,7 @@ Any subset* of config, as well as:
 | `wifi_<band>.channel`, `wifi_<band>.bw_mhz` | both radios     | immediately    |
 | `halow.tx_power_dbm`, `halow.mcs`           | this radio only | immediately    |
 | `wifi_<band>.tx_power_dbm`                  | this radio only | immediately    |
+| `port_rules`                                | this radio only | immediately    |
 
 - both radios must share a frequency and width for a link to come up, so those fields are synced
 - the sync goes to the peer over UDP port 5002 on every link that is up, and only radio links accept it
@@ -140,7 +150,7 @@ Error table
 
 | Status | `error`                                                                           |
 | :----- | :-------------------------------------------------------------------------------- |
-| 400    | `bad_json`, `unknown_field`, `bad_type`, `out_of_range`, `multiple_links_changed` |
+| 400    | `bad_json`, `unknown_field`, `missing_field`, `bad_type`, `out_of_range`, `multiple_links_changed` |
 | 404    | `not_found`                                                                       |
 | 409    | `other_link_down`                                                                 |
 | 413    | `too_large`                                                                       |

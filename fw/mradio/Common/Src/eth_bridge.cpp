@@ -70,3 +70,12 @@ bool take_notification(std::uint32_t semaphore, std::uint32_t mask) {
 } // namespace mrover::eth_bridge
 
 extern "C" void eth_bridge_reset(void) { mrover::eth_bridge::reset(); }
+
+extern "C" void eth_bridge_wait_for_cm4(uint32_t timeout_ms) {
+    using mrover::eth_bridge::PortState;
+    const uint32_t start_ms = HAL_GetTick();
+    while (mrover::eth_bridge::read_from_cm4(mrover::eth_bridge::shared.port_state) ==
+               PortState::starting &&
+           HAL_GetTick() - start_ms < timeout_ms) {
+    }
+}

@@ -6,7 +6,9 @@
     <title>mradio interface</title>
     <style>
       body {
-        font: 14px system-ui, sans-serif;
+        font:
+          14px system-ui,
+          sans-serif;
         max-width: 66em;
         margin: 0 auto;
         padding: 0 1em 2em;
@@ -67,6 +69,45 @@
       }
       output {
         margin-left: 0.5em;
+      }
+      .info {
+        position: relative;
+        font-size: 14px;
+        font-weight: normal;
+        color: #666;
+        cursor: help;
+      }
+      .info::after {
+        content: attr(aria-label);
+        display: none;
+        position: absolute;
+        left: 0;
+        top: 1.5em;
+        z-index: 1;
+        width: 22em;
+        padding: 0.4em 0.6em;
+        background: #fff;
+        border: 1px solid #ccc;
+      }
+      .info:hover::after,
+      .info:focus::after {
+        display: block;
+      }
+      #port-rules {
+        display: grid;
+        gap: 0.5em;
+        justify-items: start;
+      }
+      #port-rules table {
+        width: 100%;
+      }
+      #port-rules td {
+        text-align: left;
+      }
+      #port-rules input,
+      #port-rules select {
+        width: 100%;
+        box-sizing: border-box;
       }
     </style>
   </head>
@@ -135,7 +176,9 @@
               <option>8</option>
             </select>
           </p>
-          <p>tx_power_dbm <input name="tx_power_dbm" type="number" required /></p>
+          <p>
+            tx_power_dbm <input name="tx_power_dbm" type="number" required />
+          </p>
           <p>
             mcs
             <select name="mcs">
@@ -156,7 +199,13 @@
         <h3>Wifi 2.4 GHz Settings</h3>
 
         <form data-section="wifi_2_4">
-          <p>channel <select name="channel" data-options="1 2 3 4 5 6 7 8 9 10 11"></select></p>
+          <p>
+            channel
+            <select
+              name="channel"
+              data-options="1 2 3 4 5 6 7 8 9 10 11"
+            ></select>
+          </p>
           <p>
             bw_mhz
             <select name="bw_mhz">
@@ -164,7 +213,9 @@
               <option>40</option>
             </select>
           </p>
-          <p>tx_power_dbm <input name="tx_power_dbm" type="number" required /></p>
+          <p>
+            tx_power_dbm <input name="tx_power_dbm" type="number" required />
+          </p>
           <button>Apply</button><output></output>
         </form>
 
@@ -186,13 +237,39 @@
               <option>80</option>
             </select>
           </p>
-          <p>tx_power_dbm <input name="tx_power_dbm" type="number" required /></p>
+          <p>
+            tx_power_dbm <input name="tx_power_dbm" type="number" required />
+          </p>
           <button>Apply</button><output></output>
         </form>
 
-        <h3>Packet Prioritization</h3>
+        <h3>
+          Packet Prioritization
+          <span
+            class="info"
+            tabindex="0"
+            aria-label="A port in multiple ranges adopt higher priority. Unclassified packets receive low priority."
+            >ⓘ</span
+          >
+        </h3>
 
-        <p>Not configurable yet. Ethernet traffic uses Wi-Fi while it is up and HaLow otherwise.</p>
+        <form id="port-rules">
+          <table>
+            <thead>
+              <tr>
+                <th>priority</th>
+                <th>port begin</th>
+                <th>port end</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <div>
+            <button type="button" id="add-rule">Add rule</button>
+            <button>Apply</button><output></output>
+          </div>
+        </form>
 
         <h2>Reboot</h2>
         <form id="reboot"><button>Reboot</button><output></output></form>
@@ -202,7 +279,8 @@
     <script>
       const configForms = document.querySelectorAll("form[data-section]");
       for (const select of document.querySelectorAll("select[data-options]"))
-        for (const value of select.dataset.options.split(" ")) select.add(new Option(value));
+        for (const value of select.dataset.options.split(" "))
+          select.add(new Option(value));
       const statusSection = document.getElementById("status");
       const statusOutputs = statusSection.querySelectorAll("h2 output");
       const linkNames = ["halow", "wifi_2_4", "wifi_5"];
@@ -249,7 +327,10 @@
         const heading = document.createElement("h3");
         heading.textContent = title;
         const table = document.createElement("table");
-        table.createTHead().insertRow().append(headerCell(""), ...columnNames.map(headerCell));
+        table
+          .createTHead()
+          .insertRow()
+          .append(headerCell(""), ...columnNames.map(headerCell));
         const body = table.createTBody();
         for (const field of fieldNames) {
           const row = body.insertRow();
@@ -274,9 +355,12 @@
 
       function fillStatus(status) {
         for (const cell of statusSection.querySelectorAll("td[data-path]")) {
-          const value = cell.dataset.path.split(".").reduce((parent, key) => parent?.[key], status);
+          const value = cell.dataset.path
+            .split(".")
+            .reduce((parent, key) => parent?.[key], status);
           cell.textContent =
-            cell.dataset.path.endsWith(".tx_pkt_loss_pct") && typeof value === "number"
+            cell.dataset.path.endsWith(".tx_pkt_loss_pct") &&
+            typeof value === "number"
               ? value.toFixed(2)
               : formatStatus(value);
         }
@@ -321,26 +405,58 @@
       }
 
       function linkPath(field, link) {
-        if (field === "sub_band/ch") field = link === "halow" ? "sub_band" : "channel";
+        if (field === "sub_band/ch")
+          field = link === "halow" ? "sub_band" : "channel";
         return `links.${link}.${field}`;
       }
 
       addStatusTable(
         "Links",
-        ["state", "state_s", "sub_band/ch", "bw_mhz", "rtt_ms", "heartbeats_sent", "heartbeats_acked"],
+        [
+          "state",
+          "state_s",
+          "sub_band/ch",
+          "bw_mhz",
+          "rtt_ms",
+          "heartbeats_sent",
+          "heartbeats_acked",
+        ],
         linkNames,
         linkPath,
       );
       addStatusTable(
         "Local links",
-        ["rssi_dbm", "noise_dbm", "snr_db", "mcs", "tx_bytes", "rx_bytes", "tx_packets", "tx_failed", "tx_pkt_loss_pct"],
+        [
+          "rssi_dbm",
+          "noise_dbm",
+          "snr_db",
+          "mcs",
+          "tx_bytes",
+          "rx_bytes",
+          "tx_packets",
+          "tx_failed",
+          "tx_pkt_loss_pct",
+        ],
         linkNames,
         (field, link) => `local.links.${link}.${field}`,
       );
-      addStatusTable("Radio", ["role", "ip", "uptime_ms", "fw"], ["local"], (field) => `local.${field}`);
+      addStatusTable(
+        "Radio",
+        ["role", "ip", "uptime_ms", "fw"],
+        ["local"],
+        (field) => `local.${field}`,
+      );
       addStatusTable(
         "System",
-        ["mcu_temp_c", "heap_free", "heap_min", "cm7_load_pct", "cm4_load_pct", "eth", "reset_reason"],
+        [
+          "mcu_temp_c",
+          "heap_free",
+          "heap_min",
+          "cm7_load_pct",
+          "cm4_load_pct",
+          "eth",
+          "reset_reason",
+        ],
         ["local"],
         (field) => `local.system.${field}`,
       );
@@ -349,17 +465,101 @@
         form.onsubmit = async (event) => {
           event.preventDefault();
           const outputs = form.querySelectorAll("output");
-          fillForms(await request("POST", "/config", readForm(form), outputs), [form]);
+          fillForms(await request("POST", "/config", readForm(form), outputs), [
+            form,
+          ]);
         };
       }
 
-      document.getElementById("reboot").onsubmit = async (event) => {
+      const rulesForm = document.getElementById("port-rules");
+      const rulesBody = rulesForm.querySelector("tbody");
+      const addRuleButton = document.getElementById("add-rule");
+      const maxPortRules = 16;
+
+      function portInput(value) {
+        const input = document.createElement("input");
+        input.type = "number";
+        input.min = 1;
+        input.max = 65535;
+        input.required = true;
+        input.value = value ?? "";
+        return input;
+      }
+
+      function addRuleRow(rule) {
+        const row = rulesBody.insertRow();
+        const priority = document.createElement("select");
+        for (const name of ["low", "medium", "high"])
+          priority.add(new Option(name));
+        priority.value = rule.priority;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "Remove";
+        remove.onclick = () => {
+          row.remove();
+          addRuleButton.disabled = false;
+        };
+        for (const element of [
+          priority,
+          portInput(rule.port_begin),
+          portInput(rule.port_end),
+          remove,
+        ])
+          row.insertCell().append(element);
+        addRuleButton.disabled = rulesBody.rows.length >= maxPortRules;
+      }
+
+      function fillRules(config) {
+        if (config === null) return;
+        rulesBody.replaceChildren();
+        addRuleButton.disabled = false;
+        for (const rule of config.port_rules) addRuleRow(rule);
+      }
+
+      function readRules() {
+        const rules = [];
+        for (const row of rulesBody.rows) {
+          const [priority, portBegin, portEnd] =
+            row.querySelectorAll("select, input");
+          rules.push({
+            priority: priority.value,
+            port_begin: Number(portBegin.value),
+            port_end: Number(portEnd.value),
+          });
+        }
+        return { port_rules: rules };
+      }
+
+      addRuleButton.onclick = () => addRuleRow({ priority: "low" });
+      rulesForm.onsubmit = async (event) => {
         event.preventDefault();
-        await request("POST", "/reboot", undefined, event.target.querySelectorAll("output"));
+        fillRules(
+          await request(
+            "POST",
+            "/config",
+            readRules(),
+            rulesForm.querySelectorAll("output"),
+          ),
+        );
       };
 
-      const loadOutputs = document.querySelectorAll("form[data-section] output");
-      request("GET", "/config", undefined, loadOutputs).then((config) => fillForms(config, configForms));
+      document.getElementById("reboot").onsubmit = async (event) => {
+        event.preventDefault();
+        await request(
+          "POST",
+          "/reboot",
+          undefined,
+          event.target.querySelectorAll("output"),
+        );
+      };
+
+      const loadOutputs = document.querySelectorAll(
+        "form[data-section] output",
+      );
+      request("GET", "/config", undefined, loadOutputs).then((config) => {
+        fillForms(config, configForms);
+        fillRules(config);
+      });
       pollStatus();
     </script>
   </body>

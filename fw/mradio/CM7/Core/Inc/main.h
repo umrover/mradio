@@ -78,6 +78,8 @@ void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
 void eth_bridge_reset(void);
+// CM4 leaves its starting state only after configuring its pins
+void eth_bridge_wait_for_cm4(uint32_t timeout_ms);
 
 void PostInit(void);
 

@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "ArduinoJson.hpp"
 #include "links.hpp"
@@ -31,6 +32,17 @@ struct Wifi {
     std::int32_t tx_power_dbm = 0;
 };
 
+enum class Priority : std::uint8_t { low, medium, high };
+
+struct PortRule {
+    Priority priority = Priority::low;
+    std::uint16_t port_begin = 0;
+    std::uint16_t port_end = 0;
+};
+
+// a full list must fit one POST body
+constexpr std::size_t MAX_PORT_RULES = 16;
+
 struct Config {
     Role role = Role::base;
     Net net;
@@ -38,6 +50,8 @@ struct Config {
     Halow halow;
     Wifi wifi_2_4;
     Wifi wifi_5;
+    // a port in several ranges takes the highest priority, and any other port is low
+    std::vector<PortRule> port_rules;
 };
 
 struct ApiError {

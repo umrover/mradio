@@ -32,7 +32,7 @@
 - The bridge's netif counts as linked while the port or the tunnel is up, so a radio with no cable still answers through the tunnel.
 - `eth: tunnel` lines on the console count packets sent, received, dropped for no link and failed.
 - The tunnel uses Wi-Fi while it is up and HaLow otherwise, and is not configurable.
-  - TODO per-class link selection, with control and telemetry over HaLow and camera over Wi-Fi, set from the web page's Packet Prioritization section.
+  - TODO classify traffic by the port rules in config, which the web page's Packet Prioritization section already edits and saves, once the 3x2 rings exist.
 
 ## Frame size
 

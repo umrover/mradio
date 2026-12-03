@@ -143,6 +143,105 @@ std::optional<ApiError> read_sub_band(JsonVariantConst value, std::string_view p
 
 ApiError unknown_field(std::string_view path) { return make_error(400, "unknown_field", path, ""); }
 
+std::string_view priority_name(Priority priority) {
+    switch (priority) {
+    case Priority::low:
+        return "low";
+    case Priority::medium:
+        return "medium";
+    case Priority::high:
+        return "high";
+    }
+    std::unreachable();
+}
+
+std::optional<ApiError> read_priority(JsonVariantConst value, std::string_view path,
+                                      Priority &out) {
+    std::string_view text;
+    if (auto error = read_string(value, path, text)) {
+        return error;
+    }
+    for (const Priority priority : {Priority::low, Priority::medium, Priority::high}) {
+        if (text == priority_name(priority)) {
+            out = priority;
+            return std::nullopt;
+        }
+    }
+    return make_error(400, "out_of_range", path, "expected \"low\", \"medium\" or \"high\"");
+}
+
+std::optional<ApiError> read_port(JsonVariantConst value, std::string_view path,
+                                  std::uint16_t &out) {
+    std::int32_t port = 0;
+    if (auto error = read_int(value, path, port)) {
+        return error;
+    }
+    if (port < 1 || port > 65535) {
+        return make_error(400, "out_of_range", path, "expected 1 to 65535");
+    }
+    out = static_cast<std::uint16_t>(port);
+    return std::nullopt;
+}
+
+std::optional<ApiError> read_port_rule(JsonVariantConst value, std::string_view path,
+                                       PortRule &rule) {
+    bool has_priority = false;
+    bool has_port_begin = false;
+    bool has_port_end = false;
+    const auto read_field = [&](std::string_view name, JsonVariantConst field,
+                                std::string_view field_path) -> std::optional<ApiError> {
+        if (name == "priority") {
+            has_priority = true;
+            return read_priority(field, field_path, rule.priority);
+        }
+        if (name == "port_begin") {
+            has_port_begin = true;
+            return read_port(field, field_path, rule.port_begin);
+        }
+        if (name == "port_end") {
+            has_port_end = true;
+            return read_port(field, field_path, rule.port_end);
+        }
+        return unknown_field(field_path);
+    };
+    if (auto error = read_object(value, path, read_field)) {
+        return error;
+    }
+    for (const auto &[present, name] :
+         {std::pair{has_priority, "priority"}, std::pair{has_port_begin, "port_begin"},
+          std::pair{has_port_end, "port_end"}}) {
+        if (!present) {
+            return make_error(400, "missing_field", field_path(path, name), "");
+        }
+    }
+    if (rule.port_end < rule.port_begin) {
+        return make_error(400, "out_of_range", field_path(path, "port_end"), "below port_begin");
+    }
+    return std::nullopt;
+}
+
+// a patch replaces the whole list
+std::optional<ApiError> read_port_rules(JsonVariantConst value, std::string_view path,
+                                        std::vector<PortRule> &out) {
+    if (!value.is<ArduinoJson::JsonArrayConst>()) {
+        return make_error(400, "bad_type", path, "expected an array");
+    }
+    const auto entries = value.as<ArduinoJson::JsonArrayConst>();
+    if (entries.size() > MAX_PORT_RULES) {
+        return make_error(400, "out_of_range", path,
+                          "expected at most " + std::to_string(MAX_PORT_RULES) + " rules");
+    }
+    std::vector<PortRule> rules(entries.size());
+    for (std::size_t index = 0; index < rules.size(); ++index) {
+        if (auto error = read_port_rule(entries[index], field_path(path, std::to_string(index)),
+                                        rules[index])) {
+            return error;
+        }
+    }
+    out = std::move(rules);
+    return std::nullopt;
+}
+
 std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate,
                                    std::optional<std::string_view> &new_passphrase) {
     const auto read_net = [&](std::string_view name, JsonVariantConst value,
@@ -253,6 +352,9 @@ std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate,
         }
         if (name == "wifi_5") {
             return read_object(value, path, wifi_reader(candidate.wifi_5));
+        }
+        if (name == "port_rules") {
+            return read_port_rules(value, path, candidate.port_rules);
         }
         return unknown_field(path);
     };
@@ -639,6 +741,13 @@ void write_json(ArduinoJson::JsonVariant out, const Config &config) {
         out[section]["channel"] = wifi.channel;
         out[section]["bw_mhz"] = wifi.bw_mhz;
         out[section]["tx_power_dbm"] = wifi.tx_power_dbm;
+    }
+    const auto rules = out["port_rules"].to<ArduinoJson::JsonArray>();
+    for (const PortRule &rule : config.port_rules) {
+        const auto entry = rules.add<ArduinoJson::JsonObject>();
+        entry["priority"] = priority_name(rule.priority);
+        entry["port_begin"] = rule.port_begin;
+        entry["port_end"] = rule.port_end;
     }
 }
 

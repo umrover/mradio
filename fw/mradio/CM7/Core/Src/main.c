@@ -141,6 +141,20 @@ int main(void)
   /* Configure the system clock */
   SystemClock_Config();
 /* USER CODE BEGIN Boot_Mode_Sequence_2 */
+/* USER CODE END Boot_Mode_Sequence_2 */
+
+  /* USER CODE BEGIN SysInit */
+
+  /* USER CODE END SysInit */
+
+  /* Initialize all configured peripherals */
+  MX_GPIO_Init();
+  MX_DMA_Init();
+  MX_SPI1_Init();
+  MX_RNG_Init();
+  MX_RTC_Init();
+  MX_USART1_UART_Init();
+  /* USER CODE BEGIN 2 */
 #if defined(DUAL_CORE_BOOT_SYNC_SEQUENCE)
     /* When system initialization is finished, Cortex-M7 will release Cortex-M4 by means of
     HSEM notification */
@@ -158,21 +172,9 @@ int main(void)
     if (timeout < 0) {
         Error_Handler();
     }
+    /* both cores read-modify-write the same GPIO registers, so CM4 configures its pins only after CM7's and before CM7's tasks run */
+    eth_bridge_wait_for_cm4(2000);
 #endif /* DUAL_CORE_BOOT_SYNC_SEQUENCE */
-/* USER CODE END Boot_Mode_Sequence_2 */
-
-  /* USER CODE BEGIN SysInit */
-
-  /* USER CODE END SysInit */
-
-  /* Initialize all configured peripherals */
-  MX_GPIO_Init();
-  MX_DMA_Init();
-  MX_SPI1_Init();
-  MX_RNG_Init();
-  MX_RTC_Init();
-  MX_USART1_UART_Init();
-  /* USER CODE BEGIN 2 */
 
   /* USER CODE END 2 */
 
