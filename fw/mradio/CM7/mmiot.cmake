@@ -22,8 +22,6 @@ set(MORSELIB_PATCHES
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-ba-tx-window.patch
     # traveling pilots behind a bench switch in debug_knobs.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-traveling-pilots-knob.patch
-    # reports each TX pause source to the link test, which times them
-    ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-pause-stats.patch
 )
 foreach(MORSELIB_PATCH IN LISTS MORSELIB_PATCHES)
     execute_process(COMMAND git apply --reverse --check ${MORSELIB_PATCH}

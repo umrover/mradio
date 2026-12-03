@@ -12,7 +12,6 @@
 #include "halow_radio.hpp"
 #include "led.hpp"
 #include "link_status.hpp"
-#include "link_test.hpp"
 #include "main.h"
 #include "mcu_temp.hpp"
 #include "mmhal_os.h"
@@ -24,8 +23,6 @@
 
 namespace mrover {
 namespace {
-
-constexpr bool LINK_TEST_ENABLED = LINK_TEST != 0;
 
 // off the PC's 192.168.1.0/24 dev port, which the Ethernet side uses
 constexpr char HALOW_AP_IP[] = "192.168.2.1";
@@ -112,7 +109,6 @@ void halow_monitor_task(void *) {
     std::optional<uint32_t> quiet_since_ms;
     uint32_t last_sample_ms = HAL_GetTick() - PING_INTERVAL_MS;
     struct mmping_stats stats{};
-    uint32_t sessions_seen = link_test::ping_sessions();
     for (;;) {
         mmosal_task_sleep(PING_POLL_MS);
         const uint32_t now_ms = HAL_GetTick();
@@ -137,15 +133,9 @@ void halow_monitor_task(void *) {
             link_status::count_traffic(Link::halow, halow_local_ip());
             link_status::set_tx_stats(Link::halow, radio.sample_tx_stats());
         }
-        // the link test starts a new ping session every window, which zeroes the counts
-        const uint32_t sessions = link_test::ping_sessions();
         mmping_stats(&stats);
-        if ((sessions & 1) != 0 || link_test::ping_sessions() != sessions) {
-            continue;
-        }
-        const bool new_session = sessions != sessions_seen || stats.ping_total_count < pings_seen ||
-                                 stats.ping_recv_count < replies_seen;
-        sessions_seen = sessions;
+        const bool new_session =
+            stats.ping_total_count < pings_seen || stats.ping_recv_count < replies_seen;
         const uint32_t new_pings =
             new_session ? stats.ping_total_count : stats.ping_total_count - pings_seen;
         const uint32_t new_replies =
@@ -197,7 +187,6 @@ void wifi_monitor_task(void *) {
             last_reply_ms = HAL_GetTick();
             ++replies;
         }
-        link_test::record_ping(WIFI_LINK, rtt_ms);
         const Radio::Signal signal = wifi.signal();
         const std::optional<int32_t> rssi = signal.rssi_dbm;
         link_status::record_heartbeats(WIFI_LINK, sent, replies, rtt_ms);
@@ -233,17 +222,7 @@ bool init_halow() {
     if (!radio.init(halow_config)) {
         return false;
     }
-    // the link test pings in its own windows, and mmping runs one session at a time
-    const bool pinging = LINK_TEST_ENABLED
-                             ? link_test::init({.link = Link::halow,
-                                                .radio = &radio,
-                                                .local_ip = halow_local_ip(),
-                                                .peer_ip = halow_peer_ip(),
-                                                .is_ap = is_ap(),
-                                                .flood = LINK_TEST_FLOOD != 0,
-                                                .flood_rate_kbps = LINK_TEST_RATE_KBPS})
-                             : start_ping();
-    if (!pinging) {
+    if (!start_ping()) {
         return false;
     }
     if (osThreadNew(halow_monitor_task, nullptr, &HALOW_MONITOR_ATTRIBUTES) == nullptr) {
@@ -272,15 +251,6 @@ bool init_wifi() {
         .tx_power_dbm = static_cast<uint8_t>(settings.tx_power_dbm),
     };
     if (!wifi.init(wifi_config)) {
-        return false;
-    }
-    if (LINK_TEST_ENABLED && !link_test::init({.link = WIFI_LINK,
-                                               .radio = &wifi,
-                                               .local_ip = wifi_local_ip(),
-                                               .peer_ip = wifi_peer_ip(),
-                                               .is_ap = is_ap(),
-                                               .flood = LINK_TEST_FLOOD != 0,
-                                               .flood_rate_kbps = LINK_TEST_WIFI_RATE_KBPS})) {
         return false;
     }
     if (osThreadNew(wifi_monitor_task, nullptr, &WIFI_MONITOR_ATTRIBUTES) == nullptr) {

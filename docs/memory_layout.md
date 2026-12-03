@@ -55,7 +55,7 @@ From `arm-none-eabi-size -A` built with Release
 - One heap_5 heap serves FreeRTOS, malloc, lwIP, WHD and morselib.
   - Its first region is all of DTCM, its second is the AXI SRAM between the end of `.bss` and the frame block, and its third is the AXI SRAM between the frame block and the main stack.
   - `CM7/mradio_CM7.ld` sizes both, and `heap_regions.cpp` hands them to FreeRTOS, so the AXI region follows the statics as code changes.
-  - Together they come to about 564 KB in the link test build, where the old fixed heap was 256 KB.
+  - Together they came to about 564 KB, where the old fixed heap was 256 KB.
 - heap_5 hands out the lowest free address that fits, so the task stacks and kernel objects made at boot fill DTCM, which has no cache and no wait states.
   - With DTCM in the heap HaLow ran about 1 Mbps faster than with AXI SRAM alone, in 2 associations against 3.
   - The station peaked at about 240 KB in use with both floods running, so the AXI region alone would also fit.
@@ -68,4 +68,4 @@ From `arm-none-eabi-size -A` built with Release
 - `debug_knobs.cpp` keeps an 8-byte block in the last 8 bytes of SRAM4, at `0x3800FFF8`, which a debugger can write while the firmware runs.
   - MPU region 1 leaves SRAM4 uncached on CM7, so the CPU sees a write at once.
   - The block is never zeroed, so a value survives a reset, and a magic word guards against power-on garbage.
-- The link test applies the HaLow rate override once a window, and morselib asks the block before it sends with traveling pilots.
+- morselib asks the block before it sends with traveling pilots. `testing/README.md` has the layout.

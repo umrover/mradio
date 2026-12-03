@@ -11,11 +11,11 @@ import re
 import select
 import socket
 import sys
+import termios
 import threading
 import time
+import tty
 from typing import cast
-
-import harness
 
 # the control port drops packets that did not come over a radio link, so nothing answers and takes airtime
 CONTROL_PORT = 5002
@@ -26,6 +26,17 @@ DEFAULT_SECONDS = 13.0
 SETTLE_S = 1.0
 PAUSE_S = 3.0
 COUNTER = re.compile(rb"eth: tunnel sent (\d+) received (\d+)")
+CONSOLE_GLOB = "/dev/serial/by-id/usb-STMicroelectronics_STLINK*"
+
+
+def open_console(path: str) -> int:
+    fd = os.open(path, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+    _ = tty.setraw(fd)
+    attributes = termios.tcgetattr(fd)
+    attributes[4] = termios.B115200
+    attributes[5] = termios.B115200
+    termios.tcsetattr(fd, termios.TCSANOW, attributes)
+    return fd
 
 
 def read_received(console_fd: int, samples: list[tuple[float, int]], lock: threading.Lock) -> None:
@@ -69,7 +80,7 @@ def send_paced(target: str, rate_mbps: float, seconds: float, sent_count: multip
 def pick_console(requested: str | None) -> str:
     if requested is not None:
         return requested
-    consoles = sorted(glob.glob(harness.CONSOLE_GLOB))
+    consoles = sorted(glob.glob(CONSOLE_GLOB))
     if len(consoles) != 1:
         sys.exit(f"found {len(consoles)} ST-LINK consoles, pass the far radio's with --console:\n" + "\n".join(consoles))
     return consoles[0]
@@ -97,7 +108,7 @@ def main() -> None:
 
     samples: list[tuple[float, int]] = []
     lock = threading.Lock()
-    console_fd = harness.open_console(pick_console(cast(str | None, args.console)))
+    console_fd = open_console(pick_console(cast(str | None, args.console)))
     threading.Thread(target=read_received, args=(console_fd, samples, lock), daemon=True).start()
 
     for rate in rates:

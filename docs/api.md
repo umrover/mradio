@@ -110,7 +110,7 @@ Any subset* of config, as well as:
 - the base also resends its shared fields every 10 s, so the rover converges on them after a sync whose ack was lost
 - `base` runs the HaLow and Wi-Fi access points and `rover` the stations
 - the IF573 runs one band at a time, 5 GHz, so `wifi_2_4` is stored and synced but not run
-- a fresh board takes its role, HaLow band, width and power cap from the build, and `harness.py flash` erases the saved config
+- a fresh board takes its role, HaLow band, width and power cap from the build
 - transmit power and MCS is scoped only to the local radio
 - to change the other radio's own fields, send the request to its Ethernet IP
 

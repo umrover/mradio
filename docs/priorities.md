@@ -14,7 +14,5 @@
 |        2 | `WHD`           | `fw/mradio/CM7/wifi.cmake`                                                 |
 |        2 | `wifi_monitor`  | `fw/mradio/CM7/Core/Src/mradio.cpp`                                        |
 |        2 | `wifi_join`     | `fw/mradio/CM7/Core/Src/wifi_radio.cpp`                                    |
-|        2 | `link_test`     | `fw/mradio/CM7/Core/Src/link_test.cpp`                                     |
-|        2 | `flood`         | `fw/mradio/CM7/Core/Src/link_test.cpp`                                     |
 |        2 | `ping_request`  | `fw/mm-iot-sdk/framework/src/mmping/mmping_lwip.c`                         |
 |        0 | `IDLE`          | `fw/mradio/Middlewares/Third_Party/FreeRTOS/Source/tasks.c`                |
