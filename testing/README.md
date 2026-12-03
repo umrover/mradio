@@ -101,6 +101,7 @@ These measure the link between the radios with the normal firmware.
   - `--to <receiver ip>` in front sends somewhere else. A receiver given another address prints the `--to` command to use.
   - Options after the seconds go to iperf3, such as `-R` for the far side to send.
   - It refuses a receiver address that belongs to the PC.
+  - It stops iperf3 15 s after the test should have ended, since iperf3 otherwise waits forever for the receiver's report once the link drops.
 - Read the receiver's lines for UDP, since the sender's only show what it offered.
 - TCP acks share the air with the data, so TCP rates sit below the UDP ones.
 

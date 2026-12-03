@@ -4,6 +4,8 @@ set -euo pipefail
 ADDRESS_FILE=${XDG_RUNTIME_DIR:-/tmp}/mradio_far_address
 # speed_recv.sh serves here unless given another address
 DEFAULT_RECEIVER=192.168.1.21
+# iperf3 waits forever for the receiver's report when the link dies mid-test
+REPORT_WAIT_S=15
 command -v iperf3 >/dev/null || { echo "iperf3 is not installed, run: sudo dnf install iperf3" >&2; exit 1; }
 usage() {
     echo "usage: $0 [--to <receiver ip>] <Mbps|tcp> [seconds, default 10] [iperf3 options]" >&2
@@ -34,12 +36,21 @@ if ip route get "$receiver" 2>/dev/null | grep -q "^local "; then
     exit 1
 fi
 echo "sending to $receiver"
+run_iperf3() {
+    local status=0
+    timeout --signal=INT --kill-after=5 $((seconds + REPORT_WAIT_S)) iperf3 "$@" || status=$?
+    if [[ $status -eq 124 ]]; then
+        echo "no report from $receiver within ${REPORT_WAIT_S} s of the end, the link or the receiver dropped" >&2
+    fi
+    return "$status"
+}
 if [[ $rate == tcp ]]; then
-    exec iperf3 --client "$receiver" --time "$seconds" --format m "$@"
+    run_iperf3 --client "$receiver" --time "$seconds" --format m "$@"
+    exit
 fi
 if ! [[ $rate =~ ^[0-9]+(\.[0-9]+)?$ ]] || [[ $rate =~ ^0+(\.0+)?$ ]]; then
     echo "rate must be Mbps above 0, or tcp" >&2
     exit 2
 fi
 # 1472-byte datagrams fill a 1500-byte packet, the hosts' default MTU
-exec iperf3 --client "$receiver" --udp --bitrate "${rate}M" --length 1472 --time "$seconds" --format m "$@"
+run_iperf3 --client "$receiver" --udp --bitrate "${rate}M" --length 1472 --time "$seconds" --format m "$@"
