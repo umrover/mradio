@@ -29,8 +29,11 @@ trimmed, uses lwIP and FreeRTOS from morselib
   - the card interrupt stays masked from the ISR until WHD re-arms it before sleeping
   - thread-side `MASK` updates run in a critical section
   - `SDMMC_R5_ERROR` is bit 11, as in the SDIO spec
+  - a failed CMD53 is followed by an SDIO abort sent with CMDSTOP
+    - a data CRC error on a multi-block read left the DPSM waiting out a timeout of 0xFFFFFFFF clocks, which every retry restarted
+    - the card stayed mid transfer too, so every later CMD53 failed until a reset
+  - counts CMD53 failures since the last success, which the Wi-Fi monitor uses to reset the MCU once the bus has failed for 30 s
 - `whd_allow_wlan_bus_to_sleep` keeps the bus awake, since waking the chip through KSO sometimes failed every retry until a reset
-  - a different fault still occurred with it, CMD53 reads answered with the R5 error bit until a reset
 - `whd_bus_sdio_wait_for_wlan_event` re-arms the card interrupt
 - `whd_bus_sdio_send_buffer` no longer sends 4 bytes past each packet
 - `whd_cdc_bdc.c`

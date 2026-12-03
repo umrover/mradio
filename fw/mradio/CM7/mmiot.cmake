@@ -16,6 +16,8 @@ set(MORSELIB_PATCHES
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-scan-timeouts.patch
     # mmwlan_shutdown() waited forever on a chip that never confirmed the scan abort
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-shutdown-timeout.patch
+    # the idle interface mmwlan_boot() adds blocked channel list changes, so a band change needed a shutdown
+    ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-boot-retune.patch
     # an AP reported no RSSI or rate stats for its stations, and neither side kept the noise floor
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-link-stats.patch
     # TX aggregation took its window from the reverse BA session, so a one-way flood got 0 and sent single frames
@@ -95,6 +97,8 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     MMPKTMEM_TX_POOL_N_BLOCKS=64
     # room for a full reorder window plus what lwIP has not consumed yet
     MMPKTMEM_RX_POOL_N_BLOCKS=48
+    # a flood filled the data pool, so ADDBA responses failed to send
+    MMPKTMEM_TX_MGMT_POOL_N_BLOCKS=4
     # mmutils.h, included by mmlog.h, mmipal.h and lwipopts.h since SDK 2.14
     # calls POSIX strnlen, which strict C++ hides
     $<$<COMPILE_LANGUAGE:CXX>:_POSIX_C_SOURCE=200809L>

@@ -176,6 +176,12 @@ void wifi_monitor_task(void *) {
     std::optional<uint32_t> last_reply_ms;
     for (;;) {
         osDelay(PING_INTERVAL_MS);
+        if (wifi.bus_stuck()) {
+            // a dead chip, or a bus the SDIO abort could not clear, recovers only through a reset
+            std::printf("wifi: bus keeps failing, rebooting the MCU\n");
+            osDelay(100);
+            NVIC_SystemReset();
+        }
         wifi.poll_peer();
         link_status::count_traffic(WIFI_LINK, wifi_local_ip());
         link_status::set_tx_stats(WIFI_LINK, wifi.sample_tx_stats());

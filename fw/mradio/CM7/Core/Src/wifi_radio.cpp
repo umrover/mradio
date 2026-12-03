@@ -21,6 +21,8 @@ extern "C" {
 // main.c keeps the handle but never calls MX_SDMMC1_SD_Init, the pal sets SDMMC1 up itself
 extern SD_HandleTypeDef hsd1;
 void stm32_cyhal_sdio_irq_handler(void);
+extern volatile uint32_t stm32_cypal_sdio_failures_since_ok;
+extern volatile uint32_t stm32_cypal_sdio_first_failure_ms;
 // defined in cy_wcm.c but missing from its public header
 cy_rslt_t cy_wcm_get_whd_interface(cy_wcm_interface_t interface_type, whd_interface_t *whd_iface);
 // public in WHD but declared in its internal header
@@ -39,6 +41,8 @@ constexpr uint8_t MAX_AP_CLIENTS = 8;
 // about a second of beacons, so a station hears the move even if it misses a few
 constexpr uint8_t CHANNEL_SWITCH_BEACONS = 10;
 constexpr std::size_t STA_INFO_BUFFER_BYTES = 512;
+constexpr uint32_t BUS_FAILURES_BEFORE_RESET = 3;
+constexpr uint32_t BUS_FAILING_BEFORE_RESET_MS = 30000;
 
 constexpr osThreadAttr_t JOIN_TASK_ATTRIBUTES = {
     .name = "wifi_join",
@@ -311,6 +315,13 @@ void WifiRadio::join_task(void *argument) {
     }
     // the connection manager rejoins on its own after a later drop
     osThreadExit();
+}
+
+bool WifiRadio::bus_stuck() const {
+    const uint32_t failures = stm32_cypal_sdio_failures_since_ok;
+    const uint32_t first_failure_ms = stm32_cypal_sdio_first_failure_ms;
+    return failures >= BUS_FAILURES_BEFORE_RESET &&
+           HAL_GetTick() - first_failure_ms >= BUS_FAILING_BEFORE_RESET_MS;
 }
 
 cy_wcm_interface_t WifiRadio::interface_type() const {

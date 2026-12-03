@@ -30,7 +30,7 @@ public:
     };
 
     [[nodiscard]] bool init(const Config &config);
-    // restarts the chip, since morselib reads these only at boot or association
+    // drops the link while the settings change, so a station rejoins
     [[nodiscard]] bool retune(const Tuning &tuning);
     // station only, drops the association and scans for the AP again
     [[nodiscard]] bool rejoin();
@@ -41,8 +41,8 @@ public:
 
 private:
     Signal read_signal() const override;
-    [[nodiscard]] bool restart();
     [[nodiscard]] bool boot();
+    [[nodiscard]] bool apply_tuning();
     [[nodiscard]] bool start();
     static void on_station_change(const mmwlan_ap_sta_status *status, void *arg);
     static void on_link_status(const mmipal_link_status *status, void *arg);

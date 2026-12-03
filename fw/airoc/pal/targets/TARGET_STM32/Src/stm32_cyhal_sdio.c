@@ -61,6 +61,7 @@ extern "C"
 #define _CYHAL_SDIO_RW_RETRY_CYCLES             (10U)
 #define _CYHAL_SDIO_TX_RX_COMPLETE_TIMEOUT      (1000000U)
 #define _CYHAL_SDIO_TRANSFER_SEMA_TIMEOUT       (2000)
+#define _CYHAL_SDIO_CCCR_IO_ABORT               (0x06U)
 
 #define _CYHAL_SDIO_400KHZ                      (400000U)
 
@@ -139,6 +140,9 @@ static SD_HandleTypeDef* _cyhal_sdio_handle = NULL;
 static cy_semaphore_t    sdio_transfer_sema;
 /* mradio: the ISR touches command and data flags only while set, so polled CMD52s keep theirs */
 static volatile bool     _cyhal_sdio_bulk_active = false;
+/* mradio: read by the Wi-Fi monitor, which resets the MCU once CMD53s keep failing */
+volatile uint32_t stm32_cypal_sdio_failures_since_ok = 0u;
+volatile uint32_t stm32_cypal_sdio_first_failure_ms  = 0u;
 
 /***************************************************************************************************
  *      Private functions
@@ -161,6 +165,7 @@ static void _stm32_sdio_enable_hw_block(cyhal_sdio_t* obj);
 static void _stm32_sdio_disable_hw_block(const cyhal_sdio_t* obj);
 static uint32_t _stm32_safe_divide(uint32_t num, uint32_t denom);
 static void _stm32_sdio_update_mask(SDMMC_TypeDef* sdmmc, uint32_t set_bits, uint32_t clear_bits);
+static void _stm32_sdio_abort_transfer(SDMMC_TypeDef* sdmmc, uint32_t function);
 
 
 /***************************************************************************************************
@@ -573,6 +578,10 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
             /* Set SDIO to init state */
             _stm32_sdio_update_mask(obj->hsd->Instance, 0u, _CYHAL_SDIO_BULK_IT_MASK | SDMMC_IT_IDMABTC);
             __SDMMC_CMDTRANS_DISABLE(obj->hsd->Instance);
+            if (result != CY_RSLT_SUCCESS)
+            {
+                _stm32_sdio_abort_transfer(obj->hsd->Instance, arg.cmd53.function_number);
+            }
 
             obj->hsd->Instance->DLEN     = 0;
             obj->hsd->Instance->DCTRL    = SDMMC_DCTRL_SDIOEN;
@@ -598,6 +607,19 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
             #endif /* if defined(_CYHAL_DCACHE_MAINTENANCE) */
 
             (void)memcpy((void*)data, (void*)_temp_dma_buffer, (size_t)length);
+        }
+
+        if (result == CY_RSLT_SUCCESS)
+        {
+            stm32_cypal_sdio_failures_since_ok = 0u;
+        }
+        else
+        {
+            if (stm32_cypal_sdio_failures_since_ok == 0u)
+            {
+                stm32_cypal_sdio_first_failure_ms = HAL_GetTick();
+            }
+            stm32_cypal_sdio_failures_since_ok++;
         }
 
         /* Set the SD state to ready to be able to start again the process */
@@ -741,6 +763,31 @@ static void _stm32_sdio_update_mask(SDMMC_TypeDef* sdmmc, uint32_t set_bits, uin
     uint32_t saved_state = cyhal_system_critical_section_enter();
     sdmmc->MASK = (sdmmc->MASK & ~clear_bits) | set_bits;
     cyhal_system_critical_section_exit(saved_state);
+}
+
+
+/***************************************************************************************************
+ * _stm32_sdio_abort_transfer
+ **************************************************************************************************/
+/* mradio: a failed CMD53 can leave the DPSM and the card mid transfer, failing every later CMD53 */
+static void _stm32_sdio_abort_transfer(SDMMC_TypeDef* sdmmc, uint32_t function)
+{
+    sdio_cmd_argument_t abort_arg = { .value = 0u };
+    abort_arg.cmd52.function_number  = 0u;
+    abort_arg.cmd52.register_address = _CYHAL_SDIO_CCCR_IO_ABORT;
+    abort_arg.cmd52.rw_flag          = 1u;
+    abort_arg.cmd52.write_data       = (uint8_t)function;
+
+    uint32_t response = 0u;
+    __SDMMC_CMDSTOP_ENABLE(sdmmc);
+    (void)_stm32_sdio_cmd_rw_direct(sdmmc, abort_arg.value, &response);
+    __SDMMC_CMDSTOP_DISABLE(sdmmc);
+
+    uint32_t timeout = _CYHAL_SDIO_TX_RX_COMPLETE_TIMEOUT;
+    while (((sdmmc->STA & SDMMC_STA_DPSMACT) != 0u) && (timeout > 0u))
+    {
+        timeout--;
+    }
 }
 
 

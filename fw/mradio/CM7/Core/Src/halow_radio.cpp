@@ -5,10 +5,8 @@
 #include <cstring>
 
 #include "c_string.hpp"
-#include "mmosal.h"
 #include "mmwlan_stats.h"
 #include "mutex_lock.hpp"
-#include "stm32h7xx_hal.h"
 
 namespace mrover {
 
@@ -115,7 +113,12 @@ bool HalowRadio::retune(const Tuning &tuning) {
     m_bandwidth = tuning.bandwidth;
     m_max_tx_power_dbm = tuning.max_tx_power_dbm;
     m_mcs = tuning.mcs;
-    return restart();
+    set_peer_up(false);
+    // the chip stays booted, since a shutdown could wait forever on a scan the chip never ends
+    const mmwlan_status disabled = is_ap() ? mmwlan_ap_disable() : mmwlan_sta_disable();
+    const bool tuned = succeeded(disabled, "link disable") && apply_tuning();
+    // the link comes back even when a setting was refused, so a bad retune never strands the radio
+    return start() && tuned;
 }
 
 bool HalowRadio::rejoin() {
@@ -130,35 +133,22 @@ bool HalowRadio::rejoin() {
            succeeded(mmwlan_sta_enable(sta_args, nullptr), "sta enable");
 }
 
-bool HalowRadio::restart() {
-    set_peer_up(false);
-    const mmwlan_status shutdown_status = mmwlan_shutdown();
-    if (shutdown_status == MMWLAN_TIMED_OUT) {
-        // a timed out shutdown leaves morselib half torn down, which only an MCU reset recovers
-        std::printf("halow: shutdown timed out, rebooting the MCU\n");
-        mmosal_task_sleep(100);
-        NVIC_SystemReset();
-    }
-    return succeeded(shutdown_status, "shutdown") && boot() && start();
+bool HalowRadio::boot() {
+    const mmwlan_boot_args boot_args = MMWLAN_BOOT_ARGS_INIT;
+    return apply_tuning() && succeeded(mmwlan_boot(&boot_args), "boot") &&
+           succeeded(mmwlan_set_power_save_mode(MMWLAN_PS_DISABLED), "power save disable");
 }
 
-// a shutdown drops the chip's settings, so every boot applies them again
-bool HalowRadio::boot() {
-    if (!succeeded(mmwlan_set_channel_list(&halow::channel_list(m_sub_band, m_bandwidth)),
-                   "set channel list")) {
-        return false;
-    }
-    const mmwlan_boot_args boot_args = MMWLAN_BOOT_ARGS_INIT;
-    if (!succeeded(mmwlan_boot(&boot_args), "boot")) {
-        return false;
-    }
+// the channel list needs the link disabled, and the power cap applies at the next channel switch
+bool HalowRadio::apply_tuning() {
     // zero turns morselib's cap off rather than meaning 0 dBm
     const uint16_t max_tx_power_dbm = std::max<uint16_t>(m_max_tx_power_dbm, 1);
-    return succeeded(mmwlan_override_max_tx_power(max_tx_power_dbm), "max tx power") &&
+    return succeeded(mmwlan_set_channel_list(&halow::channel_list(m_sub_band, m_bandwidth)),
+                     "set channel list") &&
+           succeeded(mmwlan_override_max_tx_power(max_tx_power_dbm), "max tx power") &&
            succeeded(mmwlan_ate_override_rate_control(to_mmwlan_mcs(m_mcs), MMWLAN_BW_NONE,
                                                       MMWLAN_GI_NONE),
-                     "mcs override") &&
-           succeeded(mmwlan_set_power_save_mode(MMWLAN_PS_DISABLED), "power save disable");
+                     "mcs override");
 }
 
 SubBand HalowRadio::sub_band() const { return m_sub_band; }

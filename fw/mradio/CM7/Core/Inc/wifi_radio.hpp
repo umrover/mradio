@@ -36,6 +36,8 @@ public:
     [[nodiscard]] bool set_tx_power(uint8_t dbm);
     // an AP rechecks its stations here, since a station leaving says nothing about the others
     void poll_peer();
+    // true once CMD53s have failed for a while with no success between
+    bool bus_stuck() const;
 
     std::optional<uint32_t> ping(std::string_view peer_ip, uint32_t timeout_ms) const;
     Band band() const;

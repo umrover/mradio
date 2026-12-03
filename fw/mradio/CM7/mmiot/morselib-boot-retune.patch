@@ -1,0 +1,40 @@
+--- a/framework/morselib/src/umac/umac.c
++++ b/framework/morselib/src/umac/umac.c
+@@ -89,7 +89,8 @@
+         return MMWLAN_NOT_INITIALIZED;
+     }
+ 
+-    if (umac_interface_is_active(umacd))
++    /* mradio: the idle interface mmwlan_boot() adds counted as active, so a booted chip could never retune */
++    if (umac_interface_is_link_active(umacd))
+     {
+         MMLOG_ERR("Cannot set channel list when interface is active\n");
+         return MMWLAN_UNAVAILABLE;
+--- a/framework/morselib/src/umac/interface/umac_interface.c
++++ b/framework/morselib/src/umac/interface/umac_interface.c
+@@ -379,6 +379,14 @@
+     return false;
+ }
+ 
++bool umac_interface_is_link_active(struct umac_data *umacd)
++{
++    const uint16_t link_types = UMAC_INTERFACE_ALL & ~(uint16_t)UMAC_INTERFACE_NONE;
++    return ((umac_data_get_interface_vif(umacd, MMWLAN_VIF_STA)->active_interface_types |
++             umac_data_get_interface_vif(umacd, MMWLAN_VIF_AP)->active_interface_types) &
++            link_types) != 0;
++}
++
+ uint16_t umac_interface_get_vif_id(struct umac_data *umacd, uint16_t type_mask)
+ {
+     if (type_mask & VIF_STA_INTERFACE_TYPES_MASK)
+--- a/framework/morselib/src/umac/interface/umac_interface.h
++++ b/framework/morselib/src/umac/interface/umac_interface.h
+@@ -35,6 +35,8 @@
+ 
+ bool umac_interface_is_active(struct umac_data *umacd);
+ 
++bool umac_interface_is_link_active(struct umac_data *umacd);
++
+ static inline uint16_t umac_interface_get_vif_id_from_rx_metadata(
+     const struct mmdrv_rx_metadata *metadata)
+ {
