@@ -45,7 +45,10 @@ trimmed, uses lwIP and FreeRTOS from morselib
 - `whd_sdpcm.c`
   - `AC_QUEUE_SIZE` can be set from the build and is now the real limit, not one more
   - the send queue mutex is released on the empty-queue error path
-- `cy_wcm.c` treats an AP-only interface as usable, since it is WHD's primary one
+- `cy_wcm.c`
+  - treats an AP-only interface as usable, since it is WHD's primary one
+  - retries a lost join every second, where it backed off to 32 s
+  - rejoins after a deauth, a disassoc or any other link loss, where only a beacon loss used to rejoin and the rest left the station down until the application reconnected
 - `cy_wcm.h` adds a full `chanspec` to the AP config, which overrides band and channel when nonzero
 - `wifi.cmake`
   - defines `CY_DISABLE_XMC7000_DATA_CACHE`, as the vendor default intends

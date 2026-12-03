@@ -139,23 +139,6 @@
           <button>Apply</button><output></output>
         </form>
 
-        <h3>Link Settings</h3>
-
-        <form data-section="link">
-          <p>
-            passphrase
-            <input
-              name="passphrase"
-              type="password"
-              minlength="8"
-              maxlength="63"
-              placeholder="unchanged"
-            />
-          </p>
-          <p>passphrase_set <input name="passphrase_set" disabled /></p>
-          <button>Apply</button><output></output>
-        </form>
-
         <h3>Halow Settings</h3>
 
         <form data-section="halow">
@@ -288,7 +271,6 @@
       const unsupportedPaths = new Set([
         "local.links.wifi_2_4.mcs",
         "local.links.wifi_5.mcs",
-        "local.system.cm4_load_pct",
       ]);
 
       function show(outputs, text) {

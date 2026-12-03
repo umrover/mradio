@@ -32,7 +32,8 @@ public:
     [[nodiscard]] bool init(const Config &config);
     // restarts the chip, since morselib reads these only at boot or association
     [[nodiscard]] bool retune(const Tuning &tuning);
-    [[nodiscard]] bool reboot();
+    // station only, drops the association and scans for the AP again
+    [[nodiscard]] bool rejoin();
 
     SubBand sub_band() const;
     halow::Bandwidth bandwidth() const;

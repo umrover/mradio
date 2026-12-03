@@ -303,8 +303,7 @@ void mmhal_wlan_wake_assert(void) { LL_GPIO_SetOutputPin(WM_WAKE_GPIO_Port, WM_W
 
 void mmhal_wlan_wake_deassert(void) { LL_GPIO_ResetOutputPin(WM_WAKE_GPIO_Port, WM_WAKE_Pin); }
 
-/* Power save stays disabled so the chip never sleeps, matching the dev board where BUSY was
- * unconnected */
+/* power save stays disabled, so the chip never sleeps and BUSY never matters */
 bool mmhal_wlan_busy_is_asserted(void) { return true; }
 
 void mmhal_wlan_register_busy_irq_handler(mmhal_irq_handler_t handler) { MM_UNUSED(handler); }

@@ -46,7 +46,6 @@ constexpr std::size_t MAX_PORT_RULES = 16;
 struct Config {
     Role role = Role::base;
     Net net;
-    bool passphrase_set = false;
     Halow halow;
     Wifi wifi_2_4;
     Wifi wifi_5;
@@ -63,11 +62,10 @@ struct ApiError {
 
 struct Change {
     Config config;
-    std::optional<std::string> new_passphrase;
     std::optional<Link> retuned_link;
     std::string retuned_field;
 
-    bool shared() const { return retuned_link.has_value() || new_passphrase.has_value(); }
+    bool shared() const { return retuned_link.has_value(); }
 };
 
 ApiError make_error(int status, std::string_view code, std::string_view field,
@@ -78,7 +76,6 @@ void init();
 // copies, since the control task commits while other tasks read
 Config current();
 Role boot_role();
-std::string passphrase();
 
 [[nodiscard]] std::optional<ApiError> plan_patch(std::string_view body, Change &change);
 // skips the link rules, the sender already checked them

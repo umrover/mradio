@@ -469,7 +469,8 @@ extern cy_rslt_t wpa3_supplicant_sae_start (uint8_t *ssid, uint8_t ssid_len, uin
 #define WLC_EVENT_MSG_LINK                          (0x01)
 #define JOIN_RETRY_ATTEMPTS                         (3)
 #define DEFAULT_RETRY_BACKOFF_TIMEOUT_IN_MS         (1000)
-#define MAX_RETRY_BACKOFF_TIMEOUT_IN_MS             (DEFAULT_RETRY_BACKOFF_TIMEOUT_IN_MS * 32)
+/* mradio: rejoins retry every second rather than backing off to 32 s */
+#define MAX_RETRY_BACKOFF_TIMEOUT_IN_MS             (DEFAULT_RETRY_BACKOFF_TIMEOUT_IN_MS)
 #define DHCP_TIMEOUT_COUNT                          (6000) /* 6000 times */
 #define UNKNOWN_BAND_WIDTH                          (0)
 #define ARP_WAIT_TIME_IN_MSEC                       (30000)
@@ -3499,23 +3500,20 @@ static void* link_events_handler(whd_interface_t ifp, const whd_event_header_t *
                 }
                 else
                 {
-                    /* WPA handshake is aborted because of link down. Stop handshake timer. */
-
-                    /* Stop the handshake timer */
-                    cy_rtos_stop_timer(&sta_handshake_timer);
-
-                    /* Stop the retry timer */
-                    cy_rtos_stop_timer(&sta_retry_timer);
-                    retry_backoff_timeout = DEFAULT_RETRY_BACKOFF_TIMEOUT_IN_MS;
-
+                    /* mradio: any other link loss rejoins too, where it used to stay down until the application reconnected */
                     link_down(event_header->reason);
+                    invoke_app_callbacks(CY_WCM_EVENT_INITIATED_RETRY, NULL);
+                    handshake_timeout_handler(0);
                 }
             }
             break;
 
         case WLC_E_DEAUTH_IND:
         case WLC_E_DISASSOC_IND:
+            /* mradio: an AP that drops the station is rejoined, as after a beacon loss */
             link_down(event_header->reason);
+            invoke_app_callbacks(CY_WCM_EVENT_INITIATED_RETRY, NULL);
+            handshake_timeout_handler(0);
             break;
 
         case WLC_E_PSK_SUP:

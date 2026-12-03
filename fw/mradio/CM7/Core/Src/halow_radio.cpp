@@ -118,12 +118,16 @@ bool HalowRadio::retune(const Tuning &tuning) {
     return restart();
 }
 
-bool HalowRadio::reboot() {
-    if (!is_on()) {
+bool HalowRadio::rejoin() {
+    auto *const sta_args = std::get_if<mmwlan_sta_args>(&m_link_args);
+    if (!is_on() || sta_args == nullptr) {
         return false;
     }
     const MutexLock lock{m_mutex};
-    return restart();
+    set_peer_up(false);
+    // leaves the chip booted, so unlike a restart it never waits on a scan the chip may not end
+    return succeeded(mmwlan_sta_disable(), "sta disable") &&
+           succeeded(mmwlan_sta_enable(sta_args, nullptr), "sta enable");
 }
 
 bool HalowRadio::restart() {

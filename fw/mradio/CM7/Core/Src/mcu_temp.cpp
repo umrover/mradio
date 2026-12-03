@@ -11,13 +11,15 @@ namespace mrover::mcu_temp {
 namespace {
 
 constexpr uint32_t ADC_TIMEOUT_MS = 10;
+// linearity calibration takes 165010 ADC cycles, about 10.3 ms at the 16 MHz rev V clock
+constexpr uint32_t CALIBRATION_TIMEOUT_MS = 50;
 
 bool initialized = false;
 
-template <typename Condition> bool wait_for(Condition done) {
+template <typename Condition> bool wait_for(Condition done, uint32_t timeout_ms = ADC_TIMEOUT_MS) {
     const uint32_t start_ms = HAL_GetTick();
     while (!done()) {
-        if (HAL_GetTick() - start_ms > ADC_TIMEOUT_MS) {
+        if (HAL_GetTick() - start_ms > timeout_ms) {
             return false;
         }
     }
@@ -52,7 +54,7 @@ bool init() {
     LL_ADC_SetBoostMode(ADC3, LL_ADC_BOOST_MODE_50MHZ);
     LL_ADC_SetResolution(ADC3, LL_ADC_RESOLUTION_16B);
     LL_ADC_StartCalibration(ADC3, LL_ADC_CALIB_OFFSET_LINEARITY, LL_ADC_SINGLE_ENDED);
-    if (!wait_for([] { return LL_ADC_IsCalibrationOnGoing(ADC3) == 0; })) {
+    if (!wait_for([] { return LL_ADC_IsCalibrationOnGoing(ADC3) == 0; }, CALIBRATION_TIMEOUT_MS)) {
         std::printf("temp: adc calibration timed out\n");
         return false;
     }

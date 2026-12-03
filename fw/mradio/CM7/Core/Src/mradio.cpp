@@ -30,6 +30,8 @@ constexpr char HALOW_STA_IP[] = "192.168.2.2";
 constexpr char WIFI_AP_IP[] = "192.168.3.1";
 constexpr char WIFI_STA_IP[] = "192.168.3.2";
 
+constexpr char LINK_PASSPHRASE[] = "VfObEUO4AdCjb7X5BwvM";
+
 // the IF573 runs one band at a time, so wifi_2_4 stays config only
 constexpr WifiRadio::Band WIFI_BAND = WifiRadio::Band::ghz5;
 constexpr Link WIFI_LINK = Link::wifi_5;
@@ -42,7 +44,7 @@ constexpr uint32_t WIFI_PING_TIMEOUT_MS = 500;
 // come back, and three missed in a row take it down
 constexpr uint32_t LINK_STALE_MS = 3 * PING_INTERVAL_MS;
 
-// a rebooted AP keeps acking a STA it has forgotten, which only a chip reboot clears
+// a rebooted AP keeps acking a STA it has forgotten, which only a new association clears
 constexpr uint32_t REJOIN_AFTER_MS = 10 * PING_INTERVAL_MS;
 
 // stack_size is in bytes
@@ -113,17 +115,17 @@ void halow_monitor_task(void *) {
         mmosal_task_sleep(PING_POLL_MS);
         const uint32_t now_ms = HAL_GetTick();
         if (!is_ap()) {
-            // a STA with its link down is already scanning, and a reboot mid scan can hang
+            // a STA with its link down is already scanning
             if (!quiet_since_ms.has_value() || heard_recently(last_reply_ms) ||
                 !radio.is_peer_up()) {
                 quiet_since_ms = now_ms;
             }
             if (now_ms - *quiet_since_ms > REJOIN_AFTER_MS) {
-                std::printf("halow: no replies for %lu ms, rebooting\n",
+                std::printf("halow: no replies for %lu ms, rejoining\n",
                             static_cast<unsigned long>(now_ms - *quiet_since_ms));
                 quiet_since_ms.reset();
-                if (!radio.reboot()) {
-                    std::printf("halow: reboot failed\n");
+                if (!radio.rejoin()) {
+                    std::printf("halow: rejoin failed\n");
                 }
                 continue;
             }
@@ -207,13 +209,12 @@ void wifi_monitor_task(void *) {
 
 bool init_halow() {
     const config::Halow settings = config::current().halow;
-    const std::string passphrase = config::passphrase();
     const HalowRadio::Config halow_config = {
         .base =
             {
                 .role = radio_role(),
                 .ssid = "mradio_range",
-                .passphrase = passphrase,
+                .passphrase = LINK_PASSPHRASE,
                 .local_ip = halow_local_ip(),
                 .gateway = HALOW_AP_IP,
             },
@@ -236,13 +237,12 @@ bool init_halow() {
 
 bool init_wifi() {
     const config::Wifi settings = config::current().wifi_5;
-    const std::string passphrase = config::passphrase();
     const WifiRadio::Config wifi_config = {
         .base =
             {
                 .role = radio_role(),
                 .ssid = "mradio_wifi",
-                .passphrase = passphrase,
+                .passphrase = LINK_PASSPHRASE,
                 .local_ip = wifi_local_ip(),
                 .gateway = WIFI_AP_IP,
             },

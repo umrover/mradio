@@ -177,7 +177,6 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     MBEDTLS_CONFIG_FILE="${MMIOT_ROOT}/../examples/ap_mode/src/mbedtls_config.h"
 )
 
-# The radio stack runs at -Os like Morse's production builds, since -O3 grows it past the 1 MB bank
 set(MORSELIB_OPT "-Os" CACHE STRING "Optimization level for morselib alone, which changes link throughput")
 set_source_files_properties(${MORSELIB_SRCS} PROPERTIES COMPILE_OPTIONS "${MORSELIB_OPT}")
 # the host's response time bounds HaLow throughput, so the per-frame path gets -O2 where bank 1 has room for it

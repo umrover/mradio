@@ -24,8 +24,6 @@ constexpr std::int32_t TX_POWER_MAX_DBM = 30;
 constexpr std::int32_t UNII_1_2_TX_POWER_MAX_DBM = 24;
 constexpr std::int32_t LAST_UNII_2_CHANNEL = 144;
 
-constexpr std::string_view DEFAULT_PASSPHRASE = "12345678";
-
 constexpr std::uint32_t ipv4(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t d) {
     return (a << 24) | (b << 16) | (c << 8) | d;
 }
@@ -35,7 +33,6 @@ const Config DEFAULT_CONFIG{
     .role = FACTORY_ROLE,
     .net = {.ip = ipv4(192, 168, 1, FACTORY_ROLE == Role::base ? 10 : 11),
             .mask = ipv4(255, 255, 255, 0)},
-    .passphrase_set = false,
     .halow = {.sub_band = static_cast<SubBand>(HALOW_SUB_BAND_INDEX),
               .bw_mhz = HALOW_BW_MHZ,
               .tx_power_dbm = HALOW_TX_POWER_DBM != 0 ? HALOW_TX_POWER_DBM : TX_POWER_MAX_DBM,
@@ -45,7 +42,6 @@ const Config DEFAULT_CONFIG{
 };
 // only the control task writes these, and it reads them without the lock
 Config current_config = DEFAULT_CONFIG;
-std::string current_passphrase;
 osMutexId_t current_mutex = nullptr;
 Role booted_role = FACTORY_ROLE;
 
@@ -67,14 +63,6 @@ std::optional<ApiError> read_int(JsonVariantConst value, std::string_view path, 
         return make_error(400, "out_of_range", path, "integer does not fit in 32 bits");
     }
     return make_error(400, "bad_type", path, "expected an integer");
-}
-
-std::optional<ApiError> read_bool(JsonVariantConst value, std::string_view path, bool &out) {
-    if (!value.is<bool>()) {
-        return make_error(400, "bad_type", path, "expected a boolean");
-    }
-    out = value.as<bool>();
-    return std::nullopt;
 }
 
 bool printable_ascii(std::string_view text) {
@@ -242,8 +230,7 @@ std::optional<ApiError> read_port_rules(JsonVariantConst value, std::string_view
     return std::nullopt;
 }
 
-std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate,
-                                   std::optional<std::string_view> &new_passphrase) {
+std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate) {
     const auto read_net = [&](std::string_view name, JsonVariantConst value,
                               std::string_view path) -> std::optional<ApiError> {
         if (name == "ip") {
@@ -251,29 +238,6 @@ std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate,
         }
         if (name == "mask") {
             return read_ipv4(value, path, candidate.net.mask);
-        }
-        return unknown_field(path);
-    };
-
-    const auto read_link = [&](std::string_view name, JsonVariantConst value,
-                               std::string_view path) -> std::optional<ApiError> {
-        if (name == "passphrase") {
-            std::string_view text;
-            if (auto error = read_string(value, path, text)) {
-                return error;
-            }
-            new_passphrase = text;
-            return std::nullopt;
-        }
-        if (name == "passphrase_set") {
-            bool flag = false;
-            if (auto error = read_bool(value, path, flag)) {
-                return error;
-            }
-            if (flag != candidate.passphrase_set) {
-                return make_error(400, "out_of_range", path, "read only");
-            }
-            return std::nullopt;
         }
         return unknown_field(path);
     };
@@ -340,9 +304,6 @@ std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate,
         }
         if (name == "net") {
             return read_object(value, path, read_net);
-        }
-        if (name == "link") {
-            return read_object(value, path, read_link);
         }
         if (name == "halow") {
             return read_object(value, path, read_halow);
@@ -453,8 +414,7 @@ bool other_link_up(Link retuned_link) {
 
 // parses body and checks every changed field, without the link rules that only apply at runtime
 std::optional<ApiError> read_valid_patch(std::string_view body, const Config &previous,
-                                         Config &candidate,
-                                         std::optional<std::string> &new_passphrase) {
+                                         Config &candidate) {
     ArduinoJson::JsonDocument patch;
     const ArduinoJson::DeserializationError parse_error = deserializeJson(patch, body);
     if (parse_error == ArduinoJson::DeserializationError::NoMemory) {
@@ -465,8 +425,7 @@ std::optional<ApiError> read_valid_patch(std::string_view body, const Config &pr
     }
 
     candidate = previous;
-    std::optional<std::string_view> passphrase;
-    if (auto error = read_patch(patch.as<JsonVariantConst>(), candidate, passphrase)) {
+    if (auto error = read_patch(patch.as<JsonVariantConst>(), candidate)) {
         return error;
     }
 
@@ -500,23 +459,12 @@ std::optional<ApiError> read_valid_patch(std::string_view body, const Config &pr
                                    max_tx_power_5_dbm)) {
         return error;
     }
-    if (passphrase && *passphrase != current_passphrase) {
-        if (passphrase->size() < 8 || passphrase->size() > 63) {
-            return make_error(400, "out_of_range", "link.passphrase",
-                              "expected 8 to 63 characters");
-        }
-        new_passphrase = std::string{*passphrase};
-    }
     return std::nullopt;
 }
 
-void make_current(Config candidate, std::optional<std::string> new_passphrase) {
+void make_current(Config candidate) {
     const MutexLock lock{current_mutex};
-    if (new_passphrase) {
-        current_passphrase = std::move(*new_passphrase);
-        candidate.passphrase_set = true;
-    }
-    current_config = candidate;
+    current_config = std::move(candidate);
 }
 
 void find_retuned_link(Change &change, const Config &previous) {
@@ -552,14 +500,9 @@ void write_tuning(ArduinoJson::JsonDocument &document, const Config &config, Lin
     }
 }
 
-// the API never returns the passphrase, and a patch cannot set the read only passphrase_set
-std::string stored_json(const Config &config, std::string_view passphrase) {
+std::string stored_json(const Config &config) {
     ArduinoJson::JsonDocument document;
     write_json(document.to<ArduinoJson::JsonVariant>(), config);
-    document["link"].remove("passphrase_set");
-    if (!passphrase.empty()) {
-        document["link"]["passphrase"] = passphrase;
-    }
     std::string json;
     serializeJson(document, json);
     return json;
@@ -580,12 +523,12 @@ void init() {
     if (const auto stored = storage::load()) {
         Change change;
         if (const auto error =
-                read_valid_patch(*stored, current_config, change.config, change.new_passphrase)) {
+                read_valid_patch(*stored, current_config, change.config)) {
             std::printf("config: saved config rejected at %s, using defaults\n",
                         error->field.c_str());
         }
         else {
-            make_current(std::move(change.config), std::move(change.new_passphrase));
+            make_current(std::move(change.config));
         }
     }
     booted_role = current_config.role;
@@ -598,14 +541,9 @@ Config current() {
 
 Role boot_role() { return booted_role; }
 
-std::string passphrase() {
-    const MutexLock lock{current_mutex};
-    return current_passphrase.empty() ? std::string{DEFAULT_PASSPHRASE} : current_passphrase;
-}
-
 std::optional<ApiError> plan_patch(std::string_view body, Change &change) {
     const Config &previous = current_config;
-    if (auto error = read_valid_patch(body, previous, change.config, change.new_passphrase)) {
+    if (auto error = read_valid_patch(body, previous, change.config)) {
         return error;
     }
     const int retuned_count = int{retuned(change.config.halow, previous.halow)} +
@@ -622,7 +560,7 @@ std::optional<ApiError> plan_patch(std::string_view body, Change &change) {
 }
 
 std::optional<ApiError> plan_peer_patch(std::string_view body, Change &change) {
-    if (auto error = read_valid_patch(body, current_config, change.config, change.new_passphrase)) {
+    if (auto error = read_valid_patch(body, current_config, change.config)) {
         return error;
     }
     find_retuned_link(change, current_config);
@@ -631,9 +569,6 @@ std::optional<ApiError> plan_peer_patch(std::string_view body, Change &change) {
 
 std::string peer_patch(const Change &change) {
     ArduinoJson::JsonDocument document;
-    if (change.new_passphrase) {
-        document["link"]["passphrase"] = *change.new_passphrase;
-    }
     if (change.retuned_link) {
         write_tuning(document, change.config, *change.retuned_link);
     }
@@ -643,17 +578,8 @@ std::string peer_patch(const Change &change) {
 }
 
 std::string shared_patch() {
-    Config config;
-    std::string set_passphrase;
-    {
-        const MutexLock lock{current_mutex};
-        config = current_config;
-        set_passphrase = current_passphrase;
-    }
+    const Config config = current();
     ArduinoJson::JsonDocument document;
-    if (!set_passphrase.empty()) {
-        document["link"]["passphrase"] = set_passphrase;
-    }
     for (const Link link : {Link::halow, Link::wifi_2_4, Link::wifi_5}) {
         write_tuning(document, config, link);
     }
@@ -663,10 +589,10 @@ std::string shared_patch() {
 }
 
 bool commit(Change change) {
-    if (!storage::save(stored_json(change.config, change.new_passphrase.value_or(current_passphrase)))) {
+    if (!storage::save(stored_json(change.config))) {
         return false;
     }
-    make_current(std::move(change.config), std::move(change.new_passphrase));
+    make_current(std::move(change.config));
     return true;
 }
 
@@ -726,7 +652,6 @@ void write_json(ArduinoJson::JsonVariant out, const Config &config) {
     out["role"] = role_name(config.role);
     out["net"]["ip"] = format_ipv4(config.net.ip);
     out["net"]["mask"] = format_ipv4(config.net.mask);
-    out["link"]["passphrase_set"] = config.passphrase_set;
     out["halow"]["sub_band"] = sub_band_name(config.halow.sub_band);
     out["halow"]["bw_mhz"] = config.halow.bw_mhz;
     out["halow"]["tx_power_dbm"] = config.halow.tx_power_dbm;
