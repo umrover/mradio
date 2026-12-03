@@ -8,6 +8,7 @@
 
 #include "cmsis_os2.h"
 #include "control.hpp"
+#include "eth.hpp"
 #include "halow_bands.hpp"
 #include "halow_radio.hpp"
 #include "led.hpp"
@@ -278,6 +279,11 @@ std::string_view peer_ip(Link link) {
 }
 
 void apply_config(const config::Config &before, const config::Config &after) {
+    if (before.tunnel_link != after.tunnel_link) {
+        eth::set_tunnel_link(after.tunnel_link);
+        std::printf("eth: tunnel now sends over %s\n",
+                    config::tunnel_link_name(after.tunnel_link).data());
+    }
     const config::Halow &halow_before = before.halow;
     const config::Halow &halow_after = after.halow;
     if ((halow_before.sub_band != halow_after.sub_band || halow_before.bw_mhz != halow_after.bw_mhz ||
@@ -315,6 +321,7 @@ void init() {
     mm_logging_init();
     mmhal_init();
     config::init();
+    eth::set_tunnel_link(config::current().tunnel_link);
     std::printf("\nmradio, role %s, built " __DATE__ " " __TIME__ "\n", role_name());
 
     if (!led::init()) {

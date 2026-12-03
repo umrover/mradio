@@ -25,7 +25,8 @@ These measure the link between the radios with the normal firmware.
   - The screen then says the load is likely saturating it rather than calling the base unreachable, as long as the rover still reports a link up.
   - The rover's `tx Mbps` keeps showing the rate while the base is silent.
 - Keep the load low while measuring range, and press `l` for short bursts above the link's rate to measure throughput.
-  - Wi-Fi carries up to about 95 Mbps and HaLow about 13 Mbps at 8 MHz.
+  - Set `tunnel_link` on the web page to pick which link the load crosses, since the tunnel never uses both.
+  - Wi-Fi carries up to about 95 Mbps, the limit of the 100 Mbps Ethernet port, and HaLow about 19 Mbps at 8 MHz on the bench.
   - Mark each burst with `m` so the plots show where it was.
 - Each run is `runs/<date>-<time>[-name].jsonl`, `--name` adds the name.
   - Every line is one record with the laptop's Unix time `t` and its source `src`.
@@ -57,7 +58,7 @@ These measure the link between the radios with the normal firmware.
   - Every packet is for the rover's MAC, so every one crosses the tunnel.
 - The rover's `eth: tunnel` counter over the window gives the received rate, so lost replies cannot skew it.
 - `--target` picks another far radio, `--console` its ST-LINK when both are plugged in, and `--seconds` the window length.
-- The tunnel uses Wi-Fi while it is up, so HaLow is measured only with Wi-Fi down.
+- The tunnel sends over the link `tunnel_link` names in config, so set it to `halow` to measure HaLow.
 
 ```sh
 ./tunnel_rate.py 20 40 60 80 100

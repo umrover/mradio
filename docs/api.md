@@ -68,11 +68,15 @@ Base URL `http://<radio-ip>/api`
 | `wifi_5.channel`            | int         | US channels             |
 | `wifi_5.bw_mhz`             | int         | 20, 40, 80              |
 | `wifi_5.tx_power_dbm`       | int         | 0 to 24 or 0 to 30      |
+| `tunnel_link`               | string      | `wifi`, `halow`         |
 | `port_rules`                | array       | up to 16 rules          |
 | `port_rules.<n>.priority`   | string      | `low`, `medium`, `high` |
 | `port_rules.<n>.port_begin` | int         | 1 to 65535              |
 | `port_rules.<n>.port_end`   | int         | `port_begin` to 65535   |
 
+- `tunnel_link` is the one link the Ethernet tunnel sends over, `wifi` by default
+  - it never fails over, so while that link is down the tunnel carries nothing
+  - forcing `halow` measures HaLow while Wi-Fi is also up
 - each port rule gives every port from `port_begin` to `port_end` its priority
   - a port in several ranges takes the highest of their priorities
   - a port in no range is `low`
@@ -90,11 +94,13 @@ Any subset* of config
 | `role`, `net`                               | this radio only | on next reboot |
 | `halow.sub_band`, `halow.bw_mhz`            | both radios     | immediately    |
 | `wifi_<band>.channel`, `wifi_<band>.bw_mhz` | both radios     | immediately    |
+| `tunnel_link`                               | both radios     | immediately    |
 | `halow.tx_power_dbm`, `halow.mcs`           | this radio only | immediately    |
 | `wifi_<band>.tx_power_dbm`                  | this radio only | immediately    |
 | `port_rules`                                | this radio only | immediately    |
 
 - both radios must share a frequency and width for a link to come up, so those fields are synced
+- `tunnel_link` is synced so both directions of the tunnel use the same link
 - the sync goes to the peer over UDP port 5002 on every link that is up, and only radio links accept it
 - `base` should run access points, `rover` the stations
 - both links use a passphrase built into the firmware, HaLow with SAE and Wi-Fi with WPA2

@@ -31,7 +31,7 @@
   - The radio learns those MACs from the tunnel and forgets them after 5 minutes.
 - The bridge's netif counts as linked while the port or the tunnel is up, so a radio with no cable still answers through the tunnel.
 - `eth: tunnel` lines on the console count packets sent, received, dropped for no link and failed.
-- The tunnel uses Wi-Fi while it is up and HaLow otherwise, and is not configurable.
+- The tunnel sends over the link `tunnel_link` names in config, Wi-Fi by default, and never fails over to the other.
   - TODO classify traffic by the port rules in config, which the web page's Packet Prioritization section already edits and saves, once the 3x2 rings exist.
 
 ## Frame size

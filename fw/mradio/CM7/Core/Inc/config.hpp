@@ -49,6 +49,7 @@ struct Config {
     Halow halow;
     Wifi wifi_2_4;
     Wifi wifi_5;
+    TunnelLink tunnel_link = TunnelLink::wifi;
     // a port in several ranges takes the highest priority, and any other port is low
     std::vector<PortRule> port_rules;
 };
@@ -64,8 +65,9 @@ struct Change {
     Config config;
     std::optional<Link> retuned_link;
     std::string retuned_field;
+    bool tunnel_link_changed = false;
 
-    bool shared() const { return retuned_link.has_value(); }
+    bool shared() const { return retuned_link.has_value() || tunnel_link_changed; }
 };
 
 ApiError make_error(int status, std::string_view code, std::string_view field,
@@ -91,5 +93,6 @@ std::optional<std::uint32_t> parse_ipv4(std::string_view text);
 std::string format_ipv4(std::uint32_t address);
 std::string_view role_name(Role role);
 std::string_view sub_band_name(SubBand sub_band);
+std::string_view tunnel_link_name(TunnelLink link);
 
 } // namespace mrover::config

@@ -131,6 +131,21 @@ std::optional<ApiError> read_sub_band(JsonVariantConst value, std::string_view p
 
 ApiError unknown_field(std::string_view path) { return make_error(400, "unknown_field", path, ""); }
 
+std::optional<ApiError> read_tunnel_link(JsonVariantConst value, std::string_view path,
+                                         TunnelLink &out) {
+    std::string_view text;
+    if (auto error = read_string(value, path, text)) {
+        return error;
+    }
+    for (const TunnelLink link : {TunnelLink::halow, TunnelLink::wifi}) {
+        if (text == tunnel_link_name(link)) {
+            out = link;
+            return std::nullopt;
+        }
+    }
+    return make_error(400, "out_of_range", path, "expected \"halow\" or \"wifi\"");
+}
+
 std::string_view priority_name(Priority priority) {
     switch (priority) {
     case Priority::low:
@@ -317,6 +332,9 @@ std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate) {
         if (name == "port_rules") {
             return read_port_rules(value, path, candidate.port_rules);
         }
+        if (name == "tunnel_link") {
+            return read_tunnel_link(value, path, candidate.tunnel_link);
+        }
         return unknown_field(path);
     };
 
@@ -467,8 +485,9 @@ void make_current(Config candidate) {
     current_config = std::move(candidate);
 }
 
-void find_retuned_link(Change &change, const Config &previous) {
+void find_shared_changes(Change &change, const Config &previous) {
     const Config &candidate = change.config;
+    change.tunnel_link_changed = candidate.tunnel_link != previous.tunnel_link;
     if (retuned(candidate.halow, previous.halow)) {
         change.retuned_link = Link::halow;
         change.retuned_field = retuned_field(candidate.halow, previous.halow);
@@ -552,7 +571,7 @@ std::optional<ApiError> plan_patch(std::string_view body, Change &change) {
     if (retuned_count > 1) {
         return make_error(400, "multiple_links_changed", "", "retune one link at a time");
     }
-    find_retuned_link(change, previous);
+    find_shared_changes(change, previous);
     if (change.retuned_link && !other_link_up(*change.retuned_link)) {
         return make_error(409, "other_link_down", change.retuned_field, "no other link is up");
     }
@@ -563,7 +582,7 @@ std::optional<ApiError> plan_peer_patch(std::string_view body, Change &change) {
     if (auto error = read_valid_patch(body, current_config, change.config)) {
         return error;
     }
-    find_retuned_link(change, current_config);
+    find_shared_changes(change, current_config);
     return std::nullopt;
 }
 
@@ -571,6 +590,9 @@ std::string peer_patch(const Change &change) {
     ArduinoJson::JsonDocument document;
     if (change.retuned_link) {
         write_tuning(document, change.config, *change.retuned_link);
+    }
+    if (change.tunnel_link_changed) {
+        document["tunnel_link"] = tunnel_link_name(change.config.tunnel_link);
     }
     std::string json;
     serializeJson(document, json);
@@ -583,6 +605,7 @@ std::string shared_patch() {
     for (const Link link : {Link::halow, Link::wifi_2_4, Link::wifi_5}) {
         write_tuning(document, config, link);
     }
+    document["tunnel_link"] = tunnel_link_name(config.tunnel_link);
     std::string json;
     serializeJson(document, json);
     return json;
@@ -648,6 +671,10 @@ std::string_view sub_band_name(SubBand sub_band) {
     std::unreachable();
 }
 
+std::string_view tunnel_link_name(TunnelLink link) {
+    return link == TunnelLink::halow ? "halow" : "wifi";
+}
+
 void write_json(ArduinoJson::JsonVariant out, const Config &config) {
     out["role"] = role_name(config.role);
     out["net"]["ip"] = format_ipv4(config.net.ip);
@@ -667,6 +694,7 @@ void write_json(ArduinoJson::JsonVariant out, const Config &config) {
         out[section]["bw_mhz"] = wifi.bw_mhz;
         out[section]["tx_power_dbm"] = wifi.tx_power_dbm;
     }
+    out["tunnel_link"] = tunnel_link_name(config.tunnel_link);
     const auto rules = out["port_rules"].to<ArduinoJson::JsonArray>();
     for (const PortRule &rule : config.port_rules) {
         const auto entry = rules.add<ArduinoJson::JsonObject>();

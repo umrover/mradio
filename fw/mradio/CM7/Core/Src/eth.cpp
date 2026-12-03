@@ -93,6 +93,7 @@ bool tunnel_open = false;
 std::optional<ip_addr_t> halow_peer;
 std::optional<ip_addr_t> wifi_peer;
 Link wifi_link = Link::wifi_5;
+std::atomic<TunnelLink> tunnel_link = TunnelLink::wifi;
 TunnelStats tunnel_stats;
 // only touched under the core lock
 std::array<RemoteMac, REMOTE_MAC_SLOTS> remote_macs;
@@ -133,12 +134,13 @@ std::optional<ip_addr_t> parse_peer(Link link) {
 bool link_up(Link link) { return link_status::snapshot(link).up; }
 
 std::optional<Peer> choose_peer() {
-    const bool wifi_ready = wifi_peer && link_up(wifi_link);
-    const bool halow_ready = halow_peer && link_up(Link::halow);
-    if (wifi_ready) {
-        return Peer{.address = *wifi_peer, .max_bytes = WIFI_TUNNEL_MAX, .wifi = true};
+    if (tunnel_link == TunnelLink::wifi) {
+        if (wifi_peer && link_up(wifi_link)) {
+            return Peer{.address = *wifi_peer, .max_bytes = WIFI_TUNNEL_MAX, .wifi = true};
+        }
+        return std::nullopt;
     }
-    if (halow_ready) {
+    if (halow_peer && link_up(Link::halow)) {
         return Peer{.address = *halow_peer, .max_bytes = HALOW_TUNNEL_MAX, .wifi = false};
     }
     return std::nullopt;
@@ -546,6 +548,8 @@ void open_tunnel() {
 }
 
 } // namespace
+
+void set_tunnel_link(TunnelLink link) { tunnel_link = link; }
 
 bool init(const ip4_addr_t &ip, const ip4_addr_t &mask) {
     mac_address = eth_bridge::shared.mac_address;
