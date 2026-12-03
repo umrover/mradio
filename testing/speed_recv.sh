@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# usage: iperf3_recv.sh [nic cabled to the far radio] [address/prefix], asks for the nic when not given, Ctrl-C hands it back
+# usage: speed_recv.sh [nic cabled to the far radio] [address/prefix], asks for the nic when not given, Ctrl-C hands it back
 set -euo pipefail
 # the nic gets its own namespace, otherwise traffic between two of this PC's addresses goes over loopback
 NAMESPACE=mradio_far
-# iperf3_send.sh reads the address from here, since only root can look inside the namespace
+# speed_send.sh reads the address from here, since only root can look inside the namespace
 ADDRESS_FILE=${XDG_RUNTIME_DIR:-/tmp}/mradio_far_address
 command -v iperf3 >/dev/null || { echo "iperf3 is not installed, run: sudo dnf install iperf3" >&2; exit 1; }
 
@@ -61,6 +61,6 @@ sudo ip -n "$NAMESPACE" link set "$nic" up
 echo "${address%/*}" > "$ADDRESS_FILE"
 echo "receiving on ${address%/*} through $nic"
 if [[ ${address%/*} != "192.168.1.21" ]]; then
-    echo "from another machine send with: ./iperf3_send.sh --to ${address%/*} <Mbps|tcp>"
+    echo "from another machine send with: ./speed_send.sh --to ${address%/*} <Mbps|tcp>"
 fi
 sudo ip netns exec "$NAMESPACE" iperf3 --server --format m

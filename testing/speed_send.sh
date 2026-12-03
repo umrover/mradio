@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# usage: iperf3_send.sh [--to <receiver ip>] <Mbps|tcp> [seconds] [iperf3 options, e.g. -R for the reverse direction]
+# usage: speed_send.sh [--to <receiver ip>] <Mbps|tcp> [seconds] [iperf3 options, e.g. -R for the reverse direction]
 set -euo pipefail
 ADDRESS_FILE=${XDG_RUNTIME_DIR:-/tmp}/mradio_far_address
-# iperf3_recv.sh serves here unless given another address
+# speed_recv.sh serves here unless given another address
 DEFAULT_RECEIVER=192.168.1.21
 command -v iperf3 >/dev/null || { echo "iperf3 is not installed, run: sudo dnf install iperf3" >&2; exit 1; }
 usage() {
     echo "usage: $0 [--to <receiver ip>] <Mbps|tcp> [seconds, default 10] [iperf3 options]" >&2
-    echo "without --to it sends to iperf3_recv.sh on this PC, or to $DEFAULT_RECEIVER" >&2
+    echo "without --to it sends to speed_recv.sh on this PC, or to $DEFAULT_RECEIVER" >&2
     exit 2
 }
 
