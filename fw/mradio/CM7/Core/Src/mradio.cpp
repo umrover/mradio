@@ -1,5 +1,7 @@
 #include "mradio.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -9,6 +11,7 @@
 #include "cmsis_os2.h"
 #include "control.hpp"
 #include "eth.hpp"
+#include "eth_bridge.hpp"
 #include "halow_bands.hpp"
 #include "halow_radio.hpp"
 #include "led.hpp"
@@ -87,6 +90,32 @@ HalowRadio::Tuning halow_tuning(const config::Halow &halow) {
 WifiRadio::Tuning wifi_tuning(const config::Wifi &wifi_settings) {
     return {.channel = static_cast<uint8_t>(wifi_settings.channel),
             .bw_mhz = static_cast<uint8_t>(wifi_settings.bw_mhz)};
+}
+
+PacketPriority to_packet_priority(config::Priority priority) {
+    switch (priority) {
+    case config::Priority::high:
+        return PacketPriority::HIGH;
+    case config::Priority::medium:
+        return PacketPriority::MEDIUM;
+    case config::Priority::low:
+        return PacketPriority::LOW;
+    }
+    return PacketPriority::LOW;
+}
+
+void sync_port_rules(const std::vector<config::PortRule> &rules) {
+    static_assert(config::MAX_PORT_RULES == eth_bridge::MAX_PORT_RULES);
+    std::array<eth_bridge::PortRule, eth_bridge::MAX_PORT_RULES> shared_rules{};
+    const std::size_t count = std::min(rules.size(), shared_rules.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        shared_rules[i] = {
+            .priority = to_packet_priority(rules[i].priority),
+            .port_begin = rules[i].port_begin,
+            .port_end = rules[i].port_end,
+        };
+    }
+    eth_bridge::set_port_rules(shared_rules.data(), count);
 }
 
 bool start_ping() {
@@ -301,6 +330,7 @@ void apply_config(const config::Config &before, const config::Config &after) {
         !wifi.set_tx_power(static_cast<uint8_t>(wifi_after.tx_power_dbm))) {
         std::printf("wifi: tx power change failed\n");
     }
+    sync_port_rules(after.port_rules);
 }
 
 config::Config running_config() {
@@ -321,6 +351,7 @@ void init() {
     mm_logging_init();
     mmhal_init();
     config::init();
+    sync_port_rules(config::current().port_rules);
     eth::set_tunnel_link(config::current().tunnel_link);
     std::printf("\nmradio, role %s, built " __DATE__ " " __TIME__ "\n", role_name());
 

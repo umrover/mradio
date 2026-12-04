@@ -4,7 +4,6 @@
 #include <cstring>
 #include "PacketInfo.hpp"
 #include "RingBuffer.hpp"
-#include "eth_bridge.hpp"
 
 #define GROUPING_DEADLINE 10 // deadline in ms before a group is flushed
 
@@ -19,21 +18,21 @@ namespace mrover {
     // class for handling grouping and degrouping packets
     class PacketHandler {
     private:
-        // grouping buffer per packet type
-        GroupSlot group_buf[NUM_PACKET_TYPES];
+        // grouping buffer per packet priority
+        GroupSlot group_buf[NUM_PACKET_PRIORITIES];
 
-        // flushes a packet group to tx_buf
-        void flushGroup(PacketType type);
+        // flushes a packet group to its tx buffer
+        void flushGroup(PacketPriority priority);
 
     public:
         // default packet handler constructor
         PacketHandler() = default;
 
-        // groups packet, flushes current group to tx_buf if size will exceed MTU
-        void groupPacket(const uint8_t* frame, uint16_t len, PacketType type);
+        // groups packet, flushes current group to its priority TX ring if size will exceed GROUP_MAX_BYTES
+        void groupPacket(const uint8_t* frame, uint16_t len, PacketPriority priority);
 
         // check if a group has reached its deadline, flush the group if so
-        void checkDeadline(PacketType type);
+        void checkDeadline(PacketPriority priority);
 
         // degroups container into individual ethernet frames
         template <typename Callback>

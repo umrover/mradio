@@ -8,8 +8,8 @@
 #include <cstring>
 
 namespace mrover {
-    // only the EthDriver rx task touches it, so it needs no mutex
     PacketHandler packet_handler;
+    eth_bridge::PortRuleCache port_rules_cache;
 
     extern "C" {
         void ethInit() {
@@ -23,52 +23,34 @@ namespace mrover {
                 return;
             }
 
-            // check the ethernet type (IPv4, ARP, ICMP, etc.)
-            uint16_t ether_type = (static_cast<uint16_t>(frame[12]) << 8) | frame[13];
+            const eth_bridge::ClassifiedFrame classified = port_rules_cache.classify(frame, len);
 
-            // check if this is an IPv4 packet
-            if (ether_type == 0x0800 && len >= 34) {
-                uint8_t ip_proto = frame[23]; // get protocol
-                uint8_t ip_tos = frame[15]; // get tos
-
-                // if this is a udp packet with a valid type then group it
-                if (ip_proto == 17 && ip_tos < NUM_PACKET_TYPES && sizeof(uint16_t) + len <= GROUP_MAX_BYTES) {
-                    packet_handler.groupPacket(frame, len, static_cast<PacketType>(ip_tos));
-                    return;
-                }
-            }
-
-            // send all other traffic without grouping
-            BufferSlot* buf_slot = tx_ring_buf.reserve();
-            if (buf_slot == nullptr) {
-                eth_bridge::count_drop(eth_bridge::shared.tx_ring_dropped);
+            // group udp packets by priority, non-udp packets are high by default
+            if (classified.is_udp && sizeof(uint16_t) + len <= GROUP_MAX_BYTES) {
+                packet_handler.groupPacket(frame, len, classified.priority);
                 return;
             }
-            buf_slot->slot_type = SlotType::SINGLE_FRAME;
-            buf_slot->len = len;
-            eth_bridge::copy_to_ring(buf_slot->packet.data(), frame, len);
-            tx_ring_buf.push();
-            eth_bridge::notify(eth_bridge::HSEM_TX_RING);
+
+            tx_ring(classified.priority).push(frame, len, SlotType::SINGLE_FRAME);
         }
 
-        // checks the rx ring buffer periodically
+        // checks the rx ring buffers periodically
         void checkRxBuf() {
-            // flush groups exceeding deadline
-            for (size_t i = 0; i < NUM_PACKET_TYPES; i++) {
-                packet_handler.checkDeadline(static_cast<PacketType>(i));
+            // flush groups exceeding deadline in priority order
+            for (size_t i = NUM_PACKET_PRIORITIES; i-- > 0;) {
+                packet_handler.checkDeadline(static_cast<PacketPriority>(i));
             }
 
-            // check for rx frames that need to be handled
-            while (const BufferSlot* slot = rx_ring_buf.front()) {
-                if (slot->slot_type == SlotType::SINGLE_FRAME) {
-                    EthDriver::getInstance().sendFrame(slot->packet.data(), slot->len);
-                } else if (slot->slot_type == SlotType::GROUPED_PACKET) {
-                    packet_handler.degroupPackets(slot->packet.data(), slot->len, [](const uint8_t* frame, uint16_t len) {
+            // drain rx ring buffers in priority order
+            while (pop_by_priority(rx_ring_bufs, [](const BufferSlot& slot) {
+                if (slot.slot_type == SlotType::SINGLE_FRAME) {
+                    EthDriver::getInstance().sendFrame(slot.packet.data(), slot.len);
+                } else if (slot.slot_type == SlotType::GROUPED_PACKET) {
+                    packet_handler.degroupPackets(slot.packet.data(), slot.len, [](const uint8_t* frame, uint16_t len) {
                         EthDriver::getInstance().sendFrame(frame, len);
                     });
                 }
-                rx_ring_buf.pop();
-            }
+            })) {}
         }
     }
 }

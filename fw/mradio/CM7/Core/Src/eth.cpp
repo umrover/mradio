@@ -1,5 +1,6 @@
 #include "eth.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -98,6 +99,7 @@ TunnelStats tunnel_stats;
 // only touched under the core lock
 std::array<RemoteMac, REMOTE_MAC_SLOTS> remote_macs;
 BufferSlot tunnel_rx_slot;
+eth_bridge::PortRuleCache port_rules_cache;
 
 bool is_up(PortState state) { return state >= PortState::up_10_half; }
 
@@ -320,60 +322,59 @@ void input_frame(const uint8_t *bytes, uint16_t length) {
     }
 }
 
-// lwIP's transmit and the tunnel's receive both run under the core lock, so the ring keeps one
-// producer
-template <typename Fill>
-bool push_to_port(SlotType slot_type, uint16_t length, Fill &&fill) {
-    BufferSlot *const buf_slot = rx_ring_buf.reserve();
-    if (buf_slot == nullptr) {
-        eth_bridge::count_drop(eth_bridge::shared.rx_ring_dropped);
-        return false;
-    }
-    fill(buf_slot->packet.data());
-    buf_slot->len = length;
-    buf_slot->slot_type = slot_type;
-    rx_ring_buf.push();
-    eth_bridge::notify(eth_bridge::HSEM_RX_RING);
-    return true;
-}
-
 // set once the front slot reached lwIP, so a retry after backpressure only resends the tunnel copy
-bool front_delivered = false;
+std::array<bool, NUM_PACKET_PRIORITIES> front_delivered{};
 
 // true when the radio pushed back, leaving the rest in the ring for CM4 to drop at the port
 bool receive_frames() {
     PacketHandler packet_handler;
-    while (const BufferSlot *const slot = tx_ring_buf.front()) {
-        bool tunnel = false;
-        const auto handle = [&tunnel](const uint8_t *frame, uint16_t length) {
-            if (length < ETH_HEADER_BYTES) {
-                return;
+    while (true) {
+        bool popped = false;
+        bool backlogged = false;
+        for (std::size_t i = NUM_PACKET_PRIORITIES; i-- > 0;) {
+            const auto priority = static_cast<PacketPriority>(i);
+            if (tx_ring(priority).pop([&](const BufferSlot &slot) {
+                    bool tunnel = false;
+                    const auto handle = [&tunnel, i](const uint8_t *frame, uint16_t length) {
+                        if (length < ETH_HEADER_BYTES) {
+                            return;
+                        }
+                        if (!front_delivered[i] && for_lwip(frame)) {
+                            input_frame(frame, length);
+                        }
+                        tunnel = tunnel || !is_ours(frame);
+                    };
+                    if (slot.slot_type == SlotType::GROUPED_PACKET) {
+                        packet_handler.degroupPackets(slot.packet.data(), slot.len, handle);
+                    }
+                    else {
+                        handle(slot.packet.data(), slot.len);
+                    }
+                    front_delivered[i] = true;
+                    if (tunnel) {
+                        const TcpipCoreLock lock;
+                        const SendResult result =
+                            send_bytes_to_peer(slot.slot_type, slot.packet.data(), slot.len);
+                        if (result == SendResult::backlogged) {
+                            tunnel_stats.backlogged.fetch_add(1, std::memory_order_relaxed);
+                            backlogged = true;
+                            return false;
+                        }
+                    }
+                    front_delivered[i] = false;
+                    return true;
+                })) {
+                popped = true;
+                break;
             }
-            if (!front_delivered && for_lwip(frame)) {
-                input_frame(frame, length);
-            }
-            tunnel = tunnel || !is_ours(frame);
-        };
-        if (slot->slot_type == SlotType::GROUPED_PACKET) {
-            packet_handler.degroupPackets(slot->packet.data(), slot->len, handle);
-        }
-        else {
-            handle(slot->packet.data(), slot->len);
-        }
-        front_delivered = true;
-        if (tunnel) {
-            const TcpipCoreLock lock;
-            const SendResult result =
-                send_bytes_to_peer(slot->slot_type, slot->packet.data(), slot->len);
-            if (result == SendResult::backlogged) {
-                tunnel_stats.backlogged.fetch_add(1, std::memory_order_relaxed);
+            if (backlogged) {
                 return true;
             }
         }
-        tx_ring_buf.pop();
-        front_delivered = false;
+        if (!popped) {
+            return false;
+        }
     }
-    return false;
 }
 
 // lwIP frees packet unless this returns ERR_OK
@@ -400,7 +401,8 @@ err_t on_tunnel_frame(pbuf *packet, netif *radio) {
     tunnel_stats.received.fetch_add(1, std::memory_order_relaxed);
 
     bool to_port = false;
-    const auto handle = [&to_port](const uint8_t *frame, uint16_t length) {
+    std::optional<PacketPriority> port_priority;
+    const auto handle = [&to_port, &port_priority](const uint8_t *frame, uint16_t length) {
         if (length < ETH_HEADER_BYTES) {
             return;
         }
@@ -408,7 +410,12 @@ err_t on_tunnel_frame(pbuf *packet, netif *radio) {
         if (for_lwip(frame)) {
             input_frame(frame, length);
         }
-        to_port = to_port || !is_ours(frame);
+        if (!is_ours(frame)) {
+            to_port = true;
+            if (!port_priority) {
+                port_priority = port_rules_cache.classify(frame, length).priority;
+            }
+        }
     };
     if (tunnel_rx_slot.slot_type == SlotType::GROUPED_PACKET) {
         PacketHandler packet_handler;
@@ -417,9 +424,9 @@ err_t on_tunnel_frame(pbuf *packet, netif *radio) {
     else {
         handle(tunnel_rx_slot.packet.data(), tunnel_rx_slot.len);
     }
-    if (to_port) {
-        push_to_port(tunnel_rx_slot.slot_type, tunnel_rx_slot.len,
-                     [](uint8_t *out) { std::memcpy(out, tunnel_rx_slot.packet.data(), tunnel_rx_slot.len); });
+    if (to_port && port_priority) {
+        rx_ring(*port_priority)
+            .push(tunnel_rx_slot.packet.data(), tunnel_rx_slot.len, tunnel_rx_slot.slot_type);
     }
     return ERR_OK;
 }
@@ -490,7 +497,8 @@ void eth_task(void *) {
 // lwIP calls this only under the core lock
 err_t transmit(netif * /*interface*/, pbuf *packet) {
     if (packet->tot_len < ETH_HEADER_BYTES || packet->tot_len > MTU) {
-        eth_bridge::count_drop(eth_bridge::shared.rx_ring_dropped);
+        eth_bridge::count_drop(
+            eth_bridge::shared.rx_ring_dropped[static_cast<std::size_t>(PacketPriority::HIGH)]);
         return ERR_MEM;
     }
     std::array<uint8_t, ETH_HWADDR_LEN> destination{};
@@ -506,10 +514,15 @@ err_t transmit(netif * /*interface*/, pbuf *packet) {
     if (remote) {
         return ERR_OK;
     }
-    const bool pushed =
-        push_to_port(SlotType::SINGLE_FRAME, packet->tot_len, [packet](uint8_t *out) {
-            pbuf_copy_partial(packet, out, packet->tot_len, 0);
-        });
+    
+    std::array<uint8_t, 82> header{};
+    const uint16_t header_len =
+        static_cast<uint16_t>(std::min<std::size_t>(packet->tot_len, header.size()));
+    pbuf_copy_partial(packet, header.data(), header_len, 0);
+    const PacketPriority priority = port_rules_cache.classify(header.data(), header_len).priority;
+    const bool pushed = rx_ring(priority).push(
+        packet->tot_len, SlotType::SINGLE_FRAME,
+        [packet](uint8_t *out) { pbuf_copy_partial(packet, out, packet->tot_len, 0); });
     return pushed ? ERR_OK : ERR_MEM;
 }
 

@@ -1,7 +1,6 @@
 #include "EthDriver.hpp"
 
 #include <array>
-#include <cstring>
 
 #include "FreeRTOS.h"
 #include "PacketInfo.hpp"
@@ -39,9 +38,6 @@ constexpr uint32_t STS_10_MBPS = 1U << 1;
 constexpr uint32_t STS_FULL_DUPLEX = 1U << 2;
 constexpr uint32_t TI_ID1 = 0x2000;
 
-constexpr uint32_t DMA_BURST_BYTES = 16;
-constexpr uint32_t DMA_POLLS_MAX = 100000;
-
 struct alignas(32) FrameBuffer {
     std::array<uint8_t, ETH_RX_BUFFER_SIZE> bytes;
 };
@@ -72,33 +68,6 @@ bool isUp(mrover::eth_bridge::PortState state) { return state >= mrover::eth_bri
 
 namespace mrover {
     using eth_bridge::PortState;
-
-    // DMA2 stream 0, memory to memory in 16-byte bursts, since CM7 drives SPI on DMA1
-    void eth_bridge::copy_to_ring(uint8_t* slot, const uint8_t* source, uint16_t length) {
-        DMA_Stream_TypeDef* const stream = DMA2_Stream0;
-        const uint32_t bursts = (length + DMA_BURST_BYTES - 1) / DMA_BURST_BYTES;
-        stream->CR &= ~DMA_SxCR_EN;
-        while ((stream->CR & DMA_SxCR_EN) != 0) {
-        }
-        DMA2->LIFCR = DMA_LIFCR_CTCIF0 | DMA_LIFCR_CHTIF0 | DMA_LIFCR_CTEIF0 | DMA_LIFCR_CDMEIF0 | DMA_LIFCR_CFEIF0;
-        stream->PAR = reinterpret_cast<uint32_t>(source);
-        stream->M0AR = reinterpret_cast<uint32_t>(slot);
-        stream->NDTR = bursts * DMA_BURST_BYTES / sizeof(uint32_t);
-        stream->FCR = DMA_SxFCR_DMDIS | DMA_SxFCR_FTH;
-        stream->CR = DMA_SxCR_DIR_1 | DMA_SxCR_PINC | DMA_SxCR_MINC | DMA_SxCR_PSIZE_1 | DMA_SxCR_MSIZE_1 |
-                     DMA_SxCR_PBURST_0 | DMA_SxCR_MBURST_0 | DMA_SxCR_PL_1 | DMA_SxCR_EN;
-        for (uint32_t poll = 0; poll < DMA_POLLS_MAX; ++poll) {
-            const uint32_t status = DMA2->LISR;
-            if ((status & DMA_LISR_TCIF0) != 0) {
-                return;
-            }
-            if ((status & (DMA_LISR_TEIF0 | DMA_LISR_DMEIF0)) != 0) {
-                break;
-            }
-        }
-        stream->CR &= ~DMA_SxCR_EN;
-        std::memcpy(slot, source, length);
-    }
 
     // signal incoming packet
     void EthDriver::notifyRxFromISR() {

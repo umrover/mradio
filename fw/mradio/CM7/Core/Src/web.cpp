@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "FreeRTOS.h"
+#include "PacketInfo.hpp"
 #include "config.hpp"
 #include "control.hpp"
 #include "eth.hpp"
@@ -233,6 +234,19 @@ void write_status(JsonDocument &json) {
     system["cm4_load_pct"] = eth_bridge::read_from_cm4(eth_bridge::shared.cm4_load_pct);
     system["eth"] = eth::link_state();
     system["reset_reason"] = reset_reason;
+
+    const auto write_ring_drops = [&](const char *key, const auto &counters, bool from_cm4) {
+        const JsonObject drops = system[key].to<JsonObject>();
+        for (const auto &[name, priority] :
+             {std::pair{"low", PacketPriority::LOW}, std::pair{"medium", PacketPriority::MEDIUM},
+              std::pair{"high", PacketPriority::HIGH}}) {
+            const auto &counter = counters[static_cast<std::size_t>(priority)];
+            drops[name] = from_cm4 ? eth_bridge::read_from_cm4(counter)
+                                   : counter.load(std::memory_order_relaxed);
+        }
+    };
+    write_ring_drops("tx_ring_dropped", eth_bridge::shared.tx_ring_dropped, true);
+    write_ring_drops("rx_ring_dropped", eth_bridge::shared.rx_ring_dropped, false);
 }
 
 // every system reset also drives NRST and sets PINRST, and a power on also sets BORRST
