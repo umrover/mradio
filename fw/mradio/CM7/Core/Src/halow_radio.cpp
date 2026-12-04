@@ -164,12 +164,8 @@ link_status::TxStats HalowRadio::sample_tx_stats() {
         return tx;
     }
     const uint32_t entries = std::min<uint32_t>(rc_stats->n_entries, m_rate_sent_seen.size());
-    uint32_t sent = 0;
-    uint32_t success = 0;
     uint32_t busiest_sent = 0;
     for (uint32_t index = 0; index < entries; ++index) {
-        sent += rc_stats->total_sent[index];
-        success += rc_stats->total_success[index];
         const uint32_t seen = m_rate_sent_seen[index];
         const uint32_t now = rc_stats->total_sent[index];
         const uint32_t window_sent = now >= seen ? now - seen : now;
@@ -182,9 +178,11 @@ link_status::TxStats HalowRadio::sample_tx_stats() {
     }
     mmwlan_free_rc_stats(rc_stats);
     tx.mcs = m_busiest_mcs;
-    // TODO: rc stats count every attempt, so rate probes inflate tx_failed; report packets dropped after all retries
-    tx.packets = m_tx_packets.add(sent);
-    tx.failed = m_tx_failed.add(sent - success);
+    mmwlan_stats_umac_data stats{};
+    if (mmwlan_get_umac_stats(&stats) == MMWLAN_SUCCESS) {
+        tx.packets = m_tx_packets.add(stats.datapath_tx_data_frames);
+        tx.failed = m_tx_failed.add(stats.datapath_tx_data_frames_failed);
+    }
     return tx;
 }
 

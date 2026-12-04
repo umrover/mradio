@@ -26,6 +26,8 @@ set(MORSELIB_PATCHES
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-traveling-pilots-knob.patch
     # HaLow's linkoutput waited up to 1 s for flow control under the lwIP core lock, stalling Wi-Fi and the tunnel
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-netif-no-wait.patch
+    # rc stats count every attempt, so HaLow loss counts each unicast data frame's final status
+    ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-tx-data-loss.patch
 )
 foreach(MORSELIB_PATCH IN LISTS MORSELIB_PATCHES)
     execute_process(COMMAND git apply --reverse --check ${MORSELIB_PATCH}
@@ -47,6 +49,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MORSELIB_PATCHE
     ${MMIOT_ROOT}/morselib/src/umac/interface/umac_interface.c
     ${MMIOT_ROOT}/morselib/src/umac/scan/hw_scan.c
     ${MMIOT_ROOT}/morselib/src/umac/umac.c
+    ${MMIOT_ROOT}/morselib/src/umac/umac_mmdrv_shim.c
     ${MMIOT_ROOT}/morselib/src/umac/ba/umac_ba.c
     ${MMIOT_ROOT}/morselib/src/umac/ba/umac_ba.h
     ${MMIOT_ROOT}/morselib/src/umac/connection/umac_connection.c)

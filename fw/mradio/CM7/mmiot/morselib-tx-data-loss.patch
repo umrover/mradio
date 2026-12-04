@@ -1,0 +1,60 @@
+diff --git a/framework/morselib/include/mmwlan_stats.h b/framework/morselib/include/mmwlan_stats.h
+--- a/framework/morselib/include/mmwlan_stats.h
++++ b/framework/morselib/include/mmwlan_stats.h
+@@ -120,6 +120,12 @@
+     /** Number of frames sent by the driver that timed out before receiving a TX status from the
+      *  chip. */
+     uint32_t datapath_driver_tx_pending_status_timeout;
++
++    /** mradio: unicast data frames the chip gave a final TX status, retries included in one. */
++    uint32_t datapath_tx_data_frames;
++
++    /** mradio: those of datapath_tx_data_frames still unacked after every retry. */
++    uint32_t datapath_tx_data_frames_failed;
+ };
+ 
+ /** @} */
+diff --git a/framework/morselib/src/umac/umac_mmdrv_shim.c b/framework/morselib/src/umac/umac_mmdrv_shim.c
+--- a/framework/morselib/src/umac/umac_mmdrv_shim.c
++++ b/framework/morselib/src/umac/umac_mmdrv_shim.c
+@@ -4,10 +4,13 @@
+  */
+ 
+ #include "common/common.h"
++#include "dot11/dot11.h"
++#include "dot11/dot11_utils.h"
+ #include "mmdrv.h"
+ #include "mmlog.h"
+ #include "umac/ap/umac_ap.h"
+ #include "umac/core/umac_core.h"
++#include "umac/data/umac_data.h"
+ #include "umac/datapath/umac_datapath.h"
+ #include "umac/connection/umac_connection.h"
+ #include "umac/health_check/umac_health_check.h"
+@@ -42,6 +45,26 @@ void mmdrv_host_process_tx_status(struct mmpkt *mmpkt)
+         return;
+     }
+ 
++    /* mradio: rc stats count every attempt, so count each unicast data frame's final status */
++    const struct mmdrv_tx_metadata *tx_metadata = mmdrv_get_tx_metadata(mmpkt);
++    struct mmpktview *view = mmpkt_open(mmpkt);
++    const struct dot11_hdr *hdr = (const struct dot11_hdr *)mmpkt_get_data_start(view);
++    const uint16_t type_subtype = dot11_frame_control_get_ver_type_subtype(hdr->frame_control);
++    const bool is_payload =
++        type_subtype == DOT11_VER_TYPE_SUBTYPE(0, DATA, DATA) ||
++        type_subtype == DOT11_VER_TYPE_SUBTYPE(0, DATA, QOS_DATA);
++    const bool is_unicast = (hdr->addr1[0] & 0x01) == 0;
++    mmpkt_close(&view);
++    if (!tx_metadata->is_mgmt && is_payload && is_unicast)
++    {
++        struct mmwlan_stats_umac_data *stats = umac_data_get_stats(umacd);
++        stats->datapath_tx_data_frames++;
++        if (tx_metadata->status_flags & MMDRV_TX_STATUS_FLAGS_FAIL_MASK)
++        {
++            stats->datapath_tx_data_frames_failed++;
++        }
++    }
++
+     umac_datapath_handle_tx_status(umacd, mmpkt);
+ }
+ 

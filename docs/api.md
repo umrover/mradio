@@ -40,8 +40,8 @@ Base URL `http://<radio-ip>/api`
 | `local.links.<link>.mcs`             | int or null   | busiest MCS since the last poll, HaLow only                        |
 | `local.links.<link>.tx_bytes`        | int           | Ethernet frame bytes handed to the radio, tunnel frames included  |
 | `local.links.<link>.rx_bytes`        | int           | Ethernet frame bytes taken from the radio, tunnel frames included |
-| `local.links.<link>.tx_packets`      | int or null   | packets sent, HaLow counts each retry as another                   |
-| `local.links.<link>.tx_failed`       | int or null   | packets not acked after all retries, HaLow counts each unacked try |
+| `local.links.<link>.tx_packets`      | int or null   | packets sent, a retried one counts once, HaLow counts unicast data |
+| `local.links.<link>.tx_failed`       | int or null   | packets not acked after all retries                                |
 | `local.links.<link>.tx_pkt_loss_pct` | float or null | tx_failed over tx_packets as a percent, to 0.01, null if none sent |
 | `local.system.mcu_temp_c`            | int or null   | MCU die temperature in °C, null if the ADC failed to start         |
 | `local.system.heap_free`             | int           | bytes free in the FreeRTOS heap, which malloc and new share        |
