@@ -52,6 +52,9 @@ trimmed, uses lwIP and FreeRTOS from morselib
   - treats an AP-only interface as usable, since it is WHD's primary one
   - retries a lost join every second, where it backed off to 32 s
   - rejoins after a deauth, a disassoc or any other link loss, where only a beacon loss used to rejoin and the rest left the station down until the application reconnected
+  - zeroes the AP it rejoins by BSSID, so the join scans every channel
+    - only the security, SSID and BSSID were set, leaving channel, band and BSS type as stack garbage
+    - retries after the first round run on the timer task, whose garbage could fail every join the same way, so a station out of range for a while never rejoined until reboot
 - `cy_wcm.h` adds a full `chanspec` to the AP config, which overrides band and channel when nonzero
 - `wifi.cmake`
   - defines `CY_DISABLE_XMC7000_DATA_CACHE`, as the vendor default intends

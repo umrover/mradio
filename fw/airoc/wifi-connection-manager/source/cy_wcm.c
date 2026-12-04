@@ -3916,7 +3916,9 @@ static void handshake_error_callback(void *arg)
 
         if(!NULL_MAC(connected_ap_details.sta_mac.octet))
         {
+            /* mradio: zeroed so a channel of 0 scans for the AP, where stack garbage could fail every rejoin */
             whd_scan_result_t ap;
+            memset(&ap, 0, sizeof(ap));
             ap.security = connected_ap_details.security;
             ap.SSID.length = connected_ap_details.SSID.length;
             memcpy(ap.SSID.value, connected_ap_details.SSID.value, ap.SSID.length);
