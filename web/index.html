@@ -455,6 +455,12 @@
         ["local"],
         (field) => `local.system.${field}`,
       );
+      addStatusTable(
+        "Ring drops",
+        ["tx_ring_dropped", "rx_ring_dropped"],
+        ["low", "medium", "high"],
+        (field, priority) => `local.system.${field}.${priority}`,
+      );
 
       for (const form of configForms) {
         form.onsubmit = async (event) => {
