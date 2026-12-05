@@ -3,8 +3,7 @@
 #include <cstdint>
 
 #define MTU 1536 // ETH header + IP payload + VLAN + CRC
-// keeps a group within HaLow's 1530 bytes once the tunnel's slot type byte is added
-#define GROUP_MAX_BYTES 1529
+#define GROUP_MAX_BYTES 1529 // 1530 for wifi hallow minus added byte
 #define NUM_PACKET_PRIORITIES 3 // number of unique packet priorities
 
 namespace mrover {

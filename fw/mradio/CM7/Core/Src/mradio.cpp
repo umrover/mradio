@@ -11,7 +11,7 @@
 #include "cmsis_os2.h"
 #include "control.hpp"
 #include "eth.hpp"
-#include "eth_bridge.hpp"
+#include "EthBridge.hpp"
 #include "halow_bands.hpp"
 #include "halow_radio.hpp"
 #include "led.hpp"
@@ -105,8 +105,8 @@ PacketPriority to_packet_priority(config::Priority priority) {
 }
 
 void sync_port_rules(const std::vector<config::PortRule> &rules) {
-    static_assert(config::MAX_PORT_RULES == eth_bridge::MAX_PORT_RULES);
-    std::array<eth_bridge::PortRule, eth_bridge::MAX_PORT_RULES> shared_rules{};
+    static_assert(config::MAX_PORT_RULES == MAX_PORT_RULES);
+    std::array<PortRule, MAX_PORT_RULES> shared_rules{};
     const std::size_t count = std::min(rules.size(), shared_rules.size());
     for (std::size_t i = 0; i < count; ++i) {
         shared_rules[i] = {
@@ -115,7 +115,7 @@ void sync_port_rules(const std::vector<config::PortRule> &rules) {
             .port_end = rules[i].port_end,
         };
     }
-    eth_bridge::set_port_rules(shared_rules.data(), count);
+    set_port_rules(shared_rules.data(), count);
 }
 
 bool start_ping() {

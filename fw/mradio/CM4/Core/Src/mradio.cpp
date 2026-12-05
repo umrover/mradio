@@ -3,15 +3,16 @@
 #include "EthDriver.hpp"
 #include "RingBuffer.hpp"
 #include "PacketHandler.hpp"
-#include "eth_bridge.hpp"
+#include "EthBridge.hpp"
 #include <cstdint>
 #include <cstring>
 
 namespace mrover {
     PacketHandler packet_handler;
-    eth_bridge::PortRuleCache port_rules_cache;
+    PortRuleCache port_rules_cache;
 
     extern "C" {
+        // initialize ethernet driver
         void ethInit() {
             EthDriver::getInstance().init();
         }
@@ -23,14 +24,14 @@ namespace mrover {
                 return;
             }
 
-            const eth_bridge::ClassifiedFrame classified = port_rules_cache.classify(frame, len);
-
             // group udp packets by priority, non-udp packets are high by default
+            const ClassifiedFrame classified = port_rules_cache.classify(frame, len);
             if (classified.is_udp && sizeof(uint16_t) + len <= GROUP_MAX_BYTES) {
                 packet_handler.groupPacket(frame, len, classified.priority);
                 return;
             }
 
+            // push packet if it should not be grouped
             tx_ring(classified.priority).push(frame, len, SlotType::SINGLE_FRAME);
         }
 

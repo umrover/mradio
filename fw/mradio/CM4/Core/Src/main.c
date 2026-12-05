@@ -76,10 +76,10 @@ ETH_TxPacketConfig TxConfig;
 
 ETH_HandleTypeDef heth;
 
-/* Definitions for defaultTask */
-osThreadId_t defaultTaskHandle;
-const osThreadAttr_t defaultTask_attributes = {
-  .name = "defaultTask",
+/* Definitions for ethTask */
+osThreadId_t ethTaskHandle;
+const osThreadAttr_t ethTask_attributes = {
+  .name = "ethTask",
   .stack_size = 1024 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
@@ -91,7 +91,7 @@ const osThreadAttr_t defaultTask_attributes = {
 static void MX_GPIO_Init(void);
 static void MX_DMA_Init(void);
 static void MX_ETH_Init(void);
-void StartDefaultTask(void *argument);
+void startEthTask(void *argument);
 
 /* USER CODE BEGIN PFP */
 
@@ -170,8 +170,8 @@ int main(void)
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
-  /* creation of defaultTask */
-  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+  /* creation of ethTask */
+  ethTaskHandle = osThreadNew(startEthTask, NULL, &ethTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
     /* add threads, ... */
@@ -329,14 +329,14 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE END 4 */
 
-/* USER CODE BEGIN Header_StartDefaultTask */
+/* USER CODE BEGIN Header_startEthTask */
 /**
- * @brief  Function implementing the defaultTask thread.
- * @param  argument: Not used
- * @retval None
- */
-/* USER CODE END Header_StartDefaultTask */
-void StartDefaultTask(void *argument)
+  * @brief  Function implementing the ethTask thread.
+  * @param  argument: Not used
+  * @retval None
+  */
+/* USER CODE END Header_startEthTask */
+void startEthTask(void *argument)
 {
   /* USER CODE BEGIN 5 */
   ethInit();
