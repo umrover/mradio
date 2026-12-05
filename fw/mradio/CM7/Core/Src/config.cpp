@@ -17,6 +17,8 @@ namespace {
 using ArduinoJson::JsonObjectConst;
 using ArduinoJson::JsonVariantConst;
 using std::ranges::contains;
+template<typename T>
+using ApiResult = std::expected<T, ApiError>;
 
 // FCC limits
 constexpr std::int32_t TX_POWER_MIN_DBM = 0;
@@ -54,10 +56,14 @@ std::string field_path(std::string_view parent, std::string_view key) {
     return path;
 }
 
-std::optional<ApiError> read_int(JsonVariantConst value, std::string_view path, std::int32_t &out) { // TODO: Change fxn to return std::expected
+template<typename T>
+constexpr auto mover(T& dest) {
+    return [&](T source) { dest = std::move(source); };
+}
+
+ApiResult<std::int32_t> read_int(JsonVariantConst value, std::string_view path) { // TODO: Change fxn to return std::expected
     if (value.is<std::int32_t>()) {
-        out = value.as<std::int32_t>();
-        return std::nullopt;
+        return value.as<std::int32_t>();
     }
     if (value.is<std::int64_t>() || value.is<std::uint64_t>()) {
         return make_error(400, "out_of_range", path, "integer does not fit in 32 bits");
@@ -69,8 +75,7 @@ bool printable_ascii(std::string_view text) { // TODO: is this fxn really needed
     return std::all_of(text.begin(), text.end(), [](char c) { return c >= 0x20 && c <= 0x7e; });
 }
 
-std::optional<ApiError> read_string(JsonVariantConst value, std::string_view path,
-                                    std::string_view &out) {
+ApiResult<std::string_view> read_string(JsonVariantConst value, std::string_view path) {
     if (!value.is<std::string_view>()) {
         return make_error(400, "bad_type", path, "expected a string");
     }
@@ -78,69 +83,43 @@ std::optional<ApiError> read_string(JsonVariantConst value, std::string_view pat
     if (!printable_ascii(text)) {
         return make_error(400, "out_of_range", path, "string not printable ASCII");
     }
-    out = text;
-    return std::nullopt;
+    return text;
 }
 
-std::optional<ApiError> read_ipv4(JsonVariantConst value, std::string_view path,
-                                  std::uint32_t &out) {
-    std::string_view text;
-    if (auto error = read_string(value, path, text)) {
-        return error;
+ApiResult<std::uint32_t> read_ipv4(JsonVariantConst parent, std::string_view parent_path, std::string_view name) {
+    std::string_view path = field_path(parent_path, name);
+    auto text = read_string(parent[name], path);
+    if (!text) {
+        return std::unexpected(text.error());
     }
-    const auto address = parse_ipv4(text);
+    const auto address = parse_ipv4(*text);
     if (!address) {
         return make_error(400, "out_of_range", path, "expected a dotted IPv4 address");
     }
-    out = *address;
-    return std::nullopt;
+    return *address;
 }
 
-template <typename FieldReader>
-std::optional<ApiError> read_object(JsonVariantConst value, std::string_view path,
-                                    FieldReader &&read_field) {
-    if (!value.is<JsonObjectConst>()) {
-        return make_error(400, "bad_type", path, "expected an object");
-    }
-    for (const ArduinoJson::JsonPairConst member : value.as<JsonObjectConst>()) {
-        const std::string_view name{member.key().c_str(), member.key().size()};
-        // errors echo the key, and the serializer writes control characters raw
-        if (!printable_ascii(name)) {
-            return make_error(400, "unknown_field", path, "field name not printable ASCII");
-        }
-        if (auto error = read_field(name, member.value(), field_path(path, name))) {
-            return error;
-        }
-    }
-    return std::nullopt;
-}
-
-std::optional<ApiError> read_sub_band(JsonVariantConst value, std::string_view path, SubBand &out) { // TODO: Why not just store and read the SubBand as and int? will allow us to nuke this fxn and all of the conversions
-    std::string_view text;
-    if (auto error = read_string(value, path, text)) {
-        return error;
+ApiResult<SubBand> read_sub_band(JsonVariantConst value, std::string_view path) { // TODO: Why not just store and read the SubBand as and int? will allow us to nuke this fxn and all of the conversions
+    auto text = read_string(value, path);
+    if (!text) {
+        return std::unexpected(text.error());
     }
     for (const SubBand sub_band : {SubBand::low, SubBand::mid, SubBand::high}) {
-        if (text == sub_band_name(sub_band)) {
-            out = sub_band;
-            return std::nullopt;
+        if (*text == sub_band_name(sub_band)) {
+            return sub_band;
         }
     }
     return make_error(400, "out_of_range", path, "expected \"low\", \"mid\" or \"high\"");
 }
 
-ApiError unknown_field(std::string_view path) { return make_error(400, "unknown_field", path, ""); }
-
-std::optional<ApiError> read_tunnel_link(JsonVariantConst value, std::string_view path,
-                                         TunnelLink &out) {
-    std::string_view text;
-    if (auto error = read_string(value, path, text)) {
-        return error;
+ApiResult<TunnelLink> read_tunnel_link(JsonVariantConst value, std::string_view path) {
+    auto text = read_string(value, path);
+    if (!text) {
+        return std::unexpected(text.error());
     }
     for (const TunnelLink link : {TunnelLink::halow, TunnelLink::wifi}) {
-        if (text == tunnel_link_name(link)) {
-            out = link;
-            return std::nullopt;
+        if (*text == tunnel_link_name(link)) {
+            return link;
         }
     }
     return make_error(400, "out_of_range", path, "expected \"halow\" or \"wifi\"");
@@ -158,74 +137,56 @@ std::string_view priority_name(Priority priority) { // TDOO: this seems redundan
     std::unreachable();
 }
 
-std::optional<ApiError> read_priority(JsonVariantConst value, std::string_view path,
-                                      Priority &out) {
-    std::string_view text;
-    if (auto error = read_string(value, path, text)) {
-        return error;
+ApiResult<Priority> read_priority(JsonVariantConst parent, std::string_view parent_path, std::string_view name) {
+    std::string_view path = field_path(parent_path, name);
+    auto text = read_string(parent[name], path);
+    if (!text) {
+        return std::unexpected(text.error());
     }
     for (const Priority priority : {Priority::low, Priority::medium, Priority::high}) {
         if (text == priority_name(priority)) {
-            out = priority;
-            return std::nullopt;
+            return priority;
         }
     }
     return make_error(400, "out_of_range", path, "expected \"low\", \"medium\" or \"high\"");
 }
 
-std::optional<ApiError> read_port(JsonVariantConst value, std::string_view path,
-                                  std::uint16_t &out) {
-    std::int32_t port = 0;
-    if (auto error = read_int(value, path, port)) {
-        return error;
+ApiResult<std::uint16_t> read_port(JsonVariantConst parent, std::string_view parent_path, std::string_view name) {
+    // TODO: think about trying to remove this code duplication from all these functions
+    std::string_view path = field_path(parent_path, name);
+    auto port = read_int(parent[name], path);
+    if (!port) {
+        return std::unexpected(port.error());
     }
-    if (port < 1 || port > 65535) {
+    if (*port < 1 || *port > 65535) {
         return make_error(400, "out_of_range", path, "expected 1 to 65535");
     }
-    out = static_cast<std::uint16_t>(port);
-    return std::nullopt;
+    return static_cast<std::uint16_t>(*port);
 }
 
-std::optional<ApiError> read_port_rule(JsonVariantConst value, std::string_view path,
-                                       PortRule &rule) {
-    bool has_priority = false;
-    bool has_port_begin = false;
-    bool has_port_end = false;
-    const auto read_field = [&](std::string_view name, JsonVariantConst field,
-                                std::string_view field_path) -> std::optional<ApiError> {
-        if (name == "priority") {
-            has_priority = true;
-            return read_priority(field, field_path, rule.priority);
-        }
-        if (name == "port_begin") {
-            has_port_begin = true;
-            return read_port(field, field_path, rule.port_begin);
-        }
-        if (name == "port_end") {
-            has_port_end = true;
-            return read_port(field, field_path, rule.port_end);
-        }
-        return unknown_field(field_path);
-    };
-    if (auto error = read_object(value, path, read_field)) {
-        return error;
-    }
-    for (const auto &[present, name] : // TODO: NO SHOT this was the best way to do ts
-         {std::pair{has_priority, "priority"}, std::pair{has_port_begin, "port_begin"},
-          std::pair{has_port_end, "port_end"}}) {
-        if (!present) {
-            return make_error(400, "missing_field", field_path(path, name), "");
-        }
-    }
-    if (rule.port_end < rule.port_begin) {
+ApiResult<PortRule> read_port_rule(JsonVariantConst value, std::string_view path) {
+    auto priority = read_priority(value, path, "priority");
+    if (!priority) return std::unexpected(priority.error());
+
+    auto port_begin = read_port(value, path, "port_begin");
+    if (!port_begin) return std::unexpected(port_begin.error());
+
+    auto port_end = read_port(value, path, "port_end");
+    if (!port_end) return std::unexpected(port_end.error());
+
+    if (*port_end < *port_begin) {
         return make_error(400, "out_of_range", field_path(path, "port_end"), "below port_begin");
     }
-    return std::nullopt;
+
+    return PortRule{
+        .priority = *priority,
+        .port_begin = *port_begin,
+        .port_end = *port_end,
+    };
 }
 
 // a patch replaces the whole list
-std::optional<ApiError> read_port_rules(JsonVariantConst value, std::string_view path,
-                                        std::vector<PortRule> &out) { // TODO: why not just use the out vector in the fxn and not use a move
+ApiResult<std::vector<PortRule>> read_port_rules(JsonVariantConst value, std::string_view path) { // TODO: why not just use the out vector in the fxn and not use a move
     if (!value.is<ArduinoJson::JsonArrayConst>()) {
         return make_error(400, "bad_type", path, "expected an array");
     }
@@ -236,109 +197,95 @@ std::optional<ApiError> read_port_rules(JsonVariantConst value, std::string_view
     }
     std::vector<PortRule> rules(entries.size());
     for (std::size_t index = 0; index < rules.size(); ++index) {
-        if (auto error = read_port_rule(entries[index], field_path(path, std::to_string(index)),
-                                        rules[index])) {
-            return error;
-        }
+        auto rule = read_port_rule(entries[index], field_path(path, std::to_string(index)));
+        if (!rule) return std::unexpected(rule.error());
+        rules[index] = *rule;
     }
-    out = std::move(rules);
-    return std::nullopt;
+    return rules;
+}
+
+ApiResult<Net> read_net(JsonVariantConst value, std::string_view path) {
+    auto ip = read_ipv4(value, path, "ip");
+    if (!ip) return std::unexpected(ip.error());
+
+    auto mask = read_ipv4(value, path, "mask");
+    if (!mask) return std::unexpected(mask.error());
+
+    return Net{.ip = *ip, .mask = *mask};
+}
+
+ApiResult<Halow> read_halow(JsonVariantConst value, std::string_view path) {
+    // TODO: remove code duplication
+    auto sub_band = read_sub_band(value["sub_band"], field_path(path, "sub_band"));
+    if (!sub_band) return std::unexpected(sub_band.error());
+
+    auto bw = read_int(value["bw_mhz"], field_path(path, "bw_mhz"));
+    if (!bw) return std::unexpected(bw.error());
+
+    auto pwr = read_int(value["tx_power_dbm"], field_path(path, "tx_power_dbm"));
+    if (!pwr) return std::unexpected(pwr.error());
+
+    std::optional<std::int32_t> mcs;
+    if (!value["mcs"].isNull()) {
+        auto mcs_read = read_int(value["mcs"], field_path(path, "mcs"));
+        if (!mcs_read) return std::unexpected(mcs_read.error());
+    }
+
+    return Halow{.sub_band = *sub_band, .bw_mhz = *bw, .tx_power_dbm = *pwr, .mcs = mcs};
+}
+
+ApiResult<Wifi> read_wifi(JsonVariantConst value, std::string_view path) {
+    auto channel = read_int(value["channel"], field_path(path, "channel"));
+    if (!channel) return std::unexpected(channel.error());
+
+    auto bw = read_int(value["bw_mhz"], field_path(path, "bw_mhz"));
+    if (!bw) return std::unexpected(bw.error());
+
+    auto pwr = read_int(value["tx_power_dbm"], field_path(path, "tx_power_dbm"));
+    if (!pwr) return std::unexpected(pwr.error());
+
+    return Wifi{.channel = *channel, .bw_mhz = *bw, .tx_power_dbm = *pwr};
 }
 
 std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate) { // TODO: WTF is a patch
-    const auto read_net = [&](std::string_view name, JsonVariantConst value,
-                              std::string_view path) -> std::optional<ApiError> {
-        if (name == "ip") {
-            return read_ipv4(value, path, candidate.net.ip);
-        }
-        if (name == "mask") {
-            return read_ipv4(value, path, candidate.net.mask);
-        }
-        return unknown_field(path);
-    };
+    auto net = read_net(root["net"], "net");
+    if (!net) return net.error();
 
-    const auto read_halow = [&](std::string_view name, JsonVariantConst value,
-                                std::string_view path) -> std::optional<ApiError> {
-        if (name == "sub_band") {
-            return read_sub_band(value, path, candidate.halow.sub_band);
-        }
-        if (name == "bw_mhz") {
-            return read_int(value, path, candidate.halow.bw_mhz);
-        }
-        if (name == "tx_power_dbm") {
-            return read_int(value, path, candidate.halow.tx_power_dbm);
-        }
-        if (name == "mcs") {
-            if (value.isNull()) {
-                candidate.halow.mcs = std::nullopt;
-                return std::nullopt;
-            }
-            std::int32_t mcs = 0;
-            if (auto error = read_int(value, path, mcs)) {
-                return error;
-            }
-            candidate.halow.mcs = mcs;
-            return std::nullopt;
-        }
-        return unknown_field(path);
-    };
+    auto halow = read_halow(root["halow"], "halow");
+    if (!halow) return halow.error();
 
-    const auto wifi_reader = [](Wifi &wifi) {
-        return [&wifi](std::string_view name, JsonVariantConst value,
-                       std::string_view path) -> std::optional<ApiError> {
-            if (name == "channel") {
-                return read_int(value, path, wifi.channel);
-            }
-            if (name == "bw_mhz") {
-                return read_int(value, path, wifi.bw_mhz);
-            }
-            if (name == "tx_power_dbm") {
-                return read_int(value, path, wifi.tx_power_dbm);
-            }
-            return unknown_field(path);
-        };
-    };
+    auto wifi_2_4 = read_wifi(root["wifi_2_4"], "wifi_2_4");
+    if (!wifi_2_4) return wifi_2_4.error();
 
-    const auto read_root = [&](std::string_view name, JsonVariantConst value,
-                               std::string_view path) -> std::optional<ApiError> {
-        if (name == "role") {
-            std::string_view text;
-            if (auto error = read_string(value, path, text)) {
-                return error;
-            }
-            if (text == "base") {
-                candidate.role = Role::base;
-            }
-            else if (text == "rover") {
-                candidate.role = Role::rover;
-            }
-            else {
-                return make_error(400, "out_of_range", path, "expected \"base\" or \"rover\"");
-            }
-            return std::nullopt;
-        }
-        if (name == "net") { // TODO: "There has to be a better way then all of these ifs" -Neven
-            return read_object(value, path, read_net);
-        }
-        if (name == "halow") {
-            return read_object(value, path, read_halow);
-        }
-        if (name == "wifi_2_4") {
-            return read_object(value, path, wifi_reader(candidate.wifi_2_4));
-        }
-        if (name == "wifi_5") {
-            return read_object(value, path, wifi_reader(candidate.wifi_5));
-        }
-        if (name == "port_rules") {
-            return read_port_rules(value, path, candidate.port_rules);
-        }
-        if (name == "tunnel_link") {
-            return read_tunnel_link(value, path, candidate.tunnel_link);
-        }
-        return unknown_field(path);
-    };
+    auto wifi_5 = read_wifi(root["wifi_5"], "wifi_5");
+    if (!wifi_5) return wifi_5.error();
 
-    return read_object(root, "", read_root);
+    auto text = read_string(root["role"], "role");
+    if (!text) return text.error();
+
+    if (text == "base") {
+        candidate.role = Role::base;
+    }
+    else if (text == "rover") {
+        candidate.role = Role::rover;
+    }
+    else {
+        return make_error(400, "out_of_range", "", "expected \"base\" or \"rover\"").error();
+    }
+
+    auto port_rules = read_port_rules(root["port_rules"], "port_rules");
+    if (!port_rules) return port_rules.error();
+
+    auto tunnel_link = read_tunnel_link(root["tunnel_link"], "tunnel_link");
+    if (!tunnel_link) return tunnel_link.error();
+
+    candidate.net = *net;
+    candidate.halow = *halow;
+    candidate.wifi_2_4 = *wifi_2_4;
+    candidate.wifi_5 = *wifi_5;
+    candidate.tunnel_link = *tunnel_link;
+    candidate.port_rules = *port_rules;
+    return std::nullopt;
 }
 
 bool tx_power_in_range(std::int32_t dbm, std::int32_t max_dbm) { // TODO: this is lowkey just a less than explain yourself
@@ -349,33 +296,33 @@ std::string tx_power_range_reason(std::int32_t max_dbm) { // TODO: this makes a 
     return "expected " + std::to_string(TX_POWER_MIN_DBM) + " to " + std::to_string(max_dbm);
 }
 
-std::optional<ApiError> validate_net(const Net &net) { // TODO: Neven is going to crash out if he doesn't see modern C++, use std::expected
+std::optional<ApiError> validate_net(const Net &net) {
     const std::uint32_t host_bits = ~net.mask;
     const bool contiguous = (host_bits & (host_bits + 1)) == 0;
     const int prefix_length = std::popcount(net.mask);
     if (!contiguous || prefix_length < 8 || prefix_length > 30) {
-        return make_error(400, "out_of_range", "net.mask", "expected a contiguous /8 to /30 mask");
+        return make_error(400, "out_of_range", "net.mask", "expected a contiguous /8 to /30 mask").error();
     }
     const std::uint32_t first_octet = net.ip >> 24;
     const std::uint32_t host = net.ip & host_bits;
     if (first_octet == 0 || first_octet == 127 || first_octet >= 224 || host == 0 ||
         host == host_bits) {
-        return make_error(400, "out_of_range", "net.ip", "not a usable host address for the mask");
+        return make_error(400, "out_of_range", "net.ip", "not a usable host address for the mask").error();
     }
     return std::nullopt;
 }
 
 std::optional<ApiError> validate_halow(const Halow &halow, const Halow &previous) { // TODO: Why do we care about the previous Halow if we're validating the new one?
     if (halow.bw_mhz != previous.bw_mhz && !contains(std::array{1, 2, 4, 8}, halow.bw_mhz)) {
-        return make_error(400, "out_of_range", "halow.bw_mhz", "expected 1, 2, 4 or 8");
+        return make_error(400, "out_of_range", "halow.bw_mhz", "expected 1, 2, 4 or 8").error();
     }
     if (halow.tx_power_dbm != previous.tx_power_dbm &&
         !tx_power_in_range(halow.tx_power_dbm, TX_POWER_MAX_DBM)) {
         return make_error(400, "out_of_range", "halow.tx_power_dbm",
-                          tx_power_range_reason(TX_POWER_MAX_DBM));
+                          tx_power_range_reason(TX_POWER_MAX_DBM)).error();
     }
     if (halow.mcs != previous.mcs && halow.mcs && (*halow.mcs < 0 || *halow.mcs > 7)) { // TODO: nuke mcs
-        return make_error(400, "out_of_range", "halow.mcs", "expected 0 to 7 or null");
+        return make_error(400, "out_of_range", "halow.mcs", "expected 0 to 7 or null").error();
     }
     return std::nullopt;
 }
@@ -405,17 +352,17 @@ std::optional<ApiError> validate_wifi(std::string_view section, const Wifi &wifi
     if (wifi_retuned) { // TODO: WHY does its validity dependent on the previous config
         if (!channel_valid) { // TODO: Why are we passed channel valid? Are you telling me someone tells the validate fxn if a field is valid...
             return make_error(400, "out_of_range", field_path(section, "channel"),
-                              "not a US channel for the band");
+                              "not a US channel for the band").error();
         }
         if (!contains(std::array{20, 40, 80}, wifi.bw_mhz) || wifi.bw_mhz > max_bw_mhz) {
             return make_error(400, "out_of_range", field_path(section, "bw_mhz"),
-                              "width not available on the channel");
+                              "width not available on the channel").error();
         }
     }
     if ((wifi_retuned || wifi.tx_power_dbm != previous.tx_power_dbm) &&
         !tx_power_in_range(wifi.tx_power_dbm, max_tx_power_dbm)) {
         return make_error(400, "out_of_range", field_path(section, "tx_power_dbm"),
-                          tx_power_range_reason(max_tx_power_dbm));
+                          tx_power_range_reason(max_tx_power_dbm)).error();
     }
     return std::nullopt;
 }
@@ -433,10 +380,10 @@ std::optional<ApiError> read_valid_patch(std::string_view body, const Config &pr
     ArduinoJson::JsonDocument patch;
     const ArduinoJson::DeserializationError parse_error = deserializeJson(patch, body);
     if (parse_error == ArduinoJson::DeserializationError::NoMemory) {
-        return make_error(500, "internal", "", "out of memory");
+        return make_error(500, "internal", "", "out of memory").error();
     }
     if (parse_error || !patch.is<JsonObjectConst>()) {
-        return make_error(400, "bad_json", "", "body must be one JSON object");
+        return make_error(400, "bad_json", "", "body must be one JSON object").error();
     }
 
     candidate = previous;
@@ -527,12 +474,12 @@ std::string stored_json(const Config &config) {
 
 } // namespace
 
-ApiError make_error(int status, std::string_view code, std::string_view field,
-                    std::string_view reason) { // TODO: Necessity question?
-    return ApiError{.status = status,
-                    .code = std::string{code},
-                    .field = std::string{field},
-                    .reason = std::string{reason}};
+std::unexpected<ApiError> make_error(int status, std::string_view code,
+                                     std::string_view field, std::string_view reason) { // TODO: Necessity question?
+    return std::unexpected(ApiError{.status = status,
+                           .code = std::string{code},
+                           .field = std::string{field},
+                           .reason = std::string{reason}});
 }
 
 void init() {
@@ -567,11 +514,11 @@ std::optional<ApiError> plan_patch(std::string_view body, Change &change) {
                               int{retuned(change.config.wifi_2_4, previous.wifi_2_4)} +
                               int{retuned(change.config.wifi_5, previous.wifi_5)};
     if (retuned_count > 1) {
-        return make_error(400, "multiple_links_changed", "", "retune one link at a time");
+        return make_error(400, "multiple_links_changed", "", "retune one link at a time").error();
     }
     find_shared_changes(change, previous);
     if (change.retuned_link && !other_link_up(*change.retuned_link)) {
-        return make_error(409, "other_link_down", change.retuned_field, "no other link is up");
+        return make_error(409, "other_link_down", change.retuned_field, "no other link is up").error();
     }
     return std::nullopt;
 }

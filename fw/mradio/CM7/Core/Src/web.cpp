@@ -126,7 +126,7 @@ std::unique_ptr<char[]> make_response(int status, BodyWriter &&write_body) {
     if (json.overflowed()) {
         status = 500;
         json.clear();
-        write_error(json, config::make_error(500, "internal", "", "out of memory"));
+        write_error(json, config::make_error(500, "internal", "", "out of memory").error());
     }
     const std::size_t body_size = measureJson(json);
 
@@ -311,7 +311,7 @@ void start_post(std::vector<PostSlot>::iterator slot) {
         return;
     }
     if (!control::submit_patch(slot->body, slot->tag, on_patch_done)) {
-        respond(slot, error_response(config::make_error(503, "busy", "", "a change is in progress")));
+        respond(slot, error_response(config::make_error(503, "busy", "", "a change is in progress").error()));
     }
 }
 
@@ -390,7 +390,7 @@ int fs_open_custom(struct fs_file *file, const char *name) {
     }
     if (path == "/404.html") {
         return open_response(
-            file, error_response(mrover::config::make_error(404, "not_found", "", "no such path")));
+            file, error_response(mrover::config::make_error(404, "not_found", "", "no such path").error()));
     }
     return 0;
 }
@@ -408,7 +408,7 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
     const std::string_view path{uri};
     const bool reboot = path == "/api/reboot";
     if (!reboot && path != "/api/config") {
-        return reject_post(mrover::config::make_error(404, "not_found", "", "no such path"),
+        return reject_post(mrover::config::make_error(404, "not_found", "", "no such path").error(),
                            response_uri, response_uri_len);
     }
     // a cross-site form can only send text/plain or form types, and a JSON fetch from another
@@ -416,19 +416,19 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
     if (lwip_strnistr(http_request, "content-type: application/json", http_request_len) ==
         nullptr) {
         return reject_post(mrover::config::make_error(415, "unsupported_media_type", "",
-                                                      "expected Content-Type: application/json"),
+                                                      "expected Content-Type: application/json").error(),
                            response_uri, response_uri_len);
     }
     if (content_len < 0 || static_cast<std::size_t>(content_len) > MAX_POST_BODY_BYTES) {
         return reject_post(mrover::config::make_error(413, "too_large", "",
                                                       "body larger than " +
                                                           std::to_string(MAX_POST_BODY_BYTES) +
-                                                          " bytes"),
+                                                          " bytes").error(),
                            response_uri, response_uri_len);
     }
     if (post_slots.size() >= MAX_POSTS_IN_FLIGHT) {
         return reject_post(
-            mrover::config::make_error(503, "busy", "", "too many requests in flight"),
+            mrover::config::make_error(503, "busy", "", "too many requests in flight").error(),
             response_uri, response_uri_len);
     }
     post_slots.push_back(PostSlot{.connection = connection,

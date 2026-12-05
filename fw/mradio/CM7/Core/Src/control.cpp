@@ -157,7 +157,7 @@ std::optional<config::ApiError> sync_peer(const config::Change &change) {
         if (osSemaphoreAcquire(ack_ready, PEER_RETRY_MS) == osOK) {
             if (ack_rejection) {
                 return config::make_error(502, "peer_unreachable", field,
-                                          "peer rejected the change: " + *ack_rejection);
+                                          "peer rejected the change: " + *ack_rejection).error();
             }
             return std::nullopt;
         }
@@ -166,12 +166,12 @@ std::optional<config::ApiError> sync_peer(const config::Change &change) {
         !ack_rejection) {
         return std::nullopt;
     }
-    return config::make_error(502, "peer_unreachable", field, "no reply from the peer");
+    return config::make_error(502, "peer_unreachable", field, "no reply from the peer").error();
 }
 
 std::optional<config::ApiError> save(config::Change change) {
     if (!config::commit(std::move(change))) {
-        return config::make_error(500, "internal", "", "config not saved to flash");
+        return config::make_error(500, "internal", "", "config not saved to flash").error();
     }
     return std::nullopt;
 }
