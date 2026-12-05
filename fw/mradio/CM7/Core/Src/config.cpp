@@ -36,14 +36,14 @@ const Config DEFAULT_CONFIG{
     .halow = {.sub_band = static_cast<SubBand>(HALOW_SUB_BAND_INDEX),
               .bw_mhz = HALOW_BW_MHZ,
               .tx_power_dbm = HALOW_TX_POWER_DBM != 0 ? HALOW_TX_POWER_DBM : TX_POWER_MAX_DBM,
-              .mcs = std::nullopt},
+              .mcs = std::nullopt}, // TODO: Should chop this from the config if the module is choosing it
     .wifi_2_4 = {.channel = 6, .bw_mhz = 20, .tx_power_dbm = 20},
     .wifi_5 = {.channel = 149, .bw_mhz = 80, .tx_power_dbm = 20},
 };
 // only the control task writes these, and it reads them without the lock
 Config current_config = DEFAULT_CONFIG;
 osMutexId_t current_mutex = nullptr;
-Role booted_role = FACTORY_ROLE;
+Role booted_role = FACTORY_ROLE; // TODO: Why not just use the default config for this. It is never read
 
 std::string field_path(std::string_view parent, std::string_view key) {
     std::string path{parent};
@@ -54,7 +54,7 @@ std::string field_path(std::string_view parent, std::string_view key) {
     return path;
 }
 
-std::optional<ApiError> read_int(JsonVariantConst value, std::string_view path, std::int32_t &out) {
+std::optional<ApiError> read_int(JsonVariantConst value, std::string_view path, std::int32_t &out) { // TODO: Change fxn to return std::expected
     if (value.is<std::int32_t>()) {
         out = value.as<std::int32_t>();
         return std::nullopt;
@@ -65,7 +65,7 @@ std::optional<ApiError> read_int(JsonVariantConst value, std::string_view path, 
     return make_error(400, "bad_type", path, "expected an integer");
 }
 
-bool printable_ascii(std::string_view text) {
+bool printable_ascii(std::string_view text) { // TODO: is this fxn really needed
     return std::all_of(text.begin(), text.end(), [](char c) { return c >= 0x20 && c <= 0x7e; });
 }
 
@@ -115,7 +115,7 @@ std::optional<ApiError> read_object(JsonVariantConst value, std::string_view pat
     return std::nullopt;
 }
 
-std::optional<ApiError> read_sub_band(JsonVariantConst value, std::string_view path, SubBand &out) {
+std::optional<ApiError> read_sub_band(JsonVariantConst value, std::string_view path, SubBand &out) { // TODO: Why not just store and read the SubBand as and int? will allow us to nuke this fxn and all of the conversions
     std::string_view text;
     if (auto error = read_string(value, path, text)) {
         return error;
@@ -146,7 +146,7 @@ std::optional<ApiError> read_tunnel_link(JsonVariantConst value, std::string_vie
     return make_error(400, "out_of_range", path, "expected \"halow\" or \"wifi\"");
 }
 
-std::string_view priority_name(Priority priority) {
+std::string_view priority_name(Priority priority) { // TDOO: this seems redundant with the previous sub_band_name stuff - just store ints on disk and convert to enums
     switch (priority) {
     case Priority::low:
         return "low";
@@ -210,7 +210,7 @@ std::optional<ApiError> read_port_rule(JsonVariantConst value, std::string_view 
     if (auto error = read_object(value, path, read_field)) {
         return error;
     }
-    for (const auto &[present, name] :
+    for (const auto &[present, name] : // TODO: NO SHOT this was the best way to do ts
          {std::pair{has_priority, "priority"}, std::pair{has_port_begin, "port_begin"},
           std::pair{has_port_end, "port_end"}}) {
         if (!present) {
@@ -225,7 +225,7 @@ std::optional<ApiError> read_port_rule(JsonVariantConst value, std::string_view 
 
 // a patch replaces the whole list
 std::optional<ApiError> read_port_rules(JsonVariantConst value, std::string_view path,
-                                        std::vector<PortRule> &out) {
+                                        std::vector<PortRule> &out) { // TODO: why not just use the out vector in the fxn and not use a move
     if (!value.is<ArduinoJson::JsonArrayConst>()) {
         return make_error(400, "bad_type", path, "expected an array");
     }
@@ -245,7 +245,7 @@ std::optional<ApiError> read_port_rules(JsonVariantConst value, std::string_view
     return std::nullopt;
 }
 
-std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate) {
+std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate) { // TODO: WTF is a patch
     const auto read_net = [&](std::string_view name, JsonVariantConst value,
                               std::string_view path) -> std::optional<ApiError> {
         if (name == "ip") {
@@ -317,7 +317,7 @@ std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate) {
             }
             return std::nullopt;
         }
-        if (name == "net") {
+        if (name == "net") { // TODO: "There has to be a better way then all of these ifs" -Neven
             return read_object(value, path, read_net);
         }
         if (name == "halow") {
@@ -341,19 +341,19 @@ std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate) {
     return read_object(root, "", read_root);
 }
 
-bool contains(std::initializer_list<std::int32_t> values, std::int32_t value) {
+bool contains(std::initializer_list<std::int32_t> values, std::int32_t value) { // TODO: why are we doing initializer lists? Also std::contains is legiterally in the standard library
     return std::find(values.begin(), values.end(), value) != values.end();
 }
 
-bool tx_power_in_range(std::int32_t dbm, std::int32_t max_dbm) {
+bool tx_power_in_range(std::int32_t dbm, std::int32_t max_dbm) { // TODO: this is lowkey just a less than explain yourself
     return dbm >= TX_POWER_MIN_DBM && dbm <= max_dbm;
 }
 
-std::string tx_power_range_reason(std::int32_t max_dbm) {
+std::string tx_power_range_reason(std::int32_t max_dbm) { // TODO: this makes a string
     return "expected " + std::to_string(TX_POWER_MIN_DBM) + " to " + std::to_string(max_dbm);
 }
 
-std::optional<ApiError> validate_net(const Net &net) {
+std::optional<ApiError> validate_net(const Net &net) { // TODO: Neven is going to crash out if he doesn't see modern C++, use std::expected
     const std::uint32_t host_bits = ~net.mask;
     const bool contiguous = (host_bits & (host_bits + 1)) == 0;
     const int prefix_length = std::popcount(net.mask);
@@ -369,7 +369,7 @@ std::optional<ApiError> validate_net(const Net &net) {
     return std::nullopt;
 }
 
-std::optional<ApiError> validate_halow(const Halow &halow, const Halow &previous) {
+std::optional<ApiError> validate_halow(const Halow &halow, const Halow &previous) { // TODO: Why do we care about the previous Halow if we're validating the new one?
     if (halow.bw_mhz != previous.bw_mhz && !contains({1, 2, 4, 8}, halow.bw_mhz)) {
         return make_error(400, "out_of_range", "halow.bw_mhz", "expected 1, 2, 4 or 8");
     }
@@ -378,12 +378,13 @@ std::optional<ApiError> validate_halow(const Halow &halow, const Halow &previous
         return make_error(400, "out_of_range", "halow.tx_power_dbm",
                           tx_power_range_reason(TX_POWER_MAX_DBM));
     }
-    if (halow.mcs != previous.mcs && halow.mcs && (*halow.mcs < 0 || *halow.mcs > 7)) {
+    if (halow.mcs != previous.mcs && halow.mcs && (*halow.mcs < 0 || *halow.mcs > 7)) { // TODO: nuke mcs
         return make_error(400, "out_of_range", "halow.mcs", "expected 0 to 7 or null");
     }
     return std::nullopt;
 }
 
+// TODO: Can template, also why not just make an operator== and check that prev != new
 bool retuned(const Halow &halow, const Halow &previous) {
     return halow.sub_band != previous.sub_band || halow.bw_mhz != previous.bw_mhz;
 }
@@ -405,8 +406,8 @@ std::optional<ApiError> validate_wifi(std::string_view section, const Wifi &wifi
                                       const Wifi &previous, bool channel_valid,
                                       std::int32_t max_bw_mhz, std::int32_t max_tx_power_dbm) {
     const bool wifi_retuned = retuned(wifi, previous);
-    if (wifi_retuned) {
-        if (!channel_valid) {
+    if (wifi_retuned) { // TODO: WHY does its validity dependent on the previous config
+        if (!channel_valid) { // TODO: Why are we passed channel valid? Are you telling me someone tells the validate fxn if a field is valid...
             return make_error(400, "out_of_range", field_path(section, "channel"),
                               "not a US channel for the band");
         }
@@ -457,7 +458,7 @@ std::optional<ApiError> read_valid_patch(std::string_view body, const Config &pr
     if (auto error = validate_halow(candidate.halow, previous.halow)) {
         return error;
     }
-    // every 2.4 GHz channel from 1 to 11 has a 40 MHz partner on one side
+    // every 2.4 GHz channel from 1 to 11 has a 40 MHz partner on one side // TODO: What dat mean this comment makes 0% sense
     const Wifi &wifi_2_4 = candidate.wifi_2_4;
     if (auto error =
             validate_wifi("wifi_2_4", wifi_2_4, previous.wifi_2_4,
@@ -467,12 +468,12 @@ std::optional<ApiError> read_valid_patch(std::string_view body, const Config &pr
     const Wifi &wifi_5 = candidate.wifi_5;
     const bool channel_5_valid =
         contains({36,  40,  44,  48,  52,  56,  60,  64,  100, 104, 108, 112, 116,
-                  120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165},
+                  120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165}, // TODO: This does not bode well for your 482 handgrading score...
                  wifi_5.channel);
     const std::int32_t max_tx_power_5_dbm =
-        wifi_5.channel <= LAST_UNII_2_CHANNEL ? UNII_1_2_TX_POWER_MAX_DBM : TX_POWER_MAX_DBM;
+        wifi_5.channel <= LAST_UNII_2_CHANNEL ? UNII_1_2_TX_POWER_MAX_DBM : TX_POWER_MAX_DBM; // TODO: Double check this and verify
     // 165 is the only US channel with no 40 or 80 MHz partner
-    const std::int32_t max_bw_5_mhz = wifi_5.channel == 165 ? 20 : 80;
+    const std::int32_t max_bw_5_mhz = wifi_5.channel == 165 ? 20 : 80; // TODO: Confusing name, also we probably never want to use 165
     if (auto error = validate_wifi("wifi_5", wifi_5, previous.wifi_5, channel_5_valid, max_bw_5_mhz,
                                    max_tx_power_5_dbm)) {
         return error;
@@ -485,7 +486,7 @@ void make_current(Config candidate) {
     current_config = std::move(candidate);
 }
 
-void find_shared_changes(Change &change, const Config &previous) {
+void find_shared_changes(Change &change, const Config &previous) { // TODO: Why do we care to check if things changed? ALSO pls pls pls change the name "tuning"
     const Config &candidate = change.config;
     change.tunnel_link_changed = candidate.tunnel_link != previous.tunnel_link;
     if (retuned(candidate.halow, previous.halow)) {
@@ -530,7 +531,7 @@ std::string stored_json(const Config &config) {
 } // namespace
 
 ApiError make_error(int status, std::string_view code, std::string_view field,
-                    std::string_view reason) {
+                    std::string_view reason) { // TODO: Necessity question?
     return ApiError{.status = status,
                     .code = std::string{code},
                     .field = std::string{field},
@@ -657,7 +658,7 @@ std::string format_ipv4(std::uint32_t address) {
     return text;
 }
 
-std::string_view role_name(Role role) { return role == Role::base ? "base" : "rover"; }
+std::string_view role_name(Role role) { return role == Role::base ? "base" : "rover"; } // TODO: lowkey could chop like all of these enum to string things, use a radio button instead
 
 std::string_view sub_band_name(SubBand sub_band) {
     switch (sub_band) {

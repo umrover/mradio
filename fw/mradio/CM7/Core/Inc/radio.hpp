@@ -24,7 +24,7 @@ public:
     Radio &operator=(const Radio &) = delete;
 
     struct Signal {
-        std::optional<int32_t> rssi_dbm;
+        std::optional<int32_t> rssi_dbm; // TODO: Redundant with link_status?
         std::optional<int32_t> noise_dbm;
     };
 

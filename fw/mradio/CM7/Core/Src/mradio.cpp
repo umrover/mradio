@@ -118,20 +118,6 @@ void sync_port_rules(const std::vector<config::PortRule> &rules) {
     set_port_rules(shared_rules.data(), count);
 }
 
-bool start_ping() {
-    mmping_args args = MMPING_ARGS_DEFAULT;
-    std::strncpy(args.ping_src, halow_local_ip(), sizeof args.ping_src - 1);
-    std::strncpy(args.ping_target, halow_peer_ip(), sizeof args.ping_target - 1);
-    args.ping_interval_ms = PING_INTERVAL_MS;
-    if (mmping_start(&args) == 0) {
-        std::printf("halow: ping start failed\n");
-        return false;
-    }
-    std::printf("halow: %s %s pinging %s every %lu ms\n", role_name(), halow_local_ip(),
-                halow_peer_ip(), static_cast<unsigned long>(PING_INTERVAL_MS));
-    return true;
-}
-
 void halow_monitor_task(void *) {
     uint32_t replies_seen = 0;
     uint32_t pings_seen = 0;
@@ -257,9 +243,6 @@ bool init_halow() {
         .tuning = halow_tuning(settings),
     };
     if (!radio.init(halow_config)) {
-        return false;
-    }
-    if (!start_ping()) {
         return false;
     }
     if (osThreadNew(halow_monitor_task, nullptr, &HALOW_MONITOR_ATTRIBUTES) == nullptr) {
