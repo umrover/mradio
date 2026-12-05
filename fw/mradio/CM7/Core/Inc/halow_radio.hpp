@@ -15,7 +15,7 @@
 
 namespace mrover {
 
-class HalowRadio final : public Radio {
+class HalowRadio final : public Radio { // TODO: Anything that's common should be declared in super class
 public:
     struct Tuning { // TODO: make more consistent with wifi_radio
         SubBand sub_band = SubBand::mid;
