@@ -30,8 +30,8 @@ private:
 
 struct Snapshot {
     bool active = false; // the radio runs and is trying to link
-    bool up = false;
-    std::uint32_t changed_ms = 0;
+    bool up = false; // TODO: why separate from active
+    std::uint32_t changed_ms = 0; // TODO: We probably don't need this lowk
     std::optional<std::uint32_t> rtt_ms;
     std::uint32_t heartbeats_sent = 0;
     std::uint32_t heartbeats_acked = 0;

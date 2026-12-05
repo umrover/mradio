@@ -24,7 +24,7 @@ void Radio::finish_init() { m_state = State::on; }
 
 bool Radio::is_on() const { return m_state == State::on; }
 
-bool Radio::is_ap() const { return m_role == Role::ap; }
+bool Radio::is_ap() const { return m_role == Role::ap; } // TODO: Redundant? Shouldn't like both be aps on whichever radio is ap?
 
 void Radio::set_peer_up(bool up) { m_peer_up = up; }
 

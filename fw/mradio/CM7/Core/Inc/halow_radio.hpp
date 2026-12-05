@@ -17,9 +17,9 @@ namespace mrover {
 
 class HalowRadio final : public Radio {
 public:
-    struct Tuning {
+    struct Tuning { // TODO: make more consistent with wifi_radio
         SubBand sub_band = SubBand::mid;
-        halow::Bandwidth bandwidth = halow::Bandwidth::mhz8;
+        halow::Bandwidth bandwidth = halow::Bandwidth::mhz8; // TODO: why is this an enum for halow but an int for wifi?
         uint16_t max_tx_power_dbm = 0;
         std::optional<uint8_t> mcs;
     };
@@ -35,6 +35,7 @@ public:
     // station only, drops the association and scans for the AP again
     [[nodiscard]] bool rejoin();
 
+    // TODO: No way to set tx power for halow?
     SubBand sub_band() const;
     halow::Bandwidth bandwidth() const;
     link_status::TxStats sample_tx_stats();

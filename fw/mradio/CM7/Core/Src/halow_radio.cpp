@@ -39,7 +39,7 @@ mmwlan_mcs to_mmwlan_mcs(std::optional<uint8_t> mcs) {
 
 } // namespace
 
-bool HalowRadio::init(const Config &config) {
+bool HalowRadio::init(const Config &config) { // TODO: Why not just have a config as the member variable (m_config)?
     const BaseConfig &base = config.base;
     if (!begin_init(base.role)) {
         return false;
@@ -52,7 +52,7 @@ bool HalowRadio::init(const Config &config) {
     if (is_ap()) {
         mmwlan_ap_args ap_args = MMWLAN_AP_ARGS_INIT;
         credentials_fit = fill_credentials(ap_args, base);
-        ap_args.sta_status_cb = on_station_change;
+        ap_args.sta_status_cb = on_station_change; // TODO: This runs when a client associates or disassociates. No need to ping (mmwlan_ap_get_sta_status() if you don't want it to be event driven)
         ap_args.sta_status_cb_arg = this;
         m_link_args.emplace<mmwlan_ap_args>(ap_args);
     }
@@ -128,7 +128,7 @@ bool HalowRadio::rejoin() {
     }
     const MutexLock lock{m_mutex};
     set_peer_up(false);
-    // leaves the chip booted, so unlike a restart it never waits on a scan the chip may not end
+    // leaves the chip booted, so unlike a restart it never waits on a scan the chip may not end // TODO: make comments more understandable
     return succeeded(mmwlan_sta_disable(), "sta disable") &&
            succeeded(mmwlan_sta_enable(sta_args, nullptr), "sta enable");
 }
@@ -155,6 +155,7 @@ SubBand HalowRadio::sub_band() const { return m_sub_band; }
 
 halow::Bandwidth HalowRadio::bandwidth() const { return m_bandwidth; }
 
+// TODO: consider consolidating where stats are sampled
 link_status::TxStats HalowRadio::sample_tx_stats() {
     link_status::TxStats tx{.mcs = std::nullopt,
                             .packets = std::nullopt,
@@ -219,7 +220,7 @@ bool HalowRadio::start() {
     return true;
 }
 
-void HalowRadio::on_station_change(const mmwlan_ap_sta_status *status, void *arg) {
+void HalowRadio::on_station_change(const mmwlan_ap_sta_status *status, void *arg) { // TODO: The station can tell when the peer is connected so why are we pinging??? MM has ap sta_status callback
     const bool authorized = status->state == MMWLAN_AP_STA_AUTHORIZED;
     std::printf("halow: station aid %u %s\n", static_cast<unsigned>(status->aid),
                 authorized ? "authorized" : "not authorized");

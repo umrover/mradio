@@ -17,7 +17,7 @@ class WifiRadio final : public Radio {
 public:
     enum class Band : uint8_t { ghz2_4, ghz5 };
 
-    struct Tuning {
+    struct Tuning { // TODO: make more consistent with halow_radio
         uint8_t channel = 36;
         uint8_t bw_mhz = 20;
     };
@@ -55,10 +55,10 @@ private:
 
     // keeps the monitor's WCM calls out while restart_ap tears WCM down
     osMutexId_t m_wcm_mutex = nullptr;
-    Band m_band = Band::ghz5;
+    Band m_band = Band::ghz5; // TODO: Make 2.4 real
     std::atomic<uint8_t> m_channel = 36;
     std::atomic<uint8_t> m_bw_mhz = 20;
-    uint8_t m_tx_power_dbm = 20;
+    uint8_t m_tx_power_dbm = 20; // TODO: Is the config doing anything if you just declare it again here?
     std::string_view m_local_ip;
     cy_wcm_ip_setting_t m_ip_settings{};
     cy_wcm_connect_params_t m_connect_params{};
