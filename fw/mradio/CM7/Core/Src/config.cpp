@@ -4,7 +4,6 @@
 #include <bit>
 #include <charconv>
 #include <cstdio>
-#include <initializer_list>
 #include <utility>
 
 #include "cmsis_os2.h"
@@ -17,6 +16,7 @@ namespace {
 
 using ArduinoJson::JsonObjectConst;
 using ArduinoJson::JsonVariantConst;
+using std::ranges::contains;
 
 // FCC limits
 constexpr std::int32_t TX_POWER_MIN_DBM = 0;
@@ -341,10 +341,6 @@ std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate) { /
     return read_object(root, "", read_root);
 }
 
-bool contains(std::initializer_list<std::int32_t> values, std::int32_t value) { // TODO: why are we doing initializer lists? Also std::contains is legiterally in the standard library
-    return std::find(values.begin(), values.end(), value) != values.end();
-}
-
 bool tx_power_in_range(std::int32_t dbm, std::int32_t max_dbm) { // TODO: this is lowkey just a less than explain yourself
     return dbm >= TX_POWER_MIN_DBM && dbm <= max_dbm;
 }
@@ -370,7 +366,7 @@ std::optional<ApiError> validate_net(const Net &net) { // TODO: Neven is going t
 }
 
 std::optional<ApiError> validate_halow(const Halow &halow, const Halow &previous) { // TODO: Why do we care about the previous Halow if we're validating the new one?
-    if (halow.bw_mhz != previous.bw_mhz && !contains({1, 2, 4, 8}, halow.bw_mhz)) {
+    if (halow.bw_mhz != previous.bw_mhz && !contains(std::array{1, 2, 4, 8}, halow.bw_mhz)) {
         return make_error(400, "out_of_range", "halow.bw_mhz", "expected 1, 2, 4 or 8");
     }
     if (halow.tx_power_dbm != previous.tx_power_dbm &&
@@ -411,7 +407,7 @@ std::optional<ApiError> validate_wifi(std::string_view section, const Wifi &wifi
             return make_error(400, "out_of_range", field_path(section, "channel"),
                               "not a US channel for the band");
         }
-        if (!contains({20, 40, 80}, wifi.bw_mhz) || wifi.bw_mhz > max_bw_mhz) {
+        if (!contains(std::array{20, 40, 80}, wifi.bw_mhz) || wifi.bw_mhz > max_bw_mhz) {
             return make_error(400, "out_of_range", field_path(section, "bw_mhz"),
                               "width not available on the channel");
         }
@@ -467,8 +463,9 @@ std::optional<ApiError> read_valid_patch(std::string_view body, const Config &pr
     }
     const Wifi &wifi_5 = candidate.wifi_5;
     const bool channel_5_valid =
-        contains({36,  40,  44,  48,  52,  56,  60,  64,  100, 104, 108, 112, 116,
-                  120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165}, // TODO: This does not bode well for your 482 handgrading score...
+        contains(std::array{36,  40,  44,  48,  52,  56,  60,  64,  100, 104, 108, 112,
+                            116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161,
+                            165}, // TODO: This does not bode well for your 482 handgrading score...
                  wifi_5.channel);
     const std::int32_t max_tx_power_5_dbm =
         wifi_5.channel <= LAST_UNII_2_CHANNEL ? UNII_1_2_TX_POWER_MAX_DBM : TX_POWER_MAX_DBM; // TODO: Double check this and verify
