@@ -60,11 +60,6 @@ std::string field_path(std::string_view parent, std::string_view key) {
     return path;
 }
 
-template<typename T>
-constexpr auto mover(T& dest) {
-    return [&](T source) { dest = std::move(source); };
-}
-
 ApiResult<std::int32_t> read_int(JsonVariantConst value, std::string_view path) { // TODO: Change fxn to return std::expected
     if (value.is<std::int32_t>()) {
         return value.as<std::int32_t>();
