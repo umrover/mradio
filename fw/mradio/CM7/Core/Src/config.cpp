@@ -185,6 +185,21 @@ std::optional<ApiError> read_tunnel_link(JsonVariantConst value, std::string_vie
     return make_error(400, "out_of_range", path, "expected \"halow\" or \"wifi\"");
 }
 
+std::optional<ApiError> read_wifi_band(JsonVariantConst value, std::string_view path,
+                                       WifiBand &out) {
+    std::string_view text;
+    if (auto error = read_string(value, path, text)) {
+        return error;
+    }
+    for (const WifiBand band : {WifiBand::ghz2_4, WifiBand::ghz5}) {
+        if (text == wifi_band_name(band)) {
+            out = band;
+            return std::nullopt;
+        }
+    }
+    return make_error(400, "out_of_range", path, "expected \"2.4\" or \"5\"");
+}
+
 std::string_view
 priority_name(Priority priority) { // TDOO: this seems redundant with the previous sub_band_name
                                    // stuff - just store ints on disk and convert to enums
@@ -381,6 +396,9 @@ std::optional<ApiError> read_patch(JsonVariantConst root,
         if (name == "tunnel_link") {
             return read_tunnel_link(value, path, candidate.tunnel_link);
         }
+        if (name == "wifi_band") {
+            return read_wifi_band(value, path, candidate.wifi_band);
+        }
         return unknown_field(path);
     };
 
@@ -507,6 +525,7 @@ void find_shared_changes(
     // we disallow shared changes under certain conditions, for example only one link is up -kevin
     const Config &candidate = change.config;
     change.tunnel_link_changed = candidate.tunnel_link != previous.tunnel_link;
+    change.wifi_band_changed = candidate.wifi_band != previous.wifi_band;
     if (retuned(candidate.halow, previous.halow)) {
         change.retuned_link = Link::halow;
         change.retuned_field = retuned_field(candidate.halow, previous.halow);
@@ -586,13 +605,17 @@ std::optional<ApiError> plan_patch(std::string_view body, Change &change) {
     }
     const int retuned_count = int{retuned(change.config.halow, previous.halow)} +
                               int{retuned(change.config.wifi_2_4, previous.wifi_2_4)} +
-                              int{retuned(change.config.wifi_5, previous.wifi_5)};
+                              int{retuned(change.config.wifi_5, previous.wifi_5)} +
+                              int{change.config.wifi_band != previous.wifi_band};
     if (retuned_count > 1) {
         return make_error(400, "multiple_links_changed", "", "retune one link at a time");
     }
     find_shared_changes(change, previous);
     if (change.retuned_link && !other_link_up(*change.retuned_link)) {
         return make_error(409, "other_link_down", change.retuned_field, "no other link is up");
+    }
+    if (change.wifi_band_changed && !other_link_up(wifi_link(previous.wifi_band))) {
+        return make_error(409, "other_link_down", "wifi_band", "no other link is up");
     }
     return std::nullopt;
 }
@@ -613,6 +636,9 @@ std::string peer_patch(const Change &change) {
     if (change.tunnel_link_changed) {
         document["tunnel_link"] = tunnel_link_name(change.config.tunnel_link);
     }
+    if (change.wifi_band_changed) {
+        document["wifi_band"] = wifi_band_name(change.config.wifi_band);
+    }
     std::string json;
     serializeJson(document, json);
     return json;
@@ -625,6 +651,7 @@ std::string shared_patch() {
         write_tuning(document, config, link);
     }
     document["tunnel_link"] = tunnel_link_name(config.tunnel_link);
+    document["wifi_band"] = wifi_band_name(config.wifi_band);
     std::string json;
     serializeJson(document, json);
     return json;
@@ -697,6 +724,8 @@ std::string_view tunnel_link_name(TunnelLink link) {
     return link == TunnelLink::halow ? "halow" : "wifi";
 }
 
+std::string_view wifi_band_name(WifiBand band) { return band == WifiBand::ghz2_4 ? "2.4" : "5"; }
+
 void write_json(ArduinoJson::JsonVariant out, const Config &config) {
     out["role"] = role_name(config.role);
     out["net"]["ip"] = format_ipv4(config.net.ip);
@@ -716,6 +745,7 @@ void write_json(ArduinoJson::JsonVariant out, const Config &config) {
         out[section]["bw_mhz"] = wifi.bw_mhz;
         out[section]["tx_power_dbm"] = wifi.tx_power_dbm;
     }
+    out["wifi_band"] = wifi_band_name(config.wifi_band);
     out["tunnel_link"] = tunnel_link_name(config.tunnel_link);
     const auto rules = out["port_rules"].to<ArduinoJson::JsonArray>();
     for (const PortRule &rule : config.port_rules) {

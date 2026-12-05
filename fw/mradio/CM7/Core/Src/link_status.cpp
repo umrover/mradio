@@ -141,8 +141,19 @@ void count_traffic(Link link, std::string_view local_ip) {
             break;
         }
     }
-    if (interface == nullptr || interface->linkoutput == counted_linkoutput) {
+    if (interface == nullptr) {
         return;
+    }
+    const std::optional<Link> tapped = tapped_link(interface);
+    if (interface->linkoutput == counted_linkoutput) {
+        if (tapped && *tapped != link) {
+            tap = taps[static_cast<std::size_t>(*tapped)];
+            taps[static_cast<std::size_t>(*tapped)] = {};
+        }
+        return;
+    }
+    if (tapped) {
+        taps[static_cast<std::size_t>(*tapped)] = {};
     }
     tap = {.interface = interface, .input = interface->input, .linkoutput = interface->linkoutput};
     // the drivers call input outside the core lock, so the tap has to land first

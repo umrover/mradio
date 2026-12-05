@@ -91,7 +91,6 @@ osSemaphoreId_t frames_ready = nullptr;
 bool tunnel_open = false;
 std::optional<ip_addr_t> halow_peer;
 std::optional<ip_addr_t> wifi_peer;
-Link wifi_link = Link::wifi_5;
 std::atomic<TunnelLink> tunnel_link = TunnelLink::wifi;
 TunnelStats tunnel_stats;
 // only touched under the core lock
@@ -135,7 +134,7 @@ bool link_up(Link link) { return link_status::snapshot(link).up; }
 
 std::optional<Peer> choose_peer() {
     if (tunnel_link == TunnelLink::wifi) {
-        if (wifi_peer && link_up(wifi_link)) {
+        if (wifi_peer && (link_up(Link::wifi_2_4) || link_up(Link::wifi_5))) {
             return Peer{.address = *wifi_peer, .max_bytes = WIFI_TUNNEL_MAX, .wifi = true};
         }
         return std::nullopt;
@@ -552,7 +551,6 @@ void open_tunnel() {
     for (const Link link : {Link::wifi_5, Link::wifi_2_4}) {
         if (const std::optional<ip_addr_t> peer = parse_peer(link)) {
             wifi_peer = peer;
-            wifi_link = link;
         }
     }
     tunnel_open = true;

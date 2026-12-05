@@ -77,12 +77,20 @@ cy_wcm_wifi_band_t to_wcm_band(WifiRadio::Band band) {
 }
 
 // the control channel goes in the low byte, then the width and which 20 MHz slice it is
-uint16_t chanspec_5ghz(const WifiRadio::Tuning &tuning) {
+uint16_t make_chanspec(WifiRadio::Band band, const WifiRadio::Tuning &tuning) {
     constexpr uint16_t BAND_5GHZ = 0xC000;
     constexpr uint16_t BW_20 = 0x1000;
     constexpr uint16_t BW_40 = 0x1800;
     constexpr uint16_t BW_80 = 0x2000;
     constexpr uint8_t SIDEBAND_SHIFT = 8;
+    if (band == WifiRadio::Band::ghz2_4) {
+        if (tuning.bw_mhz == 20) {
+            return BW_20 | tuning.channel;
+        }
+        return tuning.channel <= 7
+                   ? static_cast<uint16_t>(BW_40 | (tuning.channel + 2U))
+                   : static_cast<uint16_t>(BW_40 | (1U << SIDEBAND_SHIFT) | (tuning.channel - 2U));
+    }
     if (tuning.bw_mhz == 20) {
         return BAND_5GHZ | BW_20 | tuning.channel;
     }
@@ -209,16 +217,31 @@ bool WifiRadio::retune(const Tuning &tuning) {
     if (!succeeded(cy_wcm_get_whd_interface(interface_type(), &interface), "get whd interface")) {
         return false;
     }
-    const wl_chanspec_t chanspec = m_band == Band::ghz5
-                                       ? chanspec_5ghz(tuning)
-                                       : static_cast<wl_chanspec_t>(0x1000U | tuning.channel);
-    if (!succeeded(whd_wifi_switch_ap_chanspec(interface, chanspec, CHANNEL_SWITCH_BEACONS),
+    if (!succeeded(whd_wifi_switch_ap_chanspec(interface, make_chanspec(m_band, tuning),
+                                               CHANNEL_SWITCH_BEACONS),
                    "channel switch")) {
         return false;
     }
     std::printf("wifi: ap moving to channel %u at %u MHz\n", static_cast<unsigned>(tuning.channel),
                 static_cast<unsigned>(tuning.bw_mhz));
     return true;
+}
+
+bool WifiRadio::set_band(Band band, const Tuning &tuning) {
+    if (!is_on()) {
+        return false;
+    }
+    {
+        const MutexLock lock{m_wcm_mutex};
+        m_band = band;
+        m_channel = tuning.channel;
+        m_bw_mhz = tuning.bw_mhz;
+        m_connect_params.band = to_wcm_band(band);
+    }
+    if (is_ap()) {
+        return restart_ap();
+    }
+    return m_joining || rejoin();
 }
 
 bool WifiRadio::set_tx_power(uint8_t dbm) {
@@ -236,9 +259,7 @@ bool WifiRadio::start_ap() {
     ap_config.band = m_connect_params.band;
     ap_config.channel = m_channel;
     ap_config.ip_settings = m_ip_settings;
-    if (m_band == Band::ghz5) {
-        ap_config.chanspec = chanspec_5ghz(tuning());
-    }
+    ap_config.chanspec = make_chanspec(m_band, tuning());
     {
         const DefaultNetifKeeper keep_halow_default;
         if (!succeeded(cy_wcm_start_ap(&ap_config), "ap start")) {
@@ -332,13 +353,23 @@ void WifiRadio::join_task(void *argument) {
     auto *const radio = static_cast<WifiRadio *>(argument);
     for (;;) {
         cy_wcm_ip_address_t address{};
+        cy_wcm_connect_params_t params{};
+        {
+            const MutexLock lock{radio->m_wcm_mutex};
+            params = radio->m_connect_params;
+        }
         cy_rslt_t result = CY_RSLT_SUCCESS;
         {
             const DefaultNetifKeeper keep_halow_default;
-            result = cy_wcm_connect_ap(&radio->m_connect_params, &address);
+            result = cy_wcm_connect_ap(&params, &address);
+        }
+        if (result == CY_RSLT_SUCCESS && radio->on_own_band()) {
+            break;
         }
         if (result == CY_RSLT_SUCCESS) {
-            break;
+            std::printf("wifi: joined on the old band, leaving\n");
+            const DefaultNetifKeeper keep_halow_default;
+            static_cast<void>(succeeded(cy_wcm_disconnect_ap(), "disconnect"));
         }
         osDelay(JOIN_RETRY_MS);
     }
@@ -347,6 +378,17 @@ void WifiRadio::join_task(void *argument) {
     radio->set_peer_up(true);
     radio->m_joining = false;
     osThreadExit();
+}
+
+bool WifiRadio::on_own_band() const {
+    constexpr uint32_t LAST_2_4GHZ_CHANNEL = 14;
+    whd_interface_t interface = nullptr;
+    uint32_t channel = 0;
+    if (cy_wcm_get_whd_interface(CY_WCM_INTERFACE_TYPE_STA, &interface) != CY_RSLT_SUCCESS ||
+        whd_wifi_get_channel(interface, &channel) != WHD_SUCCESS) {
+        return true;
+    }
+    return (channel <= LAST_2_4GHZ_CHANNEL) == (m_band == Band::ghz2_4);
 }
 
 bool WifiRadio::bus_stuck() const {

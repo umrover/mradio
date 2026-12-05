@@ -70,12 +70,14 @@ Base URL `http://<radio-ip>/api`
 | `wifi_5.channel`            | int         | US channels             |
 | `wifi_5.bw_mhz`             | int         | 20, 40, 80              |
 | `wifi_5.tx_power_dbm`       | int         | 0 to 24 or 0 to 30      |
+| `wifi_band`                 | string      | `5`, `2.4`              |
 | `tunnel_link`               | string      | `wifi`, `halow`         |
 | `port_rules`                | array       | up to 16 rules          |
 | `port_rules.<n>.priority`   | string      | `low`, `medium`, `high` |
 | `port_rules.<n>.port_begin` | int         | 1 to 65535              |
 | `port_rules.<n>.port_end`   | int         | `port_begin` to 65535   |
 
+- `wifi_band` picks the band Wi-Fi runs on, `5` by default, since the chip runs one band at a time
 - `tunnel_link` is the one link the Ethernet tunnel sends over, `wifi` by default
   - it never fails over, so while that link is down the tunnel carries nothing
   - forcing `halow` measures HaLow while Wi-Fi is also up
@@ -96,7 +98,7 @@ Any subset* of config
 | `role`, `net`                               | this radio only | on next reboot |
 | `halow.sub_band`, `halow.bw_mhz`            | both radios     | immediately    |
 | `wifi_<band>.channel`, `wifi_<band>.bw_mhz` | both radios     | immediately    |
-| `tunnel_link`                               | both radios     | immediately    |
+| `wifi_band`, `tunnel_link`                  | both radios     | immediately    |
 | `halow.tx_power_dbm`, `halow.mcs`           | this radio only | immediately    |
 | `wifi_<band>.tx_power_dbm`                  | this radio only | immediately    |
 | `port_rules`                                | this radio only | immediately    |

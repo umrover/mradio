@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -36,9 +37,6 @@ constexpr char WIFI_STA_IP[] = "192.168.3.2";
 
 constexpr char LINK_PASSPHRASE[] = "VfObEUO4AdCjb7X5BwvM";
 
-constexpr WifiRadio::Band WIFI_BAND = WifiRadio::Band::ghz5;
-constexpr Link WIFI_LINK = Link::wifi_5;
-
 constexpr uint32_t PING_INTERVAL_MS = 1000;
 constexpr uint32_t PING_POLL_MS = 50;
 constexpr uint32_t WIFI_PING_TIMEOUT_MS = 500;
@@ -63,6 +61,7 @@ constexpr osThreadAttr_t WIFI_MONITOR_ATTRIBUTES = {
 
 HalowRadio radio;
 WifiRadio wifi;
+std::atomic<Link> active_wifi_link = Link::wifi_5;
 
 bool heard_recently(std::optional<uint32_t> last_reply_ms) {
     return last_reply_ms.has_value() && HAL_GetTick() - *last_reply_ms <= LINK_STALE_MS;
@@ -86,6 +85,10 @@ HalowRadio::Tuning halow_tuning(const config::Halow &halow) {
 WifiRadio::Tuning wifi_tuning(const config::Wifi &wifi_settings) {
     return {.channel = static_cast<uint8_t>(wifi_settings.channel),
             .bw_mhz = static_cast<uint8_t>(wifi_settings.bw_mhz)};
+}
+
+const config::Wifi &band_settings(const config::Config &config) {
+    return config.wifi_band == WifiBand::ghz2_4 ? config.wifi_2_4 : config.wifi_5;
 }
 
 PacketPriority to_packet_priority(config::Priority priority) {
@@ -187,8 +190,17 @@ void wifi_monitor_task(void *) {
     uint32_t replies = 0;
     std::optional<uint32_t> last_reply_ms;
     std::optional<uint32_t> quiet_since_ms;
+    Link monitored_link = active_wifi_link;
     for (;;) {
         osDelay(PING_INTERVAL_MS);
+        const Link link = active_wifi_link;
+        if (link != monitored_link) {
+            monitored_link = link;
+            sent = 0;
+            replies = 0;
+            last_reply_ms.reset();
+            quiet_since_ms.reset();
+        }
         if (wifi.bus_stuck()) {
             // a dead chip, or a bus the SDIO abort could not clear, recovers only through a reset
             std::printf("wifi: bus keeps failing, rebooting the MCU\n");
@@ -212,9 +224,9 @@ void wifi_monitor_task(void *) {
             }
         }
         wifi.poll_peer();
-        link_status::count_traffic(WIFI_LINK, wifi_local_ip());
-        link_status::set_tx_stats(WIFI_LINK, wifi.sample_tx_stats());
-        link_status::set_up(WIFI_LINK, wifi.is_peer_up() && heard_recently(last_reply_ms));
+        link_status::count_traffic(link, wifi_local_ip());
+        link_status::set_tx_stats(link, wifi.sample_tx_stats());
+        link_status::set_up(link, wifi.is_peer_up() && heard_recently(last_reply_ms));
         if (!wifi.is_peer_up()) {
             continue;
         }
@@ -226,8 +238,8 @@ void wifi_monitor_task(void *) {
         }
         const Radio::Signal signal = wifi.signal();
         const std::optional<int32_t> rssi = signal.rssi_dbm;
-        link_status::record_heartbeats(WIFI_LINK, sent, replies, rtt_ms);
-        link_status::set_signal(WIFI_LINK, rssi, signal.noise_dbm);
+        link_status::record_heartbeats(link, sent, replies, rtt_ms);
+        link_status::set_signal(link, rssi, signal.noise_dbm);
         if (!rtt_ms.has_value()) {
             std::printf("wifi: no reply from %s, %lu/%lu\n", peer,
                         static_cast<unsigned long>(replies), static_cast<unsigned long>(sent));
@@ -263,12 +275,14 @@ bool init_halow() {
         return false;
     }
     link_status::set_active(Link::halow, true);
-    led::mark_initialized(Link::halow);
+    led::set_initialized(Link::halow, true);
     return true;
 }
 
 bool init_wifi() {
-    const config::Wifi settings = config::current().wifi_5;
+    const config::Config config = config::current();
+    const config::Wifi &settings = band_settings(config);
+    active_wifi_link = wifi_link(config.wifi_band);
     const WifiRadio::Config wifi_config = {
         .base =
             {
@@ -278,7 +292,7 @@ bool init_wifi() {
                 .local_ip = wifi_local_ip(),
                 .gateway = WIFI_AP_IP,
             },
-        .band = WIFI_BAND,
+        .band = config.wifi_band,
         .tuning = wifi_tuning(settings),
         .tx_power_dbm = static_cast<uint8_t>(settings.tx_power_dbm),
     };
@@ -289,9 +303,26 @@ bool init_wifi() {
         std::printf("wifi: monitor task create failed\n");
         return false;
     }
-    link_status::set_active(WIFI_LINK, true);
-    led::mark_initialized(WIFI_LINK);
+    link_status::set_active(active_wifi_link, true);
+    led::set_initialized(active_wifi_link, true);
     return true;
+}
+
+void switch_wifi_band(WifiBand band, const config::Wifi &settings) {
+    if (!wifi.is_on()) {
+        return;
+    }
+    const Link old_link = active_wifi_link;
+    const Link new_link = wifi_link(band);
+    link_status::set_active(old_link, false);
+    led::set_initialized(old_link, false);
+    active_wifi_link = new_link;
+    link_status::set_active(new_link, true);
+    led::set_initialized(new_link, true);
+    std::printf("wifi: moving to %s GHz\n", config::wifi_band_name(band).data());
+    if (!wifi.set_band(band, wifi_tuning(settings))) {
+        std::printf("wifi: band switch failed\n");
+    }
 }
 
 } // namespace
@@ -300,7 +331,7 @@ std::string_view peer_ip(Link link) {
     if (link == Link::halow) {
         return halow_peer_ip();
     }
-    return link == WIFI_LINK ? wifi_peer_ip() : "";
+    return link == active_wifi_link ? wifi_peer_ip() : "";
 }
 
 void apply_config(const config::Config &before, const config::Config &after) {
@@ -318,10 +349,14 @@ void apply_config(const config::Config &before, const config::Config &after) {
         !radio.retune(halow_tuning(halow_after))) {
         std::printf("halow: retune failed\n");
     }
-    const config::Wifi &wifi_before = before.wifi_5;
-    const config::Wifi &wifi_after = after.wifi_5;
-    if ((wifi_before.channel != wifi_after.channel || wifi_before.bw_mhz != wifi_after.bw_mhz) &&
-        !wifi.retune(wifi_tuning(wifi_after))) {
+    const config::Wifi &wifi_before = band_settings(before);
+    const config::Wifi &wifi_after = band_settings(after);
+    if (before.wifi_band != after.wifi_band) {
+        switch_wifi_band(after.wifi_band, wifi_after);
+    }
+    else if ((wifi_before.channel != wifi_after.channel ||
+              wifi_before.bw_mhz != wifi_after.bw_mhz) &&
+             !wifi.retune(wifi_tuning(wifi_after))) {
         std::printf("wifi: retune failed\n");
     }
     if (wifi_before.tx_power_dbm != wifi_after.tx_power_dbm &&
@@ -339,8 +374,10 @@ config::Config running_config() {
     }
     if (wifi.is_on()) {
         const WifiRadio::Tuning wifi_running = wifi.tuning();
-        running.wifi_5.channel = wifi_running.channel;
-        running.wifi_5.bw_mhz = wifi_running.bw_mhz;
+        config::Wifi &running_wifi =
+            wifi.band() == WifiBand::ghz2_4 ? running.wifi_2_4 : running.wifi_5;
+        running_wifi.channel = wifi_running.channel;
+        running_wifi.bw_mhz = wifi_running.bw_mhz;
     }
     return running;
 }

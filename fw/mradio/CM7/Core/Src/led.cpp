@@ -72,8 +72,8 @@ void led_task(void *) {
 
 bool init() { return osThreadNew(led_task, nullptr, &TASK_ATTRIBUTES) != nullptr; }
 
-void mark_initialized(Link link) {
-    link_initialized[static_cast<std::size_t>(link)] = true;
+void set_initialized(Link link, bool initialized) {
+    link_initialized[static_cast<std::size_t>(link)] = initialized;
 }
 
 void mark_system_ready() { system_ready = true; }
