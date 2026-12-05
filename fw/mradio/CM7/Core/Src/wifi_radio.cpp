@@ -181,8 +181,7 @@ bool WifiRadio::init(const Config &config) {
         if (!apply_tx_power()) {
             return false;
         }
-        if (osThreadNew(join_task, this, &JOIN_TASK_ATTRIBUTES) == nullptr) {
-            std::printf("wifi: join task create failed\n");
+        if (!start_join()) {
             return false;
         }
         std::printf("wifi: sta %.*s joining on %s\n", ip_len, m_local_ip.data(), band_name);
@@ -288,7 +287,8 @@ void WifiRadio::poll_peer() {
         return;
     }
     const auto client = std::find_if(clients.begin(), clients.end(), [](const cy_wcm_mac_t &mac) {
-        return std::any_of(std::begin(mac), std::end(mac), [](uint8_t octet) { return octet != 0; });
+        return std::any_of(std::begin(mac), std::end(mac),
+                           [](uint8_t octet) { return octet != 0; });
     });
     m_client_mac.reset();
     if (client != clients.end()) {
@@ -297,6 +297,35 @@ void WifiRadio::poll_peer() {
         m_client_mac = mac;
     }
     set_peer_up(m_client_mac.has_value());
+}
+
+bool WifiRadio::rejoin() {
+    if (!is_on() || is_ap() || m_joining) {
+        return false;
+    }
+    {
+        const MutexLock lock{m_wcm_mutex};
+        set_peer_up(false);
+        const DefaultNetifKeeper keep_halow_default;
+        // WCM fails to recognize when a link is dead and often tries to run a stale assoc for a
+        // good while, force disconnect and reconnect
+        if (!succeeded(cy_wcm_disconnect_ap(), "disconnect")) {
+            std::printf("wifi: joining anyway\n");
+        }
+    }
+    return start_join();
+}
+
+bool WifiRadio::start_join() {
+    if (m_joining.exchange(true)) {
+        return false;
+    }
+    if (osThreadNew(join_task, this, &JOIN_TASK_ATTRIBUTES) == nullptr) {
+        m_joining = false;
+        std::printf("wifi: join task create failed\n");
+        return false;
+    }
+    return true;
 }
 
 void WifiRadio::join_task(void *argument) {
@@ -313,7 +342,10 @@ void WifiRadio::join_task(void *argument) {
         }
         osDelay(JOIN_RETRY_MS);
     }
-    // the connection manager rejoins on its own after a later drop
+    // if a disconnect fails, peer up would be false
+    // set peer up to true so packet failures are caught and connection is retried
+    radio->set_peer_up(true);
+    radio->m_joining = false;
     osThreadExit();
 }
 
@@ -330,14 +362,10 @@ cy_wcm_interface_t WifiRadio::interface_type() const {
 
 WifiRadio::Band WifiRadio::band() const { return m_band; }
 
-WifiRadio::Tuning WifiRadio::tuning() const {
-    return {.channel = m_channel, .bw_mhz = m_bw_mhz};
-}
+WifiRadio::Tuning WifiRadio::tuning() const { return {.channel = m_channel, .bw_mhz = m_bw_mhz}; }
 
 link_status::TxStats WifiRadio::sample_tx_stats() {
-    link_status::TxStats tx{.mcs = std::nullopt,
-                            .packets = std::nullopt,
-                            .failed = std::nullopt};
+    link_status::TxStats tx{.mcs = std::nullopt, .packets = std::nullopt, .failed = std::nullopt};
     const MutexLock lock{m_wcm_mutex};
     // an ioctl racing the join's netif setup hangs the join
     if (!is_on() || !is_peer_up()) {
@@ -353,7 +381,8 @@ link_status::TxStats WifiRadio::sample_tx_stats() {
     }
     // the firmware rejects a buffer shorter than its own sta_info, which outgrew WHD's copy
     whd_interface_t interface = nullptr;
-    if (!m_client_mac || cy_wcm_get_whd_interface(interface_type(), &interface) != CY_RSLT_SUCCESS) {
+    if (!m_client_mac ||
+        cy_wcm_get_whd_interface(interface_type(), &interface) != CY_RSLT_SUCCESS) {
         return tx;
     }
     std::array<uint8_t, STA_INFO_BUFFER_BYTES> response{};

@@ -75,6 +75,7 @@
 #define INITIAL_READ   4
 
 #define WHD_THREAD_POLL_TIMEOUT      (CY_RTOS_NEVER_TIMEOUT)
+#define WHD_THREAD_RX_POLL_MS        (100)
 
 #define WHD_THREAD_POKE_TIMEOUT      (100)
 
@@ -285,7 +286,8 @@ whd_result_t whd_bus_sdio_wait_for_wlan_event(whd_driver_t whd_driver, cy_semaph
 
         if (result == WHD_SUCCESS)
         {
-            timeout_ms = CY_RTOS_NEVER_TIMEOUT;
+            /* mradio: the bus never sleeps, so the thread wakes to poll for frames no interrupt announced */
+            timeout_ms = WHD_THREAD_RX_POLL_MS;
         }
     }
 

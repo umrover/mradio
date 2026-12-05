@@ -8,10 +8,10 @@
 #include <optional>
 #include <string>
 
+#include "EthBridge.hpp"
 #include "cmsis_os2.h"
 #include "control.hpp"
 #include "eth.hpp"
-#include "EthBridge.hpp"
 #include "halow_bands.hpp"
 #include "halow_radio.hpp"
 #include "led.hpp"
@@ -36,7 +36,6 @@ constexpr char WIFI_STA_IP[] = "192.168.3.2";
 
 constexpr char LINK_PASSPHRASE[] = "VfObEUO4AdCjb7X5BwvM";
 
-// the IF573 runs one band at a time, so wifi_2_4 stays config only
 constexpr WifiRadio::Band WIFI_BAND = WifiRadio::Band::ghz5;
 constexpr Link WIFI_LINK = Link::wifi_5;
 
@@ -44,14 +43,12 @@ constexpr uint32_t PING_INTERVAL_MS = 1000;
 constexpr uint32_t PING_POLL_MS = 50;
 constexpr uint32_t WIFI_PING_TIMEOUT_MS = 500;
 
-// association lingers for a while after a peer dies, so a link only counts as up while heartbeats
-// come back, and three missed in a row take it down
+// association lingers
 constexpr uint32_t LINK_STALE_MS = 3 * PING_INTERVAL_MS;
 
 // a rebooted AP keeps acking a STA it has forgotten, which only a new association clears
 constexpr uint32_t REJOIN_AFTER_MS = 10 * PING_INTERVAL_MS;
 
-// stack_size is in bytes
 constexpr osThreadAttr_t HALOW_MONITOR_ATTRIBUTES = {
     .name = "halow_monitor",
     .stack_size = 1024 * 4,
@@ -79,7 +76,6 @@ const char *halow_peer_ip() { return is_ap() ? HALOW_STA_IP : HALOW_AP_IP; }
 const char *wifi_local_ip() { return is_ap() ? WIFI_AP_IP : WIFI_STA_IP; }
 const char *wifi_peer_ip() { return is_ap() ? WIFI_STA_IP : WIFI_AP_IP; }
 
-// config validates every range, so the narrowing casts below cannot truncate
 HalowRadio::Tuning halow_tuning(const config::Halow &halow) {
     return {.sub_band = halow.sub_band,
             .bandwidth = halow::bandwidth_from_mhz(static_cast<uint32_t>(halow.bw_mhz)),
@@ -190,6 +186,7 @@ void wifi_monitor_task(void *) {
     uint32_t sent = 0;
     uint32_t replies = 0;
     std::optional<uint32_t> last_reply_ms;
+    std::optional<uint32_t> quiet_since_ms;
     for (;;) {
         osDelay(PING_INTERVAL_MS);
         if (wifi.bus_stuck()) {
@@ -197,6 +194,22 @@ void wifi_monitor_task(void *) {
             std::printf("wifi: bus keeps failing, rebooting the MCU\n");
             osDelay(100);
             NVIC_SystemReset();
+        }
+        // force rejoin
+        if (!is_ap()) {
+            const uint32_t now_ms = HAL_GetTick();
+            if (!quiet_since_ms.has_value() || heard_recently(last_reply_ms) ||
+                !wifi.is_peer_up()) {
+                quiet_since_ms = now_ms;
+            }
+            if (now_ms - *quiet_since_ms > REJOIN_AFTER_MS) {
+                std::printf("wifi: no replies for %lu ms, rejoining\n",
+                            static_cast<unsigned long>(now_ms - *quiet_since_ms));
+                quiet_since_ms.reset();
+                if (!wifi.rejoin()) {
+                    std::printf("wifi: rejoin failed\n");
+                }
+            }
         }
         wifi.poll_peer();
         link_status::count_traffic(WIFI_LINK, wifi_local_ip());
@@ -298,8 +311,10 @@ void apply_config(const config::Config &before, const config::Config &after) {
     }
     const config::Halow &halow_before = before.halow;
     const config::Halow &halow_after = after.halow;
-    if ((halow_before.sub_band != halow_after.sub_band || halow_before.bw_mhz != halow_after.bw_mhz ||
-         halow_before.tx_power_dbm != halow_after.tx_power_dbm || halow_before.mcs != halow_after.mcs) &&
+    if ((halow_before.sub_band != halow_after.sub_band ||
+         halow_before.bw_mhz != halow_after.bw_mhz ||
+         halow_before.tx_power_dbm != halow_after.tx_power_dbm ||
+         halow_before.mcs != halow_after.mcs) &&
         !radio.retune(halow_tuning(halow_after))) {
         std::printf("halow: retune failed\n");
     }
