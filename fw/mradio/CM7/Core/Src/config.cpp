@@ -60,7 +60,7 @@ std::string field_path(std::string_view parent, std::string_view key) {
     return path;
 }
 
-ApiResult<std::int32_t> read_int(JsonVariantConst value, std::string_view path) { // TODO: Change fxn to return std::expected
+ApiResult<std::int32_t> read_int(JsonVariantConst value, std::string_view path) {
     if (value.is<std::int32_t>()) {
         return value.as<std::int32_t>();
     }
@@ -166,7 +166,7 @@ ApiResult<PortRule> read_port_rule(JsonVariantConst value, std::string_view path
 }
 
 // a patch replaces the whole list
-ApiResult<std::vector<PortRule>> read_port_rules(JsonVariantConst value, std::string_view path) { // TODO: why not just use the out vector in the fxn and not use a move
+ApiResult<std::vector<PortRule>> read_port_rules(JsonVariantConst value, std::string_view path) {
     if (!value.is<ArduinoJson::JsonArrayConst>()) {
         return make_error(400, "bad_type", path, "expected an array");
     }
