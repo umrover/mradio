@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -74,8 +75,8 @@ struct Change {
     }
 };
 
-ApiError make_error(int status, std::string_view code, std::string_view field,
-                    std::string_view reason);
+std::unexpected<ApiError> make_error(int status, std::string_view code,
+                                     std::string_view field, std::string_view reason);
 
 // call before the radios start
 void init();
