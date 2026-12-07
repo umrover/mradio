@@ -188,13 +188,17 @@ def link_down_spans(run: Run) -> list[tuple[float, float]]:
     return spans
 
 
-def throughput(sample: Sample, name: str, link: str) -> float | None:
+# each direction maps to its sending radio, the other radio's rx counter is what arrived
+SENDERS = {"to_base": "rover", "to_rover": "base"}
+
+
+def throughput(sample: Sample, name: str, link: str, sender: str) -> float | None:
     rates = sample.rates[link]
-    return rates.tx_mbps if name == "rover" else rates.rx_mbps
+    return rates.tx_mbps if name == sender else rates.rx_mbps
 
 
-def throughput_label(name: str, link: str) -> str:
-    return f"{link} rover sent" if name == "rover" else f"{link} base received"
+def throughput_label(name: str, link: str, sender: str) -> str:
+    return f"{link} {name} {'sent' if name == sender else 'received'}"
 
 
 def plot_time(run: Run, out: Path) -> None:
@@ -206,7 +210,8 @@ def plot_time(run: Run, out: Path) -> None:
         ("RSSI (dBm)", "rssi_dbm"),
         ("SNR (dB)", "snr_db"),
         ("MCS", "mcs"),
-        ("Mbps rover to base", "throughput"),
+        ("Mbps rover to base", "to_base"),
+        ("Mbps base to rover", "to_rover"),
         ("tx loss %", "loss"),
     ]
     figure = Figure(figsize=(14, 2.2 * len(panels)))
@@ -223,15 +228,15 @@ def plot_time(run: Run, out: Path) -> None:
             for name, radio in run.radios.items():
                 for link in logger.LINKS:
                     # a radio keeps reporting its last signal after a link drops, so only rates show while down
-                    if key == "throughput":
-                        values = [throughput(s, name, link) for s in radio.samples]
+                    if key in SENDERS:
+                        values = [throughput(s, name, link, SENDERS[key]) for s in radio.samples]
                     elif key == "loss":
                         values = [s.rates[link].tx_loss_pct if link_up(s, link) else None for s in radio.samples]
                     else:
                         values = [link_value(s, link, key) if link_up(s, link) else None for s in radio.samples]
                     points = [(to_minutes(s.t), v) for s, v in zip(radio.samples, values, strict=True) if v is not None]
                     if points:
-                        label = throughput_label(name, link) if key == "throughput" else f"{link} {name}"
+                        label = throughput_label(name, link, SENDERS[key]) if key in SENDERS else f"{link} {name}"
                         _ = axis.plot(*broken_line(points, GAP_S / 60), linewidth=1, color=LINK_COLORS[link],
                                       linestyle="-" if name == "rover" else "--", label=label)
         for start, end in run.radios.get("base", Radio()).outages:
@@ -247,31 +252,35 @@ def plot_time(run: Run, out: Path) -> None:
         _ = axes[0].annotate(note, (to_minutes(t), 1), xycoords=("data", "axes fraction"), fontsize=8, rotation=90, va="top")
     _ = axes[1].legend(loc="upper right", fontsize=8, ncols=4)
     _ = axes[4].legend(loc="upper right", fontsize=8, ncols=4)
+    _ = axes[5].legend(loc="upper right", fontsize=8, ncols=4)
     _ = axes[-1].set_xlabel("minutes, red = no link up, gray = base polls unanswered, dashed = a radio restarted")
     save(figure, out / "time.png")
 
 
 def plot_distance(run: Run, out: Path) -> None:
     figure = Figure(figsize=(12, 9))
-    axes = stacked_axes(figure, 3)
+    axes = stacked_axes(figure, 4)
     for name, radio in run.radios.items():
         for link in logger.LINKS:
             rows = [(run.distance_m(s.t), s) for s in radio.samples if link_up(s, link)]
             rows = [(d, s) for d, s in rows if d is not None]
             marker = "o" if name == "rover" else "x"
             rssi = [(d, v) for d, s in rows if (v := link_value(s, link, "rssi_dbm")) is not None]
-            rx = [(d, v) for d, s in rows if (v := throughput(s, name, link)) is not None]
+            to_base = [(d, v) for d, s in rows if (v := throughput(s, name, link, "rover")) is not None]
+            to_rover = [(d, v) for d, s in rows if (v := throughput(s, name, link, "base")) is not None]
             mcs = [(d, v) for d, s in rows if (v := link_value(s, link, "mcs")) is not None]
-            for axis, points in zip(axes, (rssi, rx, mcs), strict=True):
+            for axis, points, sender in zip(axes, (rssi, to_base, to_rover, mcs), (None, "rover", "base", None), strict=True):
                 if points:
-                    label = throughput_label(name, link) if axis is axes[1] else f"{link} {name}"
+                    label = f"{link} {name}" if sender is None else throughput_label(name, link, sender)
                     _ = axis.scatter([p[0] for p in points], [p[1] for p in points], s=4, marker=marker, color=LINK_COLORS[link],
                                       label=label)
-    for axis, label in zip(axes, ("RSSI (dBm), link up", "Mbps rover to base, link up", "MCS, link up"), strict=True):
+    labels = ("RSSI (dBm), link up", "Mbps rover to base, link up", "Mbps base to rover, link up", "MCS, link up")
+    for axis, label in zip(axes, labels, strict=True):
         _ = axis.set_ylabel(label)
         axis.grid(alpha=0.3)
     _ = axes[0].legend(fontsize=8, ncols=4)
     _ = axes[1].legend(fontsize=8, ncols=4)
+    _ = axes[2].legend(fontsize=8, ncols=4)
     _ = axes[-1].set_xlabel("distance from base (m)")
     save(figure, out / "distance.png")
 
