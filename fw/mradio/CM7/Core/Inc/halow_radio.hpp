@@ -19,7 +19,6 @@ struct HalowTuning {
     SubBand sub_band = SubBand::mid;
     halow::Bandwidth bandwidth = halow::Bandwidth::mhz8;
     uint16_t max_tx_power_dbm = 0;
-    std::optional<uint8_t> mcs;
 
     bool operator==(const HalowTuning &) const = default;
 };

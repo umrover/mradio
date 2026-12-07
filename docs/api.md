@@ -63,7 +63,6 @@ Base URL `http://<radio-ip>/api`
 | `halow.sub_band`            | string      | `low`, `mid`, `high`    |
 | `halow.bw_mhz`              | int         | 1, 2, 4, 8              |
 | `halow.tx_power_dbm`        | int         | 0 to 30                 |
-| `halow.mcs`                 | int or null | 0 to 7, null for auto   |
 | `wifi_2_4.channel`          | int         | 1 to 11                 |
 | `wifi_2_4.bw_mhz`           | int         | 20, 40                  |
 | `wifi_2_4.tx_power_dbm`     | int         | 0 to 30                 |
@@ -99,7 +98,7 @@ Any subset* of config
 | `halow.sub_band`, `halow.bw_mhz`            | both radios     | immediately    |
 | `wifi_<band>.channel`, `wifi_<band>.bw_mhz` | both radios     | immediately    |
 | `wifi_band`, `tunnel_link`                  | both radios     | immediately    |
-| `halow.tx_power_dbm`, `halow.mcs`           | this radio only | immediately    |
+| `halow.tx_power_dbm`                        | this radio only | immediately    |
 | `wifi_<band>.tx_power_dbm`                  | this radio only | immediately    |
 | `port_rules`                                | this radio only | immediately    |
 

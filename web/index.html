@@ -162,20 +162,6 @@
           <p>
             tx_power_dbm <input name="tx_power_dbm" type="number" required />
           </p>
-          <p>
-            mcs
-            <select name="mcs">
-              <option>auto</option>
-              <option>0</option>
-              <option>1</option>
-              <option>2</option>
-              <option>3</option>
-              <option>4</option>
-              <option>5</option>
-              <option>6</option>
-              <option>7</option>
-            </select>
-          </p>
           <button>Apply</button><output></output>
         </form>
 
@@ -387,7 +373,7 @@
             : config;
           for (const field of form.elements) {
             if (field.name in values)
-              field.value = values[field.name] ?? "auto";
+              field.value = values[field.name];
           }
         }
       }
@@ -397,10 +383,8 @@
         for (const field of form.elements) {
           if (!field.name || field.disabled) continue;
           if (field.type === "password" && field.value === "") continue;
-          if (field.value === "auto") values[field.name] = null;
-          else if (
+          if (
             field.type === "number" ||
-            field.name === "mcs" ||
             field.name === "channel" ||
             field.name === "bw_mhz"
           )

@@ -33,10 +33,6 @@ bool succeeded(mmwlan_status status, const char *step) {
     return true;
 }
 
-mmwlan_mcs to_mmwlan_mcs(std::optional<uint8_t> mcs) {
-    return mcs ? static_cast<mmwlan_mcs>(*mcs) : MMWLAN_MCS_NONE;
-}
-
 } // namespace
 
 bool HalowRadio::init(const RadioConfig &config, const HalowTuning &tuning) {
@@ -140,10 +136,7 @@ bool HalowRadio::write_tuning(const HalowTuning &tuning) {
     return succeeded(
                mmwlan_set_channel_list(&halow::channel_list(tuning.sub_band, tuning.bandwidth)),
                "set channel list") &&
-           succeeded(mmwlan_override_max_tx_power(max_tx_power_dbm), "max tx power") &&
-           succeeded(mmwlan_ate_override_rate_control(to_mmwlan_mcs(tuning.mcs), MMWLAN_BW_NONE,
-                                                      MMWLAN_GI_NONE),
-                     "mcs override");
+           succeeded(mmwlan_override_max_tx_power(max_tx_power_dbm), "max tx power");
 }
 
 link_status::TxStats HalowRadio::sample_tx_stats() {

@@ -69,10 +69,7 @@ const Config DEFAULT_CONFIG{
             .mask = ipv4(255, 255, 255, 0)},
     .halow = {.sub_band = static_cast<SubBand>(HALOW_SUB_BAND_INDEX),
               .bw_mhz = HALOW_BW_MHZ,
-              .tx_power_dbm = HALOW_TX_POWER_DBM != 0 ? HALOW_TX_POWER_DBM : TX_POWER_MAX_DBM,
-              .mcs = std::nullopt}, // TODO: Should chop this from the config if the module is
-                                    // choosing it A: but you could also override MCS, for testing
-                                    // it was set to auto, could chop as this as a config -kevin
+              .tx_power_dbm = HALOW_TX_POWER_DBM != 0 ? HALOW_TX_POWER_DBM : TX_POWER_MAX_DBM},
     .wifi_2_4 = {.channel = 6, .bw_mhz = 20, .tx_power_dbm = 20},
     .wifi_5 = {.channel = 149, .bw_mhz = 80, .tx_power_dbm = 20},
 };
@@ -286,22 +283,12 @@ ApiResult<Halow> read_halow(JsonVariantConst value, std::string_view path, const
     if (value.isUnbound()) {
         return previous;
     }
-    constexpr std::array<std::string_view, 4> fields{"sub_band", "bw_mhz", "tx_power_dbm", "mcs"};
+    constexpr std::array<std::string_view, 3> fields{"sub_band", "bw_mhz", "tx_power_dbm"};
     TRY_READ(object, read_object(value, path, fields));
     TRY_READ(sub_band, read_member(*object, path, "sub_band", previous.sub_band, read_sub_band));
     TRY_READ(bw, read_member(*object, path, "bw_mhz", previous.bw_mhz, read_int));
     TRY_READ(pwr, read_member(*object, path, "tx_power_dbm", previous.tx_power_dbm, read_int));
-
-    std::optional<std::int32_t> mcs;
-    if ((*object)["mcs"].isUnbound()) {
-        mcs = previous.mcs;
-    }
-    else if (!(*object)["mcs"].isNull()) {
-        TRY_READ(mcs_read, read_int((*object)["mcs"], field_path(path, "mcs")));
-        mcs = *mcs_read;
-    }
-
-    return Halow{.sub_band = *sub_band, .bw_mhz = *bw, .tx_power_dbm = *pwr, .mcs = mcs};
+    return Halow{.sub_band = *sub_band, .bw_mhz = *bw, .tx_power_dbm = *pwr};
 }
 
 ApiResult<Wifi> read_wifi(JsonVariantConst value, std::string_view path, const Wifi &previous) {
@@ -383,9 +370,6 @@ std::optional<ApiError> validate_halow(const Halow &halow) {
                           "expected " + std::to_string(TX_POWER_MIN_DBM) + " to " +
                               std::to_string(TX_POWER_MAX_DBM))
             .error();
-    }
-    if (halow.mcs && (*halow.mcs < 0 || *halow.mcs > 7)) { // TODO: nuke mcs A: yeah probably fine
-        return make_error(400, "out_of_range", "halow.mcs", "expected 0 to 7 or null").error();
     }
     return std::nullopt;
 }
@@ -690,12 +674,6 @@ void write_json(ArduinoJson::JsonVariant out, const Config &config) {
     out["halow"]["sub_band"] = sub_band_name(config.halow.sub_band);
     out["halow"]["bw_mhz"] = config.halow.bw_mhz;
     out["halow"]["tx_power_dbm"] = config.halow.tx_power_dbm;
-    if (config.halow.mcs) {
-        out["halow"]["mcs"] = *config.halow.mcs;
-    }
-    else {
-        out["halow"]["mcs"] = nullptr;
-    }
     for (const auto &[section, wifi] :
          {std::pair{"wifi_2_4", config.wifi_2_4}, std::pair{"wifi_5", config.wifi_5}}) {
         out[section]["channel"] = wifi.channel;

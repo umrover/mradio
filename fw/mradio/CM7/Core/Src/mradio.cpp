@@ -96,8 +96,7 @@ bool rejoin_if_quiet(LinkRadio &link_radio, const char *name,
 HalowTuning halow_tuning(const config::Halow &halow) {
     return {.sub_band = halow.sub_band,
             .bandwidth = halow::bandwidth_from_mhz(static_cast<uint32_t>(halow.bw_mhz)),
-            .max_tx_power_dbm = static_cast<uint16_t>(halow.tx_power_dbm),
-            .mcs = halow.mcs ? std::optional{static_cast<uint8_t>(*halow.mcs)} : std::nullopt};
+            .max_tx_power_dbm = static_cast<uint16_t>(halow.tx_power_dbm)};
 }
 
 const config::Wifi &band_settings(const config::Config &config) {

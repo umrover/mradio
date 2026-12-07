@@ -24,7 +24,6 @@ struct Halow {
     SubBand sub_band = SubBand::mid;
     std::int32_t bw_mhz = 0;
     std::int32_t tx_power_dbm = 0;
-    std::optional<std::int32_t> mcs;
 };
 
 struct Wifi {
