@@ -140,9 +140,6 @@ static SD_HandleTypeDef* _cyhal_sdio_handle = NULL;
 static cy_semaphore_t    sdio_transfer_sema;
 /* mradio: the ISR touches command and data flags only while set, so polled CMD52s keep theirs */
 static volatile bool     _cyhal_sdio_bulk_active = false;
-/* mradio: read by the Wi-Fi monitor, which resets the MCU once CMD53s keep failing */
-volatile uint32_t stm32_cypal_sdio_failures_since_ok = 0u;
-volatile uint32_t stm32_cypal_sdio_first_failure_ms  = 0u;
 
 /***************************************************************************************************
  *      Private functions
@@ -607,19 +604,6 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
             #endif /* if defined(_CYHAL_DCACHE_MAINTENANCE) */
 
             (void)memcpy((void*)data, (void*)_temp_dma_buffer, (size_t)length);
-        }
-
-        if (result == CY_RSLT_SUCCESS)
-        {
-            stm32_cypal_sdio_failures_since_ok = 0u;
-        }
-        else
-        {
-            if (stm32_cypal_sdio_failures_since_ok == 0u)
-            {
-                stm32_cypal_sdio_first_failure_ms = HAL_GetTick();
-            }
-            stm32_cypal_sdio_failures_since_ok++;
         }
 
         /* Set the SD state to ready to be able to start again the process */

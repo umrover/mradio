@@ -29,7 +29,6 @@
 namespace mrover {
 namespace {
 
-// off the PC's 192.168.1.0/24 dev port, which the Ethernet side uses
 constexpr char HALOW_AP_IP[] = "192.168.2.1";
 constexpr char HALOW_STA_IP[] = "192.168.2.2";
 constexpr char WIFI_AP_IP[] = "192.168.3.1";
@@ -41,10 +40,9 @@ constexpr uint32_t PING_INTERVAL_MS = 1000;
 constexpr uint32_t PING_POLL_MS = 50;
 constexpr uint32_t WIFI_PING_TIMEOUT_MS = 500;
 
-// association lingers
+// time before link is declared stale
 constexpr uint32_t LINK_STALE_MS = 3 * PING_INTERVAL_MS;
-
-// a rebooted AP keeps acking a STA it has forgotten, which only a new association clears
+// time before rejoin is called on a stale link
 constexpr uint32_t REJOIN_AFTER_MS = 10 * PING_INTERVAL_MS;
 
 constexpr osThreadAttr_t HALOW_MONITOR_ATTRIBUTES = {
@@ -68,27 +66,50 @@ bool heard_recently(std::optional<uint32_t> last_reply_ms) {
 }
 
 bool is_ap() { return config::boot_role() == config::Role::base; }
-Radio::Role radio_role() { return is_ap() ? Radio::Role::ap : Radio::Role::sta; }
+RadioRole radio_role() { return is_ap() ? RadioRole::ap : RadioRole::sta; }
 const char *role_name() { return is_ap() ? "ap" : "sta"; }
 const char *halow_local_ip() { return is_ap() ? HALOW_AP_IP : HALOW_STA_IP; }
 const char *halow_peer_ip() { return is_ap() ? HALOW_STA_IP : HALOW_AP_IP; }
 const char *wifi_local_ip() { return is_ap() ? WIFI_AP_IP : WIFI_STA_IP; }
 const char *wifi_peer_ip() { return is_ap() ? WIFI_STA_IP : WIFI_AP_IP; }
 
-HalowRadio::Tuning halow_tuning(const config::Halow &halow) {
+template <typename LinkRadio>
+bool rejoin_if_quiet(LinkRadio &link_radio, const char *name,
+                     std::optional<uint32_t> &quiet_since_ms,
+                     std::optional<uint32_t> last_reply_ms) {
+    const uint32_t now_ms = HAL_GetTick();
+    if (!quiet_since_ms.has_value() || heard_recently(last_reply_ms) || !link_radio.is_peer_up()) {
+        quiet_since_ms = now_ms;
+    }
+    if (now_ms - *quiet_since_ms <= REJOIN_AFTER_MS) {
+        return false;
+    }
+    std::printf("%s: no replies for %lu ms, rejoining\n", name,
+                static_cast<unsigned long>(now_ms - *quiet_since_ms));
+    quiet_since_ms.reset();
+    if (!link_radio.rejoin()) {
+        std::printf("%s: rejoin failed\n", name);
+    }
+    return true;
+}
+
+HalowTuning halow_tuning(const config::Halow &halow) {
     return {.sub_band = halow.sub_band,
             .bandwidth = halow::bandwidth_from_mhz(static_cast<uint32_t>(halow.bw_mhz)),
             .max_tx_power_dbm = static_cast<uint16_t>(halow.tx_power_dbm),
             .mcs = halow.mcs ? std::optional{static_cast<uint8_t>(*halow.mcs)} : std::nullopt};
 }
 
-WifiRadio::Tuning wifi_tuning(const config::Wifi &wifi_settings) {
-    return {.channel = static_cast<uint8_t>(wifi_settings.channel),
-            .bw_mhz = static_cast<uint8_t>(wifi_settings.bw_mhz)};
-}
-
 const config::Wifi &band_settings(const config::Config &config) {
     return config.wifi_band == WifiBand::ghz2_4 ? config.wifi_2_4 : config.wifi_5;
+}
+
+WifiTuning wifi_tuning(const config::Config &config) {
+    const config::Wifi &settings = band_settings(config);
+    return {.band = config.wifi_band,
+            .channel = static_cast<uint8_t>(settings.channel),
+            .bw_mhz = static_cast<uint8_t>(settings.bw_mhz),
+            .tx_power_dbm = static_cast<uint8_t>(settings.tx_power_dbm)};
 }
 
 PacketPriority to_packet_priority(config::Priority priority) {
@@ -128,23 +149,10 @@ void halow_monitor_task(void *) {
     struct mmping_stats stats{};
     for (;;) {
         mmosal_task_sleep(PING_POLL_MS);
-        const uint32_t now_ms = HAL_GetTick();
-        if (!is_ap()) {
-            // a STA with its link down is already scanning
-            if (!quiet_since_ms.has_value() || heard_recently(last_reply_ms) ||
-                !radio.is_peer_up()) {
-                quiet_since_ms = now_ms;
-            }
-            if (now_ms - *quiet_since_ms > REJOIN_AFTER_MS) {
-                std::printf("halow: no replies for %lu ms, rejoining\n",
-                            static_cast<unsigned long>(now_ms - *quiet_since_ms));
-                quiet_since_ms.reset();
-                if (!radio.rejoin()) {
-                    std::printf("halow: rejoin failed\n");
-                }
-                continue;
-            }
+        if (!is_ap() && rejoin_if_quiet(radio, "halow", quiet_since_ms, last_reply_ms)) {
+            continue;
         }
+        const uint32_t now_ms = HAL_GetTick();
         if (now_ms - last_sample_ms >= PING_INTERVAL_MS) {
             last_sample_ms = now_ms;
             link_status::count_traffic(Link::halow, halow_local_ip());
@@ -171,7 +179,7 @@ void halow_monitor_task(void *) {
         if (new_replies == 0) {
             continue;
         }
-        const Radio::Signal signal = radio.signal();
+        const RadioSignal signal = radio.signal();
         const std::optional<int32_t> rssi = signal.rssi_dbm;
         link_status::set_signal(Link::halow, rssi, signal.noise_dbm);
         std::printf("halow: reply %lu/%lu avg %lu ms", static_cast<unsigned long>(replies_total),
@@ -201,27 +209,8 @@ void wifi_monitor_task(void *) {
             last_reply_ms.reset();
             quiet_since_ms.reset();
         }
-        if (wifi.bus_stuck()) {
-            // a dead chip, or a bus the SDIO abort could not clear, recovers only through a reset
-            std::printf("wifi: bus keeps failing, rebooting the MCU\n");
-            osDelay(100);
-            NVIC_SystemReset();
-        }
-        // force rejoin
         if (!is_ap()) {
-            const uint32_t now_ms = HAL_GetTick();
-            if (!quiet_since_ms.has_value() || heard_recently(last_reply_ms) ||
-                !wifi.is_peer_up()) {
-                quiet_since_ms = now_ms;
-            }
-            if (now_ms - *quiet_since_ms > REJOIN_AFTER_MS) {
-                std::printf("wifi: no replies for %lu ms, rejoining\n",
-                            static_cast<unsigned long>(now_ms - *quiet_since_ms));
-                quiet_since_ms.reset();
-                if (!wifi.rejoin()) {
-                    std::printf("wifi: rejoin failed\n");
-                }
-            }
+            static_cast<void>(rejoin_if_quiet(wifi, "wifi", quiet_since_ms, last_reply_ms));
         }
         wifi.poll_peer();
         link_status::count_traffic(link, wifi_local_ip());
@@ -236,7 +225,7 @@ void wifi_monitor_task(void *) {
             last_reply_ms = HAL_GetTick();
             ++replies;
         }
-        const Radio::Signal signal = wifi.signal();
+        const RadioSignal signal = wifi.signal();
         const std::optional<int32_t> rssi = signal.rssi_dbm;
         link_status::record_heartbeats(link, sent, replies, rtt_ms);
         link_status::set_signal(link, rssi, signal.noise_dbm);
@@ -254,20 +243,28 @@ void wifi_monitor_task(void *) {
     }
 }
 
+bool start_halow_ping() {
+    mmping_args args = MMPING_ARGS_DEFAULT;
+    std::strncpy(args.ping_src, halow_local_ip(), sizeof args.ping_src - 1);
+    std::strncpy(args.ping_target, halow_peer_ip(), sizeof args.ping_target - 1);
+    args.ping_interval_ms = PING_INTERVAL_MS;
+    if (mmping_start(&args) == 0) {
+        std::printf("halow: ping start failed\n");
+        return false;
+    }
+    return true;
+}
+
 bool init_halow() {
     const config::Halow settings = config::current().halow;
-    const HalowRadio::Config halow_config = {
-        .base =
-            {
-                .role = radio_role(),
-                .ssid = "mradio_range",
-                .passphrase = LINK_PASSPHRASE,
-                .local_ip = halow_local_ip(),
-                .gateway = HALOW_AP_IP,
-            },
-        .tuning = halow_tuning(settings),
+    const RadioConfig halow_config = {
+        .role = radio_role(),
+        .ssid = "mradio_range",
+        .passphrase = LINK_PASSPHRASE,
+        .local_ip = halow_local_ip(),
+        .gateway = HALOW_AP_IP,
     };
-    if (!radio.init(halow_config)) {
+    if (!radio.init(halow_config, halow_tuning(settings))) {
         return false;
     }
     if (osThreadNew(halow_monitor_task, nullptr, &HALOW_MONITOR_ATTRIBUTES) == nullptr) {
@@ -276,27 +273,23 @@ bool init_halow() {
     }
     link_status::set_active(Link::halow, true);
     led::set_initialized(Link::halow, true);
+    if (!start_halow_ping()) {
+        return false;
+    }
     return true;
 }
 
 bool init_wifi() {
     const config::Config config = config::current();
-    const config::Wifi &settings = band_settings(config);
     active_wifi_link = wifi_link(config.wifi_band);
-    const WifiRadio::Config wifi_config = {
-        .base =
-            {
-                .role = radio_role(),
-                .ssid = "mradio_wifi",
-                .passphrase = LINK_PASSPHRASE,
-                .local_ip = wifi_local_ip(),
-                .gateway = WIFI_AP_IP,
-            },
-        .band = config.wifi_band,
-        .tuning = wifi_tuning(settings),
-        .tx_power_dbm = static_cast<uint8_t>(settings.tx_power_dbm),
+    const RadioConfig wifi_config = {
+        .role = radio_role(),
+        .ssid = "mradio_wifi",
+        .passphrase = LINK_PASSPHRASE,
+        .local_ip = wifi_local_ip(),
+        .gateway = WIFI_AP_IP,
     };
-    if (!wifi.init(wifi_config)) {
+    if (!wifi.init(wifi_config, wifi_tuning(config))) {
         return false;
     }
     if (osThreadNew(wifi_monitor_task, nullptr, &WIFI_MONITOR_ATTRIBUTES) == nullptr) {
@@ -308,10 +301,7 @@ bool init_wifi() {
     return true;
 }
 
-void switch_wifi_band(WifiBand band, const config::Wifi &settings) {
-    if (!wifi.is_on()) {
-        return;
-    }
+void switch_wifi_link(WifiBand band) {
     const Link old_link = active_wifi_link;
     const Link new_link = wifi_link(band);
     link_status::set_active(old_link, false);
@@ -320,9 +310,6 @@ void switch_wifi_band(WifiBand band, const config::Wifi &settings) {
     link_status::set_active(new_link, true);
     led::set_initialized(new_link, true);
     std::printf("wifi: moving to %s GHz\n", config::wifi_band_name(band).data());
-    if (!wifi.set_band(band, wifi_tuning(settings))) {
-        std::printf("wifi: band switch failed\n");
-    }
 }
 
 } // namespace
@@ -340,28 +327,18 @@ void apply_config(const config::Config &before, const config::Config &after) {
         std::printf("eth: tunnel now sends over %s\n",
                     config::tunnel_link_name(after.tunnel_link).data());
     }
-    const config::Halow &halow_before = before.halow;
-    const config::Halow &halow_after = after.halow;
-    if ((halow_before.sub_band != halow_after.sub_band ||
-         halow_before.bw_mhz != halow_after.bw_mhz ||
-         halow_before.tx_power_dbm != halow_after.tx_power_dbm ||
-         halow_before.mcs != halow_after.mcs) &&
-        !radio.retune(halow_tuning(halow_after))) {
+    const HalowTuning halow_after = halow_tuning(after.halow);
+    if (halow_tuning(before.halow) != halow_after && !radio.retune(halow_after)) {
         std::printf("halow: retune failed\n");
     }
-    const config::Wifi &wifi_before = band_settings(before);
-    const config::Wifi &wifi_after = band_settings(after);
-    if (before.wifi_band != after.wifi_band) {
-        switch_wifi_band(after.wifi_band, wifi_after);
-    }
-    else if ((wifi_before.channel != wifi_after.channel ||
-              wifi_before.bw_mhz != wifi_after.bw_mhz) &&
-             !wifi.retune(wifi_tuning(wifi_after))) {
-        std::printf("wifi: retune failed\n");
-    }
-    if (wifi_before.tx_power_dbm != wifi_after.tx_power_dbm &&
-        !wifi.set_tx_power(static_cast<uint8_t>(wifi_after.tx_power_dbm))) {
-        std::printf("wifi: tx power change failed\n");
+    const WifiTuning wifi_after = wifi_tuning(after);
+    if (wifi_tuning(before) != wifi_after) {
+        if (!wifi.retune(wifi_after)) {
+            std::printf("wifi: retune failed\n");
+        }
+        else if (before.wifi_band != after.wifi_band) {
+            switch_wifi_link(after.wifi_band);
+        }
     }
     sync_port_rules(after.port_rules);
 }
@@ -369,13 +346,14 @@ void apply_config(const config::Config &before, const config::Config &after) {
 config::Config running_config() {
     config::Config running = config::current();
     if (radio.is_on()) {
-        running.halow.sub_band = radio.sub_band();
-        running.halow.bw_mhz = 1 << static_cast<int>(radio.bandwidth());
+        const HalowTuning halow_running = radio.tuning();
+        running.halow.sub_band = halow_running.sub_band;
+        running.halow.bw_mhz = 1 << static_cast<int>(halow_running.bandwidth);
     }
     if (wifi.is_on()) {
-        const WifiRadio::Tuning wifi_running = wifi.tuning();
+        const WifiTuning wifi_running = wifi.tuning();
         config::Wifi &running_wifi =
-            wifi.band() == WifiBand::ghz2_4 ? running.wifi_2_4 : running.wifi_5;
+            wifi_running.band == WifiBand::ghz2_4 ? running.wifi_2_4 : running.wifi_5;
         running_wifi.channel = wifi_running.channel;
         running_wifi.bw_mhz = wifi_running.bw_mhz;
     }

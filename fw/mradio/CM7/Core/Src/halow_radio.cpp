@@ -13,15 +13,15 @@ namespace mrover {
 namespace {
 
 template <typename LinkArgs>
-[[nodiscard]] bool fill_credentials(LinkArgs &args, const Radio::BaseConfig &base) {
-    if (base.ssid.empty() || base.ssid.size() > MMWLAN_SSID_MAXLEN ||
-        !copy_c_string(args.passphrase, base.passphrase)) {
+bool fill_credentials(LinkArgs &args, const RadioConfig &config) {
+    if (config.ssid.empty() || config.ssid.size() > MMWLAN_SSID_MAXLEN ||
+        !copy_c_string(args.passphrase, config.passphrase)) {
         return false;
     }
-    std::memcpy(args.ssid, base.ssid.data(), base.ssid.size());
-    args.ssid_len = static_cast<uint16_t>(base.ssid.size());
+    std::memcpy(args.ssid, config.ssid.data(), config.ssid.size());
+    args.ssid_len = static_cast<uint16_t>(config.ssid.size());
     args.security_type = MMWLAN_SAE;
-    args.passphrase_len = static_cast<uint16_t>(base.passphrase.size());
+    args.passphrase_len = static_cast<uint16_t>(config.passphrase.size());
     return true;
 }
 
@@ -39,50 +39,49 @@ mmwlan_mcs to_mmwlan_mcs(std::optional<uint8_t> mcs) {
 
 } // namespace
 
-bool HalowRadio::init(const Config &config) { // TODO: Why not just have a config as the member variable (m_config)?
-    const BaseConfig &base = config.base;
-    if (!begin_init(base.role)) {
+bool HalowRadio::init(const RadioConfig &config, const HalowTuning &tuning) {
+    if (m_mutex != nullptr) {
         return false;
     }
-    m_sub_band = config.tuning.sub_band;
-    m_bandwidth = config.tuning.bandwidth;
-    m_max_tx_power_dbm = config.tuning.max_tx_power_dbm;
-    m_mcs = config.tuning.mcs;
+    m_role = config.role;
+    m_tuning = tuning;
+    m_mutex = osMutexNew(nullptr);
+    m_tuning_mutex = osMutexNew(nullptr);
+    if (m_mutex == nullptr || m_tuning_mutex == nullptr) {
+        std::printf("halow: mutex create failed\n");
+        return false;
+    }
+
     bool credentials_fit = false;
     if (is_ap()) {
         mmwlan_ap_args ap_args = MMWLAN_AP_ARGS_INIT;
-        credentials_fit = fill_credentials(ap_args, base);
-        ap_args.sta_status_cb = on_station_change; // TODO: This runs when a client associates or disassociates. No need to ping (mmwlan_ap_get_sta_status() if you don't want it to be event driven)
+        credentials_fit = fill_credentials(ap_args, config);
+        ap_args.sta_status_cb = ap_link_status_callback;
         ap_args.sta_status_cb_arg = this;
         m_link_args.emplace<mmwlan_ap_args>(ap_args);
     }
     else {
         mmwlan_sta_args sta_args = MMWLAN_STA_ARGS_INIT;
-        credentials_fit = fill_credentials(sta_args, base);
-        // remove exponential backoff
+        credentials_fit = fill_credentials(sta_args, config);
         sta_args.scan_interval_base_s = 1;
         sta_args.scan_interval_limit_s = 1;
         m_link_args.emplace<mmwlan_sta_args>(sta_args);
     }
 
-    // filled before mmwlan_init so a bad config fails before the chip boots
     mmipal_init_args ip_args = MMIPAL_INIT_ARGS_DEFAULT;
     ip_args.mode = MMIPAL_STATIC;
     ip_args.ip6_mode = MMIPAL_IP6_DISABLED;
-    if (!credentials_fit || !copy_c_string(ip_args.ip_addr, base.local_ip) ||
-        !copy_c_string(ip_args.netmask, base.netmask) ||
-        !copy_c_string(ip_args.gateway_addr, base.gateway)) {
+    if (!credentials_fit || !copy_c_string(ip_args.ip_addr, config.local_ip) ||
+        !copy_c_string(ip_args.netmask, config.netmask) ||
+        !copy_c_string(ip_args.gateway_addr, config.gateway)) {
         std::printf("halow: config has an empty or oversized field\n");
-        return false;
-    }
-    m_mutex = osMutexNew(nullptr);
-    if (m_mutex == nullptr) {
-        std::printf("halow: mutex create failed\n");
         return false;
     }
 
     mmwlan_init();
-    if (!boot()) {
+    const mmwlan_boot_args boot_args = MMWLAN_BOOT_ARGS_INIT;
+    if (!write_tuning(m_tuning) || !succeeded(mmwlan_boot(&boot_args), "boot") ||
+        !succeeded(mmwlan_set_power_save_mode(MMWLAN_PS_DISABLED), "power save disable")) {
         return false;
     }
 
@@ -95,30 +94,34 @@ bool HalowRadio::init(const Config &config) { // TODO: Why not just have a confi
         std::printf("halow: ip init failed\n");
         return false;
     }
-    mmipal_set_ext_link_status_callback(on_link_status, this);
-
-    if (!start()) {
+    if (!is_ap()) {
+        mmipal_set_ext_link_status_callback(sta_link_status_callback, this);
+    }
+    if (!start(m_tuning)) {
         return false;
     }
-    finish_init();
+    m_on = true;
     return true;
 }
 
-bool HalowRadio::retune(const Tuning &tuning) {
+bool HalowRadio::retune(const HalowTuning &tuning) {
     if (!is_on()) {
         return false;
     }
     const MutexLock lock{m_mutex};
-    m_sub_band = tuning.sub_band;
-    m_bandwidth = tuning.bandwidth;
-    m_max_tx_power_dbm = tuning.max_tx_power_dbm;
-    m_mcs = tuning.mcs;
-    set_peer_up(false);
-    // the chip stays booted, since a shutdown could wait forever on a scan the chip never ends
-    const mmwlan_status disabled = is_ap() ? mmwlan_ap_disable() : mmwlan_sta_disable();
-    const bool tuned = succeeded(disabled, "link disable") && apply_tuning();
-    // the link comes back even when a setting was refused, so a bad retune never strands the radio
-    return start() && tuned;
+    if (!succeeded(is_ap() ? mmwlan_ap_disable() : mmwlan_sta_disable(), "link disable")) {
+        return false;
+    }
+    m_peer_up = false;
+    if (write_tuning(tuning) && start(tuning)) {
+        const MutexLock tuning_lock{m_tuning_mutex};
+        m_tuning = tuning;
+        return true;
+    }
+    if (!write_tuning(m_tuning) || !start(m_tuning)) {
+        std::printf("halow: restoring the previous tuning failed\n");
+    }
+    return false;
 }
 
 bool HalowRadio::rejoin() {
@@ -127,39 +130,25 @@ bool HalowRadio::rejoin() {
         return false;
     }
     const MutexLock lock{m_mutex};
-    set_peer_up(false);
-    // leaves the chip booted, so unlike a restart it never waits on a scan the chip may not end // TODO: make comments more understandable
+    m_peer_up = false;
     return succeeded(mmwlan_sta_disable(), "sta disable") &&
            succeeded(mmwlan_sta_enable(sta_args, nullptr), "sta enable");
 }
 
-bool HalowRadio::boot() {
-    const mmwlan_boot_args boot_args = MMWLAN_BOOT_ARGS_INIT;
-    return apply_tuning() && succeeded(mmwlan_boot(&boot_args), "boot") &&
-           succeeded(mmwlan_set_power_save_mode(MMWLAN_PS_DISABLED), "power save disable");
-}
-
-// the channel list needs the link disabled, and the power cap applies at the next channel switch
-bool HalowRadio::apply_tuning() {
-    // zero turns morselib's cap off rather than meaning 0 dBm
-    const uint16_t max_tx_power_dbm = std::max<uint16_t>(m_max_tx_power_dbm, 1);
-    return succeeded(mmwlan_set_channel_list(&halow::channel_list(m_sub_band, m_bandwidth)),
-                     "set channel list") &&
+bool HalowRadio::write_tuning(const HalowTuning &tuning) {
+    const uint16_t max_tx_power_dbm = std::max<uint16_t>(tuning.max_tx_power_dbm, 1);
+    return succeeded(
+               mmwlan_set_channel_list(&halow::channel_list(tuning.sub_band, tuning.bandwidth)),
+               "set channel list") &&
            succeeded(mmwlan_override_max_tx_power(max_tx_power_dbm), "max tx power") &&
-           succeeded(mmwlan_ate_override_rate_control(to_mmwlan_mcs(m_mcs), MMWLAN_BW_NONE,
+           succeeded(mmwlan_ate_override_rate_control(to_mmwlan_mcs(tuning.mcs), MMWLAN_BW_NONE,
                                                       MMWLAN_GI_NONE),
                      "mcs override");
 }
 
-SubBand HalowRadio::sub_band() const { return m_sub_band; }
-
-halow::Bandwidth HalowRadio::bandwidth() const { return m_bandwidth; }
-
-// TODO: consider consolidating where stats are sampled
 link_status::TxStats HalowRadio::sample_tx_stats() {
-    link_status::TxStats tx{.mcs = std::nullopt,
-                            .packets = std::nullopt,
-                            .failed = std::nullopt};
+    link_status::TxStats tx{.mcs = std::nullopt, .packets = std::nullopt, .failed = std::nullopt};
+    const MutexLock lock{m_mutex};
     mmwlan_rc_stats *const rc_stats = mmwlan_get_rc_stats();
     if (rc_stats == nullptr) {
         return tx;
@@ -187,8 +176,17 @@ link_status::TxStats HalowRadio::sample_tx_stats() {
     return tx;
 }
 
-Radio::Signal HalowRadio::read_signal() const {
-    Signal signal;
+HalowTuning HalowRadio::tuning() const {
+    const MutexLock tuning_lock{m_tuning_mutex};
+    return m_tuning;
+}
+
+RadioSignal HalowRadio::signal() const {
+    if (!is_peer_up()) {
+        return {};
+    }
+    const MutexLock lock{m_mutex};
+    RadioSignal signal;
     if (const int32_t rssi = mmwlan_get_rssi(); rssi != INT32_MIN) {
         signal.rssi_dbm = rssi;
     }
@@ -199,8 +197,8 @@ Radio::Signal HalowRadio::read_signal() const {
     return signal;
 }
 
-bool HalowRadio::start() {
-    const mmwlan_s1g_channel &channel = halow::operating_channel(m_sub_band, m_bandwidth);
+bool HalowRadio::start(const HalowTuning &tuning) {
+    const mmwlan_s1g_channel &channel = halow::operating_channel(tuning.sub_band, tuning.bandwidth);
     mmwlan_status status = MMWLAN_ERROR;
     if (auto *const ap_args = std::get_if<mmwlan_ap_args>(&m_link_args)) {
         ap_args->op_class = static_cast<uint16_t>(channel.global_operating_class);
@@ -216,24 +214,21 @@ bool HalowRadio::start() {
     std::printf("halow: %s on %lu kHz at %u MHz, channel %u, power cap %u dBm\n",
                 is_ap() ? "ap" : "sta", static_cast<unsigned long>(channel.centre_freq_hz / 1000),
                 static_cast<unsigned>(channel.bw_mhz), static_cast<unsigned>(channel.s1g_chan_num),
-                static_cast<unsigned>(m_max_tx_power_dbm));
+                static_cast<unsigned>(tuning.max_tx_power_dbm));
     return true;
 }
 
-void HalowRadio::on_station_change(const mmwlan_ap_sta_status *status, void *arg) { // TODO: The station can tell when the peer is connected so why are we pinging??? MM has ap sta_status callback
+void HalowRadio::ap_link_status_callback(const mmwlan_ap_sta_status *status, void *arg) {
     const bool authorized = status->state == MMWLAN_AP_STA_AUTHORIZED;
     std::printf("halow: station aid %u %s\n", static_cast<unsigned>(status->aid),
                 authorized ? "authorized" : "not authorized");
-    static_cast<HalowRadio *>(arg)->set_peer_up(authorized);
+    static_cast<HalowRadio *>(arg)->m_peer_up = authorized;
 }
 
-void HalowRadio::on_link_status(const mmipal_link_status *status, void *arg) {
-    auto *const radio = static_cast<HalowRadio *>(arg);
+void HalowRadio::sta_link_status_callback(const mmipal_link_status *status, void *arg) {
     const bool up = status->link_state == MMIPAL_LINK_UP;
     std::printf("halow: link %s, ip %s\n", up ? "up" : "down", status->ip_addr);
-    if (!radio->is_ap()) {
-        radio->set_peer_up(up);
-    }
+    static_cast<HalowRadio *>(arg)->m_peer_up = up;
 }
 
 } // namespace mrover
