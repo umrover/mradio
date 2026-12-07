@@ -32,17 +32,8 @@ struct ChannelLimits {
 };
 
 constexpr std::array<ChannelLimits, 11> WIFI_2_4_CHANNELS{{
-    {1, 40, 30},
-    {2, 40, 30},
-    {3, 40, 30},
-    {4, 40, 30},
-    {5, 40, 30},
-    {6, 40, 30},
-    {7, 40, 30},
-    {8, 40, 30},
-    {9, 40, 30},
-    {10, 40, 30},
-    {11, 40, 30},
+    {1, 40, 30}, {2, 40, 30}, {3, 40, 30}, {4, 40, 30}, {5, 40, 30}, {6, 40, 30},
+    {7, 40, 30}, {8, 40, 30}, {9, 40, 30}, {10, 40, 30}, {11, 40, 30},
 }};
 
 constexpr std::array<ChannelLimits, 25> WIFI_5_CHANNELS{{
@@ -255,35 +246,37 @@ ApiResult<Wifi> read_wifi(JsonVariantConst value, std::string_view path) {
     return Wifi{.channel = *channel, .bw_mhz = *bw, .tx_power_dbm = *pwr};
 }
 
-std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate) { // TODO: WTF is a patch
-    TRY_READ(net, read_net(root["net"], "net")).error();
-    TRY_READ(halow, read_halow(root["halow"], "halow")).error();
-    TRY_READ(wifi_2_4, read_wifi(root["wifi_2_4"], "wifi_2_4")).error();
-    TRY_READ(wifi_5, read_wifi(root["wifi_5"], "wifi_5")).error();
-    TRY_READ(text, read_string(root["role"], "role")).error();
-    TRY_READ(wifi_band, read_wifi_band(root["wifi_band"], "wifi_band")).error();
-
-    if (text == "base") {
-        candidate.role = Role::base;
+ApiResult<Config> read_patch(JsonVariantConst root) { // TODO: WTF is a patch
+    TRY_READ(role_text, read_string(root["role"], "role"));
+    Role role;
+    if (role_text == "base") {
+        role = Role::base;
     }
-    else if (text == "rover") {
-        candidate.role = Role::rover;
+    else if (role_text == "rover") {
+        role = Role::rover;
     }
     else {
-        return make_error(400, "out_of_range", "", "expected \"base\" or \"rover\"").error();
+        return make_error(400, "out_of_range", "", "expected \"base\" or \"rover\"");
     }
 
-    TRY_READ(port_rules, read_port_rules(root["port_rules"], "port_rules")).error();
-    TRY_READ(tunnel_link, read_tunnel_link(root["tunnel_link"], "tunnel_link")).error();
+    TRY_READ(net, read_net(root["net"], "net"));
+    TRY_READ(halow, read_halow(root["halow"], "halow"));
+    TRY_READ(wifi_2_4, read_wifi(root["wifi_2_4"], "wifi_2_4"));
+    TRY_READ(wifi_5, read_wifi(root["wifi_5"], "wifi_5"));
+    TRY_READ(wifi_band, read_wifi_band(root["wifi_band"], "wifi_band"));
+    TRY_READ(tunnel_link, read_tunnel_link(root["tunnel_link"], "tunnel_link"));
+    TRY_READ(port_rules, read_port_rules(root["port_rules"], "port_rules"));
 
-    candidate.net = *net;
-    candidate.halow = *halow;
-    candidate.wifi_2_4 = *wifi_2_4;
-    candidate.wifi_5 = *wifi_5;
-    candidate.tunnel_link = *tunnel_link;
-    candidate.port_rules = *port_rules;
-    candidate.wifi_band = *wifi_band;
-    return std::nullopt;
+    return Config{
+        .role = role,
+        .net = *net,
+        .halow = *halow,
+        .wifi_2_4 = *wifi_2_4,
+        .wifi_5 = *wifi_5,
+        .wifi_band = *wifi_band,
+        .tunnel_link = *tunnel_link,
+        .port_rules = std::move(*port_rules),
+    };
 }
 
 std::optional<ApiError> validate_net(const Net &net) {
@@ -362,35 +355,31 @@ bool other_link_up(Link retuned_link) {
 }
 
 // parses body and checks every field
-std::optional<ApiError> read_valid_patch(std::string_view body, const Config &previous,
-                                         Config &candidate) {
+ApiResult<Config> read_valid_patch(std::string_view body) {
     ArduinoJson::JsonDocument patch;
     const ArduinoJson::DeserializationError parse_error = deserializeJson(patch, body);
     if (parse_error == ArduinoJson::DeserializationError::NoMemory) {
-        return make_error(500, "internal", "", "out of memory").error();
+        return make_error(500, "internal", "", "out of memory");
     }
     if (parse_error || !patch.is<JsonObjectConst>()) {
-        return make_error(400, "bad_json", "", "body must be one JSON object").error();
+        return make_error(400, "bad_json", "", "body must be one JSON object");
     }
 
-    candidate = previous;
-    if (auto error = read_patch(patch.as<JsonVariantConst>(), candidate)) {
-        return error;
-    }
+    TRY_READ(candidate, read_patch(patch.as<JsonVariantConst>()));
 
-    if (auto error = validate_net(candidate.net)) {
-        return error;
+    if (auto error = validate_net(candidate->net)) {
+        return std::unexpected(*error);
     }
-    if (auto error = validate_halow(candidate.halow)) {
-        return error;
+    if (auto error = validate_halow(candidate->halow)) {
+        return std::unexpected(*error);
     }
-    if (auto error = validate_wifi("wifi_2_4", candidate.wifi_2_4, WIFI_2_4_CHANNELS)) {
-        return error;
+    if (auto error = validate_wifi("wifi_2_4", candidate->wifi_2_4, WIFI_2_4_CHANNELS)) {
+        return std::unexpected(*error);
     }
-    if (auto error = validate_wifi("wifi_5", candidate.wifi_5, WIFI_5_CHANNELS)) {
-        return error;
+    if (auto error = validate_wifi("wifi_5", candidate->wifi_5, WIFI_5_CHANNELS)) {
+        return std::unexpected(*error);
     }
-    return std::nullopt;
+    return candidate;
 }
 
 void make_current(Config candidate) {
@@ -451,21 +440,21 @@ std::unexpected<ApiError>
 make_error(int status, std::string_view code, std::string_view field,
            std::string_view reason) { // TODO: Necessity question? A: string view to string -kevin
     return std::unexpected(ApiError{.status = status,
-                           .code = std::string{code},
-                           .field = std::string{field},
-                           .reason = std::string{reason}});
+                                    .code = std::string{code},
+                                    .field = std::string{field},
+                                    .reason = std::string{reason}});
 }
 
 void init() {
     current_mutex = osMutexNew(nullptr);
     if (const auto stored = storage::load()) {
-        Change change;
-        if (const auto error = read_valid_patch(*stored, current_config, change.config)) {
+        auto config = read_valid_patch(*stored);
+        if (!config) {
             std::printf("config: saved config rejected at %s, using defaults\n",
-                        error->field.c_str());
+                        config.error().field.c_str());
         }
         else {
-            make_current(std::move(change.config));
+            make_current(std::move(*config));
         }
     }
     booted_role = current_config.role;
@@ -480,9 +469,11 @@ Role boot_role() { return booted_role; }
 
 std::optional<ApiError> plan_patch(std::string_view body, Change &change) {
     const Config &previous = current_config;
-    if (auto error = read_valid_patch(body, previous, change.config)) {
-        return error;
+    auto config = read_valid_patch(body);
+    if (!config) {
+        return config.error();
     }
+    change.config = *config;
     const int retuned_count = int{retuned(change.config.halow, previous.halow)} +
                               int{retuned(change.config.wifi_2_4, previous.wifi_2_4)} +
                               int{retuned(change.config.wifi_5, previous.wifi_5)} +
@@ -501,9 +492,11 @@ std::optional<ApiError> plan_patch(std::string_view body, Change &change) {
 }
 
 std::optional<ApiError> plan_peer_patch(std::string_view body, Change &change) {
-    if (auto error = read_valid_patch(body, current_config, change.config)) {
-        return error;
+    auto config = read_valid_patch(body);
+    if (!config) {
+        return config.error();
     }
+    change.config = *config;
     find_shared_changes(change, current_config);
     return std::nullopt;
 }
