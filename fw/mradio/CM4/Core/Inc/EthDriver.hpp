@@ -3,7 +3,7 @@
 #include "stm32h7xx_hal.h"
 #include "PacketInfo.hpp"
 #include "cmsis_os2.h"
-#include "eth_bridge.hpp"
+#include "EthBridge.hpp"
 #include <cstdint>
 
 extern ETH_HandleTypeDef heth;
@@ -18,19 +18,33 @@ namespace mrover {
         osThreadId_t rx_task = nullptr;
         osSemaphoreId_t rx_semaphore = nullptr;
 
-        eth_bridge::MacAddress mac_address{};
+        // addresses and port state
+        MacAddress mac_address{};
         uint32_t phy_address = 0;
-        eth_bridge::PortState port_state = eth_bridge::PortState::down;
+        PortState port_state = PortState::down;
 
         // entry function for rx task
         static void rxTaskEntry(void* argument);
 
+        // resets ethernet phy
         void resetPhy();
+
+        // initialize ethernet mac
         bool initMac();
+
+        // find ethernet phy
         bool findPhy();
+
+        // reads register from ethernet phy
         bool readPhy(uint32_t reg, uint32_t& value);
-        eth_bridge::PortState bringLinkUp();
+
+        // configures ethernet mac to match phy and returns resulting port state
+        PortState bringLinkUp();
+
+        // polls ethernet phy to find any link changes
         void syncLinkWithPhy();
+
+        // true when it stopped at the turn limit, so frames may still be waiting
         bool readFrames();
 
     public:
@@ -54,6 +68,7 @@ namespace mrover {
         // signal incoming packet
         void notifyRxFromISR();
 
+        // checks for active ethernet link
         bool isLinkUp() const;
     };
 }

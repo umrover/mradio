@@ -12,7 +12,7 @@
 #include "RingBuffer.hpp"
 #include "cmsis_os2.h"
 #include "cy_network_buffer.h"
-#include "eth_bridge.hpp"
+#include "EthBridge.hpp"
 #include "link_status.hpp"
 #include "lwip/etharp.h"
 #include "lwip/ip4.h"
@@ -27,8 +27,6 @@ extern "C" enum mmwlan_tx_flow_control_state mmhal_wlan_pktmem_tx_flow_control_s
 
 namespace mrover::eth {
 namespace {
-
-using eth_bridge::PortState;
 
 constexpr uint16_t MTU_BYTES = 1500;
 constexpr uint16_t ETH_HEADER_BYTES = 14;
@@ -57,7 +55,7 @@ constexpr osThreadAttr_t ETH_TASK_ATTRIBUTES = {
 };
 
 struct RemoteMac {
-    eth_bridge::MacAddress mac{};
+    MacAddress mac{};
     uint32_t seen_ms = 0;
     bool used = false;
 };
@@ -84,7 +82,7 @@ struct TunnelStats {
     std::atomic<uint32_t> backlogged{0};
 };
 
-eth_bridge::MacAddress mac_address;
+MacAddress mac_address;
 netif eth_netif;
 osSemaphoreId_t frames_ready = nullptr;
 
@@ -93,17 +91,16 @@ osSemaphoreId_t frames_ready = nullptr;
 bool tunnel_open = false;
 std::optional<ip_addr_t> halow_peer;
 std::optional<ip_addr_t> wifi_peer;
-Link wifi_link = Link::wifi_5;
 std::atomic<TunnelLink> tunnel_link = TunnelLink::wifi;
 TunnelStats tunnel_stats;
 // only touched under the core lock
 std::array<RemoteMac, REMOTE_MAC_SLOTS> remote_macs;
 BufferSlot tunnel_rx_slot;
-eth_bridge::PortRuleCache port_rules_cache;
+PortRuleCache port_rules_cache;
 
 bool is_up(PortState state) { return state >= PortState::up_10_half; }
 
-PortState port_state() { return eth_bridge::read_from_cm4(eth_bridge::shared.port_state); }
+PortState port_state() { return read_from_cm4(shared.port_state); }
 
 PortState wait_for_port() {
     for (uint32_t waited_ms = 0; waited_ms < PORT_START_TIMEOUT_MS;
@@ -137,7 +134,7 @@ bool link_up(Link link) { return link_status::snapshot(link).up; }
 
 std::optional<Peer> choose_peer() {
     if (tunnel_link == TunnelLink::wifi) {
-        if (wifi_peer && link_up(wifi_link)) {
+        if (wifi_peer && (link_up(Link::wifi_2_4) || link_up(Link::wifi_5))) {
             return Peer{.address = *wifi_peer, .max_bytes = WIFI_TUNNEL_MAX, .wifi = true};
         }
         return std::nullopt;
@@ -470,7 +467,7 @@ void print_tunnel_stats() {
         static_cast<unsigned long>(now[0]), static_cast<unsigned long>(now[1]),
         static_cast<unsigned long>(now[2]), static_cast<unsigned long>(now[3]),
         static_cast<unsigned long>(now[4]),
-        static_cast<unsigned long>(eth_bridge::read_from_cm4(eth_bridge::shared.cm4_load_pct)));
+        static_cast<unsigned long>(read_from_cm4(shared.cm4_load_pct)));
 }
 
 void eth_task(void *) {
@@ -497,8 +494,8 @@ void eth_task(void *) {
 // lwIP calls this only under the core lock
 err_t transmit(netif * /*interface*/, pbuf *packet) {
     if (packet->tot_len < ETH_HEADER_BYTES || packet->tot_len > MTU) {
-        eth_bridge::count_drop(
-            eth_bridge::shared.rx_ring_dropped[static_cast<std::size_t>(PacketPriority::HIGH)]);
+        count_drop(
+            shared.rx_ring_dropped[static_cast<std::size_t>(PacketPriority::HIGH)]);
         return ERR_MEM;
     }
     std::array<uint8_t, ETH_HWADDR_LEN> destination{};
@@ -554,7 +551,6 @@ void open_tunnel() {
     for (const Link link : {Link::wifi_5, Link::wifi_2_4}) {
         if (const std::optional<ip_addr_t> peer = parse_peer(link)) {
             wifi_peer = peer;
-            wifi_link = link;
         }
     }
     tunnel_open = true;
@@ -565,7 +561,7 @@ void open_tunnel() {
 void set_tunnel_link(TunnelLink link) { tunnel_link = link; }
 
 bool init(const ip4_addr_t &ip, const ip4_addr_t &mask) {
-    mac_address = eth_bridge::shared.mac_address;
+    mac_address = shared.mac_address;
     switch (wait_for_port()) {
     case PortState::starting:
         std::printf("eth: CM4 never brought the port up\n");
@@ -590,14 +586,14 @@ bool init(const ip4_addr_t &ip, const ip4_addr_t &mask) {
         return false;
     }
     open_tunnel();
-    eth_bridge::listen(eth_bridge::HSEM_TX_RING, HSEM1_IRQn);
+    listen(HSEM_TX_RING, HSEM1_IRQn);
     if (osThreadNew(eth_task, nullptr, &ETH_TASK_ATTRIBUTES) == nullptr) {
         std::printf("eth: task create failed\n");
         return false;
     }
     std::printf(
         "eth: on CM4, phy at %lu, mac %02x:%02x:%02x:%02x:%02x:%02x\n",
-        static_cast<unsigned long>(eth_bridge::read_from_cm4(eth_bridge::shared.phy_address)),
+        static_cast<unsigned long>(read_from_cm4(shared.phy_address)),
         mac_address[0], mac_address[1], mac_address[2], mac_address[3], mac_address[4],
         mac_address[5]);
     return true;
@@ -637,7 +633,7 @@ void cy_wifi_tx_frame_released(void) {
 }
 
 void HAL_HSEM_FreeCallback(uint32_t mask) {
-    if (mrover::eth_bridge::take_notification(mrover::eth_bridge::HSEM_TX_RING, mask)) {
+    if (mrover::take_notification(mrover::HSEM_TX_RING, mask)) {
         osSemaphoreRelease(mrover::eth::frames_ready);
     }
 }

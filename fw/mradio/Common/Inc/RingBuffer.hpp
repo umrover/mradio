@@ -8,14 +8,11 @@
 
 #include "PacketInfo.hpp"
 
-#define TX_RB_CAPACITY 8 // capacity of each TX priority ring buffer
-#define RX_RB_CAPACITY 4 // capacity of each RX priority ring buffer
-
-static_assert((TX_RB_CAPACITY & (TX_RB_CAPACITY - 1)) == 0, "the indices wrap at 2^32, which must stay a slot boundary");
-static_assert((RX_RB_CAPACITY & (RX_RB_CAPACITY - 1)) == 0, "the indices wrap at 2^32, which must stay a slot boundary");
+#define TX_RB_CAPACITY 8 // capacity of each tx ring buffer
+#define RX_RB_CAPACITY 4 // capacity of each rx ring buffer
 
 namespace mrover {
-    // struct for each slot in ring buffer, aligned so DMA bursts into it never cross a 1 KB boundary
+    // struct for each slot in ring buffer
     struct alignas(32) BufferSlot {
         std::array<uint8_t, MTU> packet{}; // raw packet
         uint16_t len = 0; // length of the packet
@@ -30,17 +27,32 @@ namespace mrover {
         uint32_t m_hsem{0}; // hardware semaphore notified on push
         PacketPriority m_priority{PacketPriority::LOW}; // priority ring index for drop stats
 
+        // returns true if the buffer is full, false otherwise
         bool isFull(std::size_t capacity) const;
+
+        // claims the next available slot in a ring buffer
         BufferSlot* reserve(BufferSlot* buf, std::size_t capacity);
+
+        // publishes a newly filled slot to consumer core
         void commitPush();
+
+        // gets the next available slot
         const BufferSlot* front(const BufferSlot* buf, std::size_t capacity) const;
+
+        // commits a pop to producer core
         void commitPop();
+
+        // counts a drop for the ring buffer
         void countDrop() const;
-        bool pushBytes(BufferSlot* buf, std::size_t capacity, const uint8_t* packet, uint16_t len,
-                       SlotType slot_type);
+
+        // pushes buffer into the ring buffer
+        bool pushBytes(BufferSlot* buf, std::size_t capacity, const uint8_t* packet, uint16_t len, SlotType slot_type);
 
     public:
+        // initialize ring buffer
         void init(uint32_t hsem_id = 0, PacketPriority priority = PacketPriority::LOW);
+
+        // returns true if the buffer is empty, false otherwise
         bool isEmpty() const;
     };
 
@@ -53,7 +65,7 @@ namespace mrover {
     public:
         bool isFull() const { return RingBufferBase::isFull(Capacity); }
 
-        // pushes a contiguous packet into the end of the buffer using FIFO order, returns false on failure
+        // pushes a contiguous packet into the end of the buffer, returns false on failure
         bool push(const uint8_t* packet, uint16_t len, SlotType slot_type = SlotType::SINGLE_FRAME) {
             return pushBytes(m_buf.data(), Capacity, packet, len, slot_type);
         }
@@ -65,15 +77,18 @@ namespace mrover {
                 countDrop();
                 return false;
             }
+
             BufferSlot* const slot = reserve(m_buf.data(), Capacity);
             if (slot == nullptr) {
                 countDrop();
                 return false;
             }
+
             slot->slot_type = slot_type;
             slot->len = len;
             fill(slot->packet.data());
             commitPush();
+            
             return true;
         }
 
@@ -81,12 +96,11 @@ namespace mrover {
         template <typename Fn>
         bool pop(Fn&& fn) {
             using Ret = std::invoke_result_t<Fn, const BufferSlot&>;
-            static_assert(std::is_void_v<Ret> || std::is_same_v<Ret, bool>,
-                          "pop callback must return void or bool");
             const BufferSlot* const slot = front(m_buf.data(), Capacity);
             if (slot == nullptr) {
                 return false;
             }
+
             if constexpr (std::is_same_v<Ret, bool>) {
                 if (!fn(*slot)) {
                     return false;
@@ -94,22 +108,18 @@ namespace mrover {
             } else {
                 fn(*slot);
             }
+
             commitPop();
             return true;
         }
     };
 
-    static_assert(std::atomic<uint32_t>::is_always_lock_free);
-
-    // frames from ethernet toward the radios, CM4 pushes and CM7 pops
     extern std::array<RingBuffer<TX_RB_CAPACITY>, NUM_PACKET_PRIORITIES> tx_ring_bufs;
-    // frames from the radios toward ethernet, CM7 pushes and CM4 pops
     extern std::array<RingBuffer<RX_RB_CAPACITY>, NUM_PACKET_PRIORITIES> rx_ring_bufs;
-
+    
     inline RingBuffer<TX_RB_CAPACITY>& tx_ring(PacketPriority priority) {
         return tx_ring_bufs[static_cast<std::size_t>(priority)];
     }
-
     inline RingBuffer<RX_RB_CAPACITY>& rx_ring(PacketPriority priority) {
         return rx_ring_bufs[static_cast<std::size_t>(priority)];
     }
@@ -124,4 +134,6 @@ namespace mrover {
         }
         return false;
     }
+
+    static_assert(std::atomic<uint32_t>::is_always_lock_free);
 }

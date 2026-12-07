@@ -1,9 +1,11 @@
 #include "config.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <charconv>
 #include <cstdio>
+#include <span>
 #include <utility>
 
 #include "cmsis_os2.h"
@@ -23,8 +25,34 @@ using ApiResult = std::expected<T, ApiError>;
 // FCC limits
 constexpr std::int32_t TX_POWER_MIN_DBM = 0;
 constexpr std::int32_t TX_POWER_MAX_DBM = 30;
-constexpr std::int32_t UNII_1_2_TX_POWER_MAX_DBM = 24;
-constexpr std::int32_t LAST_UNII_2_CHANNEL = 144;
+
+struct ChannelLimits {
+    std::int32_t channel;
+    std::int32_t max_bw_mhz;
+    std::int32_t max_tx_power_dbm;
+};
+
+constexpr std::array<ChannelLimits, 11> WIFI_2_4_CHANNELS{{
+    {1, 40, 30},
+    {2, 40, 30},
+    {3, 40, 30},
+    {4, 40, 30},
+    {5, 40, 30},
+    {6, 40, 30},
+    {7, 40, 30},
+    {8, 40, 30},
+    {9, 40, 30},
+    {10, 40, 30},
+    {11, 40, 30},
+}};
+
+constexpr std::array<ChannelLimits, 25> WIFI_5_CHANNELS{{
+    {36, 80, 24},  {40, 80, 24},  {44, 80, 24},  {48, 80, 24},  {52, 80, 24},
+    {56, 80, 24},  {60, 80, 24},  {64, 80, 24},  {100, 80, 24}, {104, 80, 24},
+    {108, 80, 24}, {112, 80, 24}, {116, 80, 24}, {120, 80, 24}, {124, 80, 24},
+    {128, 80, 24}, {132, 80, 24}, {136, 80, 24}, {140, 80, 24}, {144, 80, 24},
+    {149, 80, 30}, {153, 80, 30}, {157, 80, 30}, {161, 80, 30}, {165, 20, 30},
+}};
 
 constexpr std::uint32_t ipv4(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t d) {
     return (a << 24) | (b << 16) | (c << 8) | d;
@@ -42,14 +70,18 @@ const Config DEFAULT_CONFIG{
     .halow = {.sub_band = static_cast<SubBand>(HALOW_SUB_BAND_INDEX),
               .bw_mhz = HALOW_BW_MHZ,
               .tx_power_dbm = HALOW_TX_POWER_DBM != 0 ? HALOW_TX_POWER_DBM : TX_POWER_MAX_DBM,
-              .mcs = std::nullopt}, // TODO: Should chop this from the config if the module is choosing it
+              .mcs = std::nullopt}, // TODO: Should chop this from the config if the module is
+                                    // choosing it A: but you could also override MCS, for testing
+                                    // it was set to auto, could chop as this as a config -kevin
     .wifi_2_4 = {.channel = 6, .bw_mhz = 20, .tx_power_dbm = 20},
     .wifi_5 = {.channel = 149, .bw_mhz = 80, .tx_power_dbm = 20},
 };
 // only the control task writes these, and it reads them without the lock
 Config current_config = DEFAULT_CONFIG;
 osMutexId_t current_mutex = nullptr;
-Role booted_role = FACTORY_ROLE; // TODO: Why not just use the default config for this. It is never read
+Role booted_role =
+    FACTORY_ROLE; // TODO: Why not just use the default config for this. It is never read
+// A: yes its read, FACTORY_ROLE should be removed tho
 
 std::string field_path(std::string_view parent, std::string_view key) {
     std::string path{parent};
@@ -70,7 +102,8 @@ ApiResult<std::int32_t> read_int(JsonVariantConst value, std::string_view path) 
     return make_error(400, "bad_type", path, "expected an integer");
 }
 
-bool printable_ascii(std::string_view text) { // TODO: is this fxn really needed
+bool printable_ascii(std::string_view text) { // TODO: is this fxn really needed A: could remove, i
+                                              // just think its convenient -kevin
     return std::all_of(text.begin(), text.end(), [](char c) { return c >= 0x20 && c <= 0x7e; });
 }
 
@@ -116,7 +149,24 @@ ApiResult<TunnelLink> read_tunnel_link(JsonVariantConst value, std::string_view 
     return make_error(400, "out_of_range", path, "expected \"halow\" or \"wifi\"");
 }
 
-std::string_view priority_name(Priority priority) { // TDOO: this seems redundant with the previous sub_band_name stuff - just store ints on disk and convert to enums
+std::optional<ApiError> read_wifi_band(JsonVariantConst value, std::string_view path,
+                                       WifiBand &out) {
+    std::string_view text;
+    if (auto error = read_string(value, path, text)) {
+        return error;
+    }
+    for (const WifiBand band : {WifiBand::ghz2_4, WifiBand::ghz5}) {
+        if (text == wifi_band_name(band)) {
+            out = band;
+            return std::nullopt;
+        }
+    }
+    return make_error(400, "out_of_range", path, "expected \"2.4\" or \"5\"");
+}
+
+std::string_view
+priority_name(Priority priority) { // TDOO: this seems redundant with the previous sub_band_name
+                                   // stuff - just store ints on disk and convert to enums
     switch (priority) {
     case Priority::low:
         return "low";
@@ -264,17 +314,17 @@ std::optional<ApiError> validate_net(const Net &net) {
     return std::nullopt;
 }
 
-std::optional<ApiError> validate_halow(const Halow &halow, const Halow &previous) { // TODO: Why do we care about the previous Halow if we're validating the new one?
-    if (halow.bw_mhz != previous.bw_mhz && !contains(std::array{1, 2, 4, 8}, halow.bw_mhz)) {
-        return make_error(400, "out_of_range", "halow.bw_mhz", "expected 1, 2, 4 or 8").error();
+std::optional<ApiError> validate_halow(const Halow &halow) {
+    if (!std::ranges::contains(std::array{1, 2, 4, 8}, halow.bw_mhz)) {
+        return make_error(400, "out_of_range", "halow.bw_mhz", "expected 1, 2, 4 or 8");
     }
-    if (halow.tx_power_dbm != previous.tx_power_dbm &&
-        !tx_power_in_range(halow.tx_power_dbm, TX_POWER_MAX_DBM)) {
+    if (halow.tx_power_dbm < TX_POWER_MIN_DBM || halow.tx_power_dbm > TX_POWER_MAX_DBM) {
         return make_error(400, "out_of_range", "halow.tx_power_dbm",
-                          tx_power_range_reason(TX_POWER_MAX_DBM)).error();
+                          "expected " + std::to_string(TX_POWER_MIN_DBM) + " to " +
+                              std::to_string(TX_POWER_MAX_DBM));
     }
-    if (halow.mcs != previous.mcs && halow.mcs && (*halow.mcs < 0 || *halow.mcs > 7)) { // TODO: nuke mcs
-        return make_error(400, "out_of_range", "halow.mcs", "expected 0 to 7 or null").error();
+    if (halow.mcs && (*halow.mcs < 0 || *halow.mcs > 7)) { // TODO: nuke mcs A: yeah probably fine
+        return make_error(400, "out_of_range", "halow.mcs", "expected 0 to 7 or null");
     }
     return std::nullopt;
 }
@@ -296,25 +346,22 @@ std::string retuned_field(std::string_view section, const Wifi &wifi, const Wifi
     return field_path(section, wifi.channel != previous.channel ? "channel" : "bw_mhz");
 }
 
-// a retune moves the power limit too, so power is checked whenever either changes
 std::optional<ApiError> validate_wifi(std::string_view section, const Wifi &wifi,
-                                      const Wifi &previous, bool channel_valid,
-                                      std::int32_t max_bw_mhz, std::int32_t max_tx_power_dbm) {
-    const bool wifi_retuned = retuned(wifi, previous);
-    if (wifi_retuned) { // TODO: WHY does its validity dependent on the previous config
-        if (!channel_valid) { // TODO: Why are we passed channel valid? Are you telling me someone tells the validate fxn if a field is valid...
-            return make_error(400, "out_of_range", field_path(section, "channel"),
-                              "not a US channel for the band").error();
-        }
-        if (!contains(std::array{20, 40, 80}, wifi.bw_mhz) || wifi.bw_mhz > max_bw_mhz) {
-            return make_error(400, "out_of_range", field_path(section, "bw_mhz"),
-                              "width not available on the channel").error();
-        }
+                                      std::span<const ChannelLimits> band) {
+    const auto limits = std::ranges::find(band, wifi.channel, &ChannelLimits::channel);
+    if (limits == band.end()) {
+        return make_error(400, "out_of_range", field_path(section, "channel"),
+                          "not a US channel for the band");
     }
-    if ((wifi_retuned || wifi.tx_power_dbm != previous.tx_power_dbm) &&
-        !tx_power_in_range(wifi.tx_power_dbm, max_tx_power_dbm)) {
+    if (!std::ranges::contains(std::array{20, 40, 80}, wifi.bw_mhz) ||
+        wifi.bw_mhz > limits->max_bw_mhz) {
+        return make_error(400, "out_of_range", field_path(section, "bw_mhz"),
+                          "width not available on the channel");
+    }
+    if (wifi.tx_power_dbm < TX_POWER_MIN_DBM || wifi.tx_power_dbm > limits->max_tx_power_dbm) {
         return make_error(400, "out_of_range", field_path(section, "tx_power_dbm"),
-                          tx_power_range_reason(max_tx_power_dbm)).error();
+                          "expected " + std::to_string(TX_POWER_MIN_DBM) + " to " +
+                              std::to_string(limits->max_tx_power_dbm));
     }
     return std::nullopt;
 }
@@ -326,7 +373,7 @@ bool other_link_up(Link retuned_link) {
     });
 }
 
-// parses body and checks every changed field, without the link rules that only apply at runtime
+// parses body and checks every field
 std::optional<ApiError> read_valid_patch(std::string_view body, const Config &previous,
                                          Config &candidate) {
     ArduinoJson::JsonDocument patch;
@@ -343,35 +390,16 @@ std::optional<ApiError> read_valid_patch(std::string_view body, const Config &pr
         return error;
     }
 
-    const bool net_changed =
-        candidate.net.ip != previous.net.ip || candidate.net.mask != previous.net.mask;
-    if (net_changed) {
-        if (auto error = validate_net(candidate.net)) {
-            return error;
-        }
-    }
-    if (auto error = validate_halow(candidate.halow, previous.halow)) {
+    if (auto error = validate_net(candidate.net)) {
         return error;
     }
-    // every 2.4 GHz channel from 1 to 11 has a 40 MHz partner on one side // TODO: What dat mean this comment makes 0% sense
-    const Wifi &wifi_2_4 = candidate.wifi_2_4;
-    if (auto error =
-            validate_wifi("wifi_2_4", wifi_2_4, previous.wifi_2_4,
-                          wifi_2_4.channel >= 1 && wifi_2_4.channel <= 11, 40, TX_POWER_MAX_DBM)) {
+    if (auto error = validate_halow(candidate.halow)) {
         return error;
     }
-    const Wifi &wifi_5 = candidate.wifi_5;
-    const bool channel_5_valid =
-        contains(std::array{36,  40,  44,  48,  52,  56,  60,  64,  100, 104, 108, 112,
-                            116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161,
-                            165}, // TODO: This does not bode well for your 482 handgrading score...
-                 wifi_5.channel);
-    const std::int32_t max_tx_power_5_dbm =
-        wifi_5.channel <= LAST_UNII_2_CHANNEL ? UNII_1_2_TX_POWER_MAX_DBM : TX_POWER_MAX_DBM; // TODO: Double check this and verify
-    // 165 is the only US channel with no 40 or 80 MHz partner
-    const std::int32_t max_bw_5_mhz = wifi_5.channel == 165 ? 20 : 80; // TODO: Confusing name, also we probably never want to use 165
-    if (auto error = validate_wifi("wifi_5", wifi_5, previous.wifi_5, channel_5_valid, max_bw_5_mhz,
-                                   max_tx_power_5_dbm)) {
+    if (auto error = validate_wifi("wifi_2_4", candidate.wifi_2_4, WIFI_2_4_CHANNELS)) {
+        return error;
+    }
+    if (auto error = validate_wifi("wifi_5", candidate.wifi_5, WIFI_5_CHANNELS)) {
         return error;
     }
     return std::nullopt;
@@ -382,9 +410,14 @@ void make_current(Config candidate) {
     current_config = std::move(candidate);
 }
 
-void find_shared_changes(Change &change, const Config &previous) { // TODO: Why do we care to check if things changed? ALSO pls pls pls change the name "tuning"
+void find_shared_changes(
+    Change &change, const Config &previous) { // TODO: Why do we care to check if things changed?
+                                              // ALSO pls pls pls change the name "tuning"
+    // A: we care if its a shared change because a shared change needs the other radio's cooperation
+    // we disallow shared changes under certain conditions, for example only one link is up -kevin
     const Config &candidate = change.config;
     change.tunnel_link_changed = candidate.tunnel_link != previous.tunnel_link;
+    change.wifi_band_changed = candidate.wifi_band != previous.wifi_band;
     if (retuned(candidate.halow, previous.halow)) {
         change.retuned_link = Link::halow;
         change.retuned_field = retuned_field(candidate.halow, previous.halow);
@@ -426,8 +459,9 @@ std::string stored_json(const Config &config) {
 
 } // namespace
 
-std::unexpected<ApiError> make_error(int status, std::string_view code,
-                                     std::string_view field, std::string_view reason) { // TODO: Necessity question?
+std::unexpected<ApiError>
+make_error(int status, std::string_view code, std::string_view field,
+           std::string_view reason) { // TODO: Necessity question? A: string view to string -kevin
     return std::unexpected(ApiError{.status = status,
                            .code = std::string{code},
                            .field = std::string{field},
@@ -438,8 +472,7 @@ void init() {
     current_mutex = osMutexNew(nullptr);
     if (const auto stored = storage::load()) {
         Change change;
-        if (const auto error =
-                read_valid_patch(*stored, current_config, change.config)) {
+        if (const auto error = read_valid_patch(*stored, current_config, change.config)) {
             std::printf("config: saved config rejected at %s, using defaults\n",
                         error->field.c_str());
         }
@@ -464,13 +497,17 @@ std::optional<ApiError> plan_patch(std::string_view body, Change &change) {
     }
     const int retuned_count = int{retuned(change.config.halow, previous.halow)} +
                               int{retuned(change.config.wifi_2_4, previous.wifi_2_4)} +
-                              int{retuned(change.config.wifi_5, previous.wifi_5)};
+                              int{retuned(change.config.wifi_5, previous.wifi_5)} +
+                              int{change.config.wifi_band != previous.wifi_band};
     if (retuned_count > 1) {
         return make_error(400, "multiple_links_changed", "", "retune one link at a time").error();
     }
     find_shared_changes(change, previous);
     if (change.retuned_link && !other_link_up(*change.retuned_link)) {
         return make_error(409, "other_link_down", change.retuned_field, "no other link is up").error();
+    }
+    if (change.wifi_band_changed && !other_link_up(wifi_link(previous.wifi_band))) {
+        return make_error(409, "other_link_down", "wifi_band", "no other link is up");
     }
     return std::nullopt;
 }
@@ -491,6 +528,9 @@ std::string peer_patch(const Change &change) {
     if (change.tunnel_link_changed) {
         document["tunnel_link"] = tunnel_link_name(change.config.tunnel_link);
     }
+    if (change.wifi_band_changed) {
+        document["wifi_band"] = wifi_band_name(change.config.wifi_band);
+    }
     std::string json;
     serializeJson(document, json);
     return json;
@@ -503,6 +543,7 @@ std::string shared_patch() {
         write_tuning(document, config, link);
     }
     document["tunnel_link"] = tunnel_link_name(config.tunnel_link);
+    document["wifi_band"] = wifi_band_name(config.wifi_band);
     std::string json;
     serializeJson(document, json);
     return json;
@@ -554,7 +595,10 @@ std::string format_ipv4(std::uint32_t address) {
     return text;
 }
 
-std::string_view role_name(Role role) { return role == Role::base ? "base" : "rover"; } // TODO: lowkey could chop like all of these enum to string things, use a radio button instead
+std::string_view role_name(Role role) {
+    return role == Role::base ? "base" : "rover";
+} // TODO: lowkey could chop like all of these enum to string things, use a radio button instead A:
+  // i'm not sure i get what you mean -kevin
 
 std::string_view sub_band_name(SubBand sub_band) {
     switch (sub_band) {
@@ -571,6 +615,8 @@ std::string_view sub_band_name(SubBand sub_band) {
 std::string_view tunnel_link_name(TunnelLink link) {
     return link == TunnelLink::halow ? "halow" : "wifi";
 }
+
+std::string_view wifi_band_name(WifiBand band) { return band == WifiBand::ghz2_4 ? "2.4" : "5"; }
 
 void write_json(ArduinoJson::JsonVariant out, const Config &config) {
     out["role"] = role_name(config.role);
@@ -591,6 +637,7 @@ void write_json(ArduinoJson::JsonVariant out, const Config &config) {
         out[section]["bw_mhz"] = wifi.bw_mhz;
         out[section]["tx_power_dbm"] = wifi.tx_power_dbm;
     }
+    out["wifi_band"] = wifi_band_name(config.wifi_band);
     out["tunnel_link"] = tunnel_link_name(config.tunnel_link);
     const auto rules = out["port_rules"].to<ArduinoJson::JsonArray>();
     for (const PortRule &rule : config.port_rules) {

@@ -70,7 +70,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # CubeMX lists the HAL ETH driver only for the core that owns ETH in the .ioc
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${USER_SOURCES}
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/eth_bridge.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/EthBridge.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/RingBuffer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/PacketHandler.cpp
 )

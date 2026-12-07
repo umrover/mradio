@@ -1,73 +1,68 @@
 #include "EthDriver.hpp"
-
 #include <array>
-
 #include "FreeRTOS.h"
 #include "PacketInfo.hpp"
 #include "main.h"
 
-// global ethernet dma descriptors, main.c keeps them but no longer calls MX_ETH_Init, whose failure would halt the core
+// global ethernet dma descriptors
 extern "C" {
-extern ETH_DMADescTypeDef DMARxDscrTab[ETH_RX_DESC_CNT];
-extern ETH_DMADescTypeDef DMATxDscrTab[ETH_TX_DESC_CNT];
+    extern ETH_DMADescTypeDef DMARxDscrTab[ETH_RX_DESC_CNT];
+    extern ETH_DMADescTypeDef DMATxDscrTab[ETH_TX_DESC_CNT];
 }
 
-// rx buffer pool
+// rx buffer pool defines
 #define ETH_RX_BUFFER_SIZE 1536U
-// the HAL refills a descriptor with the next buffer before the frame is copied out, so the pool keeps spares
 #define ETH_RX_BUFFER_CNT (ETH_RX_DESC_CNT + 4)
 
-namespace {
-
-constexpr uint32_t TX_TIMEOUT_MS = 20;
-constexpr uint32_t LINK_POLL_MS = 500;
-constexpr uint32_t DEADLINE_POLL_MS = 1;
-// frames read before the frames heading out get a turn, so a receive burst cannot starve them
-constexpr uint32_t RX_FRAMES_PER_TURN = 8;
-constexpr uint32_t LOAD_WINDOW_MS = 1000;
-constexpr uint32_t PHY_RESET_HOLD_MS = 10;
-constexpr uint32_t PHY_RESET_SETTLE_MS = 50;
-constexpr uint32_t MDIO_ADDRESS_COUNT = 32;
-
-constexpr uint32_t PHY_BMSR = 0x01;
-constexpr uint32_t PHY_ID1 = 0x02;
-constexpr uint32_t PHY_STS = 0x10;
-constexpr uint32_t BMSR_LINK = 1U << 2;
-constexpr uint32_t BMSR_AUTONEG_DONE = 1U << 5;
-constexpr uint32_t STS_10_MBPS = 1U << 1;
-constexpr uint32_t STS_FULL_DUPLEX = 1U << 2;
-constexpr uint32_t TI_ID1 = 0x2000;
-
+// frame buffer struct
 struct alignas(32) FrameBuffer {
     std::array<uint8_t, ETH_RX_BUFFER_SIZE> bytes;
 };
 
+// rxpool variables
 [[gnu::section(".Rx_PoolSection")]] std::array<FrameBuffer, ETH_RX_BUFFER_CNT> rx_pool;
 volatile uint32_t rx_pool_alloc_idx = 0;
 uint16_t received_length = 0;
 bool received_whole = false;
 
-// TIM7, the HAL timebase, counts microseconds within each tick and keeps running while the core sleeps
-uint64_t nowUs() {
-    uint32_t tick = 0;
-    uint32_t within_tick_us = 0;
-    do {
-        tick = HAL_GetTick();
-        within_tick_us = TIM7->CNT;
-        // the counter wrapped but the tick is not counted yet, as when FreeRTOS masks it
-        if ((TIM7->SR & TIM_SR_UIF) != 0U) {
-            within_tick_us = TIM7->CNT + TIM7->ARR + 1U;
-        }
-    } while (tick != HAL_GetTick());
-    return static_cast<uint64_t>(tick) * 1000U + within_tick_us;
-}
-
-bool isUp(mrover::eth_bridge::PortState state) { return state >= mrover::eth_bridge::PortState::up_10_half; }
-
-} // namespace
-
 namespace mrover {
-    using eth_bridge::PortState;
+    // ethernet driver constants
+    constexpr uint32_t TX_TIMEOUT_MS = 20;
+    constexpr uint32_t LINK_POLL_MS = 500;
+    constexpr uint32_t DEADLINE_POLL_MS = 1;
+    constexpr uint32_t RX_FRAMES_PER_TURN = 8;
+    constexpr uint32_t LOAD_WINDOW_MS = 1000;
+    constexpr uint32_t PHY_RESET_HOLD_MS = 10;
+    constexpr uint32_t PHY_RESET_SETTLE_MS = 50;
+    constexpr uint32_t MDIO_ADDRESS_COUNT = 32;
+    constexpr uint32_t PHY_BMSR = 0x01;
+    constexpr uint32_t PHY_ID1 = 0x02;
+    constexpr uint32_t PHY_STS = 0x10;
+    constexpr uint32_t BMSR_LINK = 1U << 2;
+    constexpr uint32_t BMSR_AUTONEG_DONE = 1U << 5;
+    constexpr uint32_t STS_10_MBPS = 1U << 1;
+    constexpr uint32_t STS_FULL_DUPLEX = 1U << 2;
+    constexpr uint32_t TI_ID1 = 0x2000;
+
+    // retrieves the current timestamp in milliseconds
+    uint64_t nowUs() {
+        uint32_t tick = 0;
+        uint32_t within_tick_us = 0;
+        do {
+            tick = HAL_GetTick();
+            within_tick_us = TIM7->CNT;
+            if ((TIM7->SR & TIM_SR_UIF) != 0U) {
+                within_tick_us = TIM7->CNT + TIM7->ARR + 1U;
+            }
+        } while (tick != HAL_GetTick());
+        return static_cast<uint64_t>(tick) * 1000U + within_tick_us;
+    }
+
+
+    // checks if the port state is up
+    bool isUp(mrover::PortState state) {
+        return state >= mrover::PortState::up_10_half;
+    }
 
     // signal incoming packet
     void EthDriver::notifyRxFromISR() {
@@ -76,7 +71,10 @@ namespace mrover {
         }
     }
 
-    bool EthDriver::isLinkUp() const { return isUp(port_state); }
+    // exposes isUp
+    bool EthDriver::isLinkUp() const {
+        return isUp(port_state);
+    }
 
     // no power sequencing, so re-reset the PHY once rails are up, PA4 high pulls ~RST low via Q301
     void EthDriver::resetPhy() {
@@ -86,6 +84,7 @@ namespace mrover {
         osDelay(PHY_RESET_SETTLE_MS);
     }
 
+    // initializes ethernet mac
     bool EthDriver::initMac() {
         __HAL_RCC_D2SRAM3_CLK_ENABLE();
         heth.Instance = ETH;
@@ -106,10 +105,12 @@ namespace mrover {
         return HAL_ETH_SetMACFilterConfig(&heth, &filter_conf) == HAL_OK;
     }
 
+    // reads register from ethernet phy
     bool EthDriver::readPhy(uint32_t reg, uint32_t& value) {
         return HAL_ETH_ReadPHYRegister(&heth, phy_address, reg, &value) == HAL_OK;
     }
 
+    // find ethernet phy
     bool EthDriver::findPhy() {
         for (uint32_t address = 0; address < MDIO_ADDRESS_COUNT; ++address) {
             uint32_t id = 0;
@@ -121,6 +122,7 @@ namespace mrover {
         return false;
     }
 
+    // configures ethernet mac to match phy and returns resulting port state
     PortState EthDriver::bringLinkUp() {
         uint32_t status = 0;
         if (!readPhy(PHY_STS, status)) {
@@ -141,9 +143,9 @@ namespace mrover {
         return full_duplex ? PortState::up_10_full : PortState::up_10_half;
     }
 
+    // polls ethernet phy to find any link changes
     void EthDriver::syncLinkWithPhy() {
         uint32_t status = 0;
-        // the link bit latches low, so the first read clears an old drop
         if (!readPhy(PHY_BMSR, status) || !readPhy(PHY_BMSR, status)) {
             return;
         }
@@ -158,7 +160,7 @@ namespace mrover {
             HAL_ETH_Stop_IT(&heth);
             port_state = PortState::down;
         }
-        eth_bridge::shared.port_state.store(port_state);
+        shared.port_state.store(port_state);
     }
 
     // true when it stopped at the turn limit, so frames may still be waiting
@@ -183,14 +185,14 @@ namespace mrover {
             return;
         }
 
-        mac_address = eth_bridge::shared.mac_address;
+        mac_address = shared.mac_address;
         resetPhy();
         if (!initMac()) {
-            eth_bridge::shared.port_state.store(PortState::no_rmii_clock);
+            shared.port_state.store(PortState::no_rmii_clock);
             return;
         }
         if (!findPhy()) {
-            eth_bridge::shared.port_state.store(PortState::no_phy);
+            shared.port_state.store(PortState::no_phy);
             return;
         }
 
@@ -203,11 +205,11 @@ namespace mrover {
         }
 
         // start ethernet interrupts
-        eth_bridge::listen(eth_bridge::HSEM_RX_RING, HSEM2_IRQn);
+        listen(HSEM_RX_RING, HSEM2_IRQn);
         HAL_NVIC_SetPriority(ETH_IRQn, configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY, 0);
         HAL_NVIC_EnableIRQ(ETH_IRQn);
-        eth_bridge::shared.phy_address.store(phy_address);
-        eth_bridge::shared.port_state.store(port_state);
+        shared.phy_address.store(phy_address);
+        shared.port_state.store(port_state);
 
         // last, since at this priority the task runs before init returns
         const osThreadAttr_t rx_attr = {
@@ -235,14 +237,14 @@ namespace mrover {
         uint64_t window_start_us = nowUs();
         uint64_t idle_us = 0;
 
-        for (;;) {
+        while (true) {
             const uint64_t wait_start_us = nowUs();
             static_cast<void>(osSemaphoreAcquire(driver.rx_semaphore, DEADLINE_POLL_MS));
             const uint64_t woke_us = nowUs();
             idle_us += woke_us - wait_start_us;
             if (const uint64_t window_us = woke_us - window_start_us; window_us >= LOAD_WINDOW_MS * 1000U) {
                 const uint64_t busy_us = window_us > idle_us ? window_us - idle_us : 0;
-                eth_bridge::shared.cm4_load_pct.store(static_cast<uint32_t>(busy_us * 100 / window_us));
+                shared.cm4_load_pct.store(static_cast<uint32_t>(busy_us * 100 / window_us));
                 window_start_us = woke_us;
                 idle_us = 0;
             }
@@ -290,7 +292,7 @@ extern "C" {
     void HSEM2_IRQHandler(void) { HAL_HSEM_IRQHandler(); }
 
     void HAL_HSEM_FreeCallback(uint32_t mask) {
-        if (mrover::eth_bridge::take_notification(mrover::eth_bridge::HSEM_RX_RING, mask)) {
+        if (mrover::take_notification(mrover::HSEM_RX_RING, mask)) {
             mrover::EthDriver::getInstance().notifyRxFromISR();
         }
     }
@@ -300,7 +302,6 @@ extern "C" {
         mrover::EthDriver::getInstance().notifyRxFromISR();
     }
 
-    // with every descriptor full the DMA stops raising receive interrupts until it is drained
     void HAL_ETH_ErrorCallback(ETH_HandleTypeDef* handlerEth) {
         if ((HAL_ETH_GetDMAError(handlerEth) & ETH_DMACSR_RBU) == ETH_DMACSR_RBU) {
             mrover::EthDriver::getInstance().notifyRxFromISR();
@@ -312,7 +313,6 @@ extern "C" {
         rx_pool_alloc_idx = (rx_pool_alloc_idx + 1) % ETH_RX_BUFFER_CNT;
     }
 
-    // a buffer holds a whole frame, so a frame spanning two is malformed and dropped
     void HAL_ETH_RxLinkCallback(void** pStart, void** pEnd, uint8_t* buff, uint16_t Length) {
         if (*pStart == nullptr) {
             *pStart = buff;

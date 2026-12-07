@@ -19,7 +19,7 @@
 #include "config.hpp"
 #include "control.hpp"
 #include "eth.hpp"
-#include "eth_bridge.hpp"
+#include "EthBridge.hpp"
 #include "link_status.hpp"
 #include "lwip/apps/fs.h"
 #include "lwip/apps/httpd.h"
@@ -231,7 +231,7 @@ void write_status(JsonDocument &json) {
     system["heap_free"] = xPortGetFreeHeapSize();
     system["heap_min"] = xPortGetMinimumEverFreeHeapSize();
     write_optional(system, "cm7_load_pct", cm7_load_pct);
-    system["cm4_load_pct"] = eth_bridge::read_from_cm4(eth_bridge::shared.cm4_load_pct);
+    system["cm4_load_pct"] = read_from_cm4(shared.cm4_load_pct);
     system["eth"] = eth::link_state();
     system["reset_reason"] = reset_reason;
 
@@ -241,12 +241,12 @@ void write_status(JsonDocument &json) {
              {std::pair{"low", PacketPriority::LOW}, std::pair{"medium", PacketPriority::MEDIUM},
               std::pair{"high", PacketPriority::HIGH}}) {
             const auto &counter = counters[static_cast<std::size_t>(priority)];
-            drops[name] = from_cm4 ? eth_bridge::read_from_cm4(counter)
+            drops[name] = from_cm4 ? read_from_cm4(counter)
                                    : counter.load(std::memory_order_relaxed);
         }
     };
-    write_ring_drops("tx_ring_dropped", eth_bridge::shared.tx_ring_dropped, true);
-    write_ring_drops("rx_ring_dropped", eth_bridge::shared.rx_ring_dropped, false);
+    write_ring_drops("tx_ring_dropped", shared.tx_ring_dropped, true);
+    write_ring_drops("rx_ring_dropped", shared.rx_ring_dropped, false);
 }
 
 // every system reset also drives NRST and sets PINRST, and a power on also sets BORRST

@@ -415,7 +415,12 @@ static void whd_thread_func(cy_thread_arg_t thread_input)
 #endif
 
         /* Sleep till WLAN do something */
-        whd_bus_wait_for_wlan_event(whd_driver, &thread_info->transceive_semaphore);
+        if (whd_bus_wait_for_wlan_event(whd_driver, &thread_info->transceive_semaphore) == CY_RTOS_TIMEOUT)
+        {
+            /* mradio: frames left behind a failed read get no new frame indication, so a quiet wait reads anyway */
+            thread_info->bus_interrupt = WHD_TRUE;
+            rx_over_bound = 1;
+        }
         WPRINT_WHD_DATA_LOG( ("whd Thread: Woke\n") );
     }
 

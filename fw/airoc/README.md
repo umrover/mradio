@@ -36,6 +36,7 @@ trimmed, uses lwIP and FreeRTOS from morselib
 - `whd_allow_wlan_bus_to_sleep` keeps the bus awake, since waking the chip through KSO sometimes failed every retry until a reset
 - `whd_bus_sdio_wait_for_wlan_event` re-arms the card interrupt
 - `whd_bus_sdio_send_buffer` no longer sends 4 bytes past each packet
+- the WHD thread polls for frames every 100 ms when idle, since frames queued after a failed SDIO read raised no new interrupt and sat for minutes
 - `whd_cdc_bdc.c`
   - drops frames and events whose interface index is out of range or unset
   - `whd_cdc_send_ioctl` gives `ioctl_mutex` back on every exit, where an early error left every later ioctl waiting forever
@@ -54,7 +55,8 @@ trimmed, uses lwIP and FreeRTOS from morselib
   - rejoins after a deauth, a disassoc or any other link loss, where only a beacon loss used to rejoin and the rest left the station down until the application reconnected
   - zeroes the AP it rejoins by BSSID, so the join scans every channel
     - only the security, SSID and BSSID were set, leaving channel, band and BSS type as stack garbage
-    - retries after the first round run on the timer task, whose garbage could fail every join the same way, so a station out of range for a while never rejoined until reboot
+    - mradio never sets a BSSID, so this branch never runs here
+  - never hears of an AP that goes quiet, since WHD turns on firmware roaming and the chip sends no link down, so mradio's Wi-Fi monitor rejoins after 10 s without heartbeat replies
 - `cy_wcm.h` adds a full `chanspec` to the AP config, which overrides band and channel when nonzero
 - `wifi.cmake`
   - defines `CY_DISABLE_XMC7000_DATA_CACHE`, as the vendor default intends

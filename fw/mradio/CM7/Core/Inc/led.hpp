@@ -6,7 +6,7 @@
 namespace mrover::led {
 
 [[nodiscard]] bool init();
-void mark_initialized(Link link);
+void set_initialized(Link link, bool initialized);
 void mark_system_ready();
 
 } // namespace mrover::led
