@@ -31,9 +31,9 @@ from datetime import datetime
 from multiprocessing.sharedctypes import Synchronized
 from multiprocessing.synchronize import Event as ProcessEvent
 from pathlib import Path
-from typing import TextIO, cast
+from typing import TextIO, cast, override
 
-DEFAULT_RADIOS = {"rover": "192.168.1.11", "base": "192.168.1.10"}
+DEFAULT_RADIOS = {"rover": "10.1.0.7", "base": "10.1.0.6"}
 # wifi_2_4 is stored in config but never run, see docs/api.md
 LINKS = ("halow", "wifi_5")
 SERIAL_DIR = Path("/dev/serial/by-id")
@@ -845,6 +845,7 @@ class WebServer(http.server.ThreadingHTTPServer):
 
 
 class WebHandler(http.server.BaseHTTPRequestHandler):
+    @override
     def log_message(self, format: str, *args: object) -> None:
         del format, args
 

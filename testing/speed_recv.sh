@@ -41,7 +41,7 @@ nic=${1:-}
 if [[ -z $nic ]]; then
     pick_nic
 fi
-address=${2:-192.168.1.21/24}
+address=${2:-10.1.0.21/24}
 if ! ip link show "$nic" >/dev/null 2>&1; then
     echo "no interface named $nic" >&2
     ip -br link >&2
@@ -52,7 +52,7 @@ if ip netns list | grep -qw "^$NAMESPACE"; then
     exit 1
 fi
 if ip -br addr show dev "$nic" | grep -qF " ${address%/*}/"; then
-    echo "$nic already has ${address%/*}, give it another address such as 192.168.1.22 so the receiver can take ${address%/*}" >&2
+    echo "$nic already has ${address%/*}, give it another address such as 10.1.0.22 so the receiver can take ${address%/*}" >&2
     exit 1
 fi
 
@@ -67,7 +67,7 @@ sudo ip -n "$NAMESPACE" addr add "$address" dev "$RECEIVER_LINK"
 sudo ip -n "$NAMESPACE" link set "$RECEIVER_LINK" up
 echo "${address%/*}" > "$ADDRESS_FILE"
 echo "receiving on ${address%/*} through $nic"
-if [[ ${address%/*} != "192.168.1.21" ]]; then
+if [[ ${address%/*} != "10.1.0.21" ]]; then
     echo "from another machine send with: ./speed_send.sh --to ${address%/*} <Mbps|tcp>"
 fi
 sudo ip netns exec "$NAMESPACE" iperf3 --server --format m

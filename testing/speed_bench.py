@@ -96,7 +96,7 @@ def positive_mbps(text: str) -> float:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument("rates", nargs="+", type=positive_mbps, help="rates to offer in Mbps, one window each")
-    _ = parser.add_argument("--target", default="192.168.1.11", help="the far radio's address, the rover by default")
+    _ = parser.add_argument("--target", default="10.1.0.7", help="the far radio's address, the rover by default")
     _ = parser.add_argument("--console", help="the far radio's ST-LINK console, needed when more than one is plugged in")
     _ = parser.add_argument("--seconds", type=float, default=DEFAULT_SECONDS, help="length of each window")
     args = parser.parse_args()

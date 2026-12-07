@@ -3,7 +3,7 @@
 set -euo pipefail
 ADDRESS_FILE=${XDG_RUNTIME_DIR:-/tmp}/mradio_far_address
 # speed_recv.sh serves here unless given another address
-DEFAULT_RECEIVER=192.168.1.21
+DEFAULT_RECEIVER=10.1.0.21
 # iperf3 waits forever for the receiver's report when the link dies mid-test
 REPORT_WAIT_S=15
 command -v iperf3 >/dev/null || { echo "iperf3 is not installed, run: sudo dnf install iperf3" >&2; exit 1; }
