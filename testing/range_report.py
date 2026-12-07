@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn a range_log run into plots against time and distance, a GeoJSON track and a summary."""
+"""Turn a logger run into plots against time and distance, a GeoJSON track and a summary."""
 
 # matplotlib types every plotting call with untyped **kwargs, which strict mode flags at each call
 # pyright: reportUnknownMemberType=false
@@ -19,7 +19,7 @@ from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
-import range_log
+import logger
 
 # GPS reports at a few Hz, so a sample further than this from any fix has no trustworthy position
 FIX_MATCH_S = 1.5
@@ -34,7 +34,7 @@ LINK_COLORS = {"halow": COLORS["halow"], "wifi_5": COLORS["wifi"]}
 class Sample:
     t: float
     status: object
-    rates: dict[str, range_log.LinkRates]
+    rates: dict[str, logger.LinkRates]
 
 
 @dataclass
@@ -50,7 +50,7 @@ class Radio:
 class Run:
     started: float
     ended: float
-    fixes: list[range_log.Fix]
+    fixes: list[logger.Fix]
     bases: list[tuple[float, float, float]]
     marks: list[tuple[float, str]]
     radios: dict[str, Radio]
@@ -73,7 +73,7 @@ class Run:
             return None
         earlier = [base for base in self.bases if base[0] <= t]
         _, base_lat, base_lon = earlier[-1] if earlier else self.bases[0]
-        return range_log.haversine_m(base_lat, base_lon, position[0], position[1])
+        return logger.haversine_m(base_lat, base_lon, position[0], position[1])
 
 
 def load_run(path: Path) -> Run:
@@ -89,7 +89,7 @@ def load_run(path: Path) -> Run:
     if not records:
         sys.exit(f"{path} has no records")
 
-    fixes: list[range_log.Fix] = []
+    fixes: list[logger.Fix] = []
     bases: list[tuple[float, float, float]] = []
     marks: list[tuple[float, str]] = []
     radios: dict[str, Radio] = collections.defaultdict(Radio)
@@ -98,19 +98,19 @@ def load_run(path: Path) -> Run:
     )
     last_ok: dict[str, float] = {}
     down_since: dict[str, float] = {}
-    times = [t for record in records if (t := range_log.number(record.get("t"))) is not None]
+    times = [t for record in records if (t := logger.number(record.get("t"))) is not None]
     for record in records:
-        t = range_log.number(record.get("t"))
+        t = logger.number(record.get("t"))
         source = record.get("src")
         if t is None or not isinstance(source, str):
             continue
         line = record.get("line")
         if source == "gps" and isinstance(line, str):
-            fix = range_log.parse_gga(t, line)
+            fix = logger.parse_gga(t, line)
             if fix is not None:
                 fixes.append(fix)
         elif source == "base":
-            lat, lon = range_log.number(record.get("lat")), range_log.number(record.get("lon"))
+            lat, lon = logger.number(record.get("lat")), logger.number(record.get("lon"))
             if lat is not None and lon is not None:
                 bases.append((t, lat, lon))
         elif source == "mark":
@@ -124,12 +124,12 @@ def load_run(path: Path) -> Run:
                     radio.outages.append((down_since.pop(name), t))
                 _ = down_since.pop(name, None)
                 last_ok[name] = t
-                if radio.samples and range_log.restarted(radio.samples[-1].status, record["status"]):
-                    reason = range_log.lookup(record["status"], "local", "system", "reset_reason")
+                if radio.samples and logger.restarted(radio.samples[-1].status, record["status"]):
+                    reason = logger.lookup(record["status"], "local", "system", "reset_reason")
                     radio.restarts.append((t, reason if isinstance(reason, str) else "unknown"))
                 history = histories[name]
                 history.append((t, record["status"]))
-                rates = {link: range_log.link_rates(history, link) for link in range_log.LINKS}
+                rates = {link: logger.link_rates(history, link) for link in logger.LINKS}
                 radio.samples.append(Sample(t, record["status"], rates))
             elif name not in down_since:
                 down_since[name] = last_ok.get(name, t)
@@ -164,11 +164,11 @@ def broken_line(points: list[tuple[float, float]], gap: float) -> tuple[list[flo
 
 
 def link_value(sample: Sample, link: str, key: str) -> float | None:
-    return range_log.number(range_log.lookup(sample.status, "local", "links", link, key))
+    return logger.number(logger.lookup(sample.status, "local", "links", link, key))
 
 
 def link_up(sample: Sample, link: str) -> bool:
-    return range_log.lookup(sample.status, "links", link, "state") == "up"
+    return logger.lookup(sample.status, "links", link, "state") == "up"
 
 
 # the rover answers over its own cable, so a span where it reports no link up is a real outage, while a
@@ -177,7 +177,7 @@ def link_down_spans(run: Run) -> list[tuple[float, float]]:
     spans: list[tuple[float, float]] = []
     start: float | None = None
     for sample in run.radios.get("rover", Radio()).samples:
-        if not range_log.any_link_up(sample.status):
+        if not logger.any_link_up(sample.status):
             if start is None:
                 start = sample.t
         elif start is not None:
@@ -221,7 +221,7 @@ def plot_time(run: Run, out: Path) -> None:
                 _ = axis.plot(*broken_line(points, GAP_S / 60), color="black", linewidth=1)
         else:
             for name, radio in run.radios.items():
-                for link in range_log.LINKS:
+                for link in logger.LINKS:
                     # a radio keeps reporting its last signal after a link drops, so only rates show while down
                     if key == "throughput":
                         values = [throughput(s, name, link) for s in radio.samples]
@@ -255,7 +255,7 @@ def plot_distance(run: Run, out: Path) -> None:
     figure = Figure(figsize=(12, 9))
     axes = stacked_axes(figure, 3)
     for name, radio in run.radios.items():
-        for link in range_log.LINKS:
+        for link in logger.LINKS:
             rows = [(run.distance_m(s.t), s) for s in radio.samples if link_up(s, link)]
             rows = [(d, s) for d, s in rows if d is not None]
             marker = "o" if name == "rover" else "x"
@@ -305,7 +305,7 @@ def write_track(run: Run, out: Path) -> None:
             "marker-size": "small",
         }
         if sample is not None:
-            for link in range_log.LINKS:
+            for link in logger.LINKS:
                 properties[f"{link}_rssi_dbm"] = link_value(sample, link, "rssi_dbm")
                 properties[f"{link}_rx_mbps"] = sample.rates[link].rx_mbps
         features.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [fix.lon, fix.lat]}, "properties": properties})
@@ -337,7 +337,7 @@ def summarize(run: Run) -> list[str]:
         f"duration {(run.ended - run.started) / 60:.1f} min",
         f"max distance {max(distances):.0f} m" if distances else "max distance unknown, no base point or no GPS fix",
     ]
-    for link in range_log.LINKS:
+    for link in logger.LINKS:
         furthest = furthest_up(run, "rover", link)
         lines.append(f"{link} furthest up {'unknown' if furthest is None else f'{furthest:.0f} m'}")
     def describe(label: str, spans: list[tuple[float, float]]) -> str:
@@ -369,9 +369,9 @@ def main() -> None:
     args = parser.parse_args()
     path = cast(Path | None, args.run)
     if path is None:
-        candidates = sorted(range_log.RUNS_DIR.glob("*.jsonl"))
+        candidates = sorted(logger.RUNS_DIR.glob("*.jsonl"))
         if not candidates:
-            sys.exit(f"no runs in {range_log.RUNS_DIR}")
+            sys.exit(f"no runs in {logger.RUNS_DIR}")
         path = candidates[-1]
     if not path.is_file():
         sys.exit(f"{path} is not a file")

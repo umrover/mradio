@@ -68,4 +68,11 @@ From `arm-none-eabi-size -A` built with Release
 - `debug_knobs.cpp` keeps an 8-byte block in the last 8 bytes of SRAM4, at `0x3800FFF8`, which a debugger can write while the firmware runs.
   - MPU region 1 leaves SRAM4 uncached on CM7, so the CPU sees a write at once.
   - The block is never zeroed, so a value survives a reset, and a magic word guards against power-on garbage.
-- morselib asks the block before it sends with traveling pilots. `testing/README.md` has the layout.
+- morselib asks the block before it sends with traveling pilots.
+  - The first word must be `0x4B4E4F42`.
+  - The next three bytes are reserved, and the last byte turns HaLow traveling pilots off when it is 0.
+  - Writing `0xFFFFFFFF` as the second word, or a power cycle, sends with them again when the peer supports them.
+
+```sh
+STM32_Programmer_CLI -c port=SWD sn=<serial> mode=HOTPLUG -w32 0x3800FFF8 0x4B4E4F42 0x00FFFFFF
+```

@@ -24,7 +24,6 @@ import time
 import tty
 import urllib.parse
 import urllib.request
-import webbrowser
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -55,7 +54,7 @@ LINE_LIMIT_BYTES = 4096
 NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 ROLE_KEYS = {"g": "gps", "r": "rover", "b": "base"}
 BASE_FIX_MAX_AGE_S = 3.0
-WEB_PAGE = Path(__file__).resolve().parent / "range_web.html"
+WEB_PAGE = Path(__file__).resolve().parent / "logger_web.html"
 DEFAULT_TILES = Path(__file__).resolve().parent / "tiles"
 TILE_PATH = re.compile(r"/tiles/(\d{1,2})/(\d{1,8})/(\d{1,8})\.png")
 MAX_POST_BYTES = 4096
@@ -598,7 +597,7 @@ def draw(screen: curses.window, state: State, load: Load | None, run_log: RunLog
     warn = curses.A_REVERSE
     with state.lock:
         elapsed_s = now - state.started
-        put(screen, 0, f"range_log  {run_log.path.name}  {int(elapsed_s // 60)}:{int(elapsed_s % 60):02d}", bold)
+        put(screen, 0, f"logger  {run_log.path.name}  {int(elapsed_s // 60)}:{int(elapsed_s % 60):02d}", bold)
 
         fix = state.fixes[-1] if state.fixes else None
         recent = [item for item in state.fixes if item.t > now - FIX_RATE_WINDOW_S]
@@ -952,7 +951,6 @@ def run_web(server: WebServer, context: WebContext) -> None:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.port}/"
     print(f"live view at {url}, Ctrl-C here stops the run", flush=True)
-    _ = webbrowser.open(url)
     try:
         while True:
             if context.load is not None:

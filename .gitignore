@@ -47,4 +47,3 @@ lib/**/.gitignore
 
 **/Middlewares
 
-testing/results

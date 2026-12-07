@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>range_log</title>
+<title>logger</title>
 <style>
   *, ::before, ::after { box-sizing: border-box; border-radius: 0; border-color: #262626; }
   * { scrollbar-width: thin; scrollbar-color: #404040 transparent; }
@@ -82,7 +82,7 @@
 </head>
 <body>
 <header>
-  <span class="title">range_log</span>
+  <span class="title">logger</span>
   <span class="mono muted truncate" id="file" title="">&nbsp;</span>
   <span class="mono" id="elapsed">0:00</span>
   <span class="truncate" id="message" title="">&nbsp;</span>
@@ -284,7 +284,7 @@ async function poll() {
   } catch (error) {
     const offline = byId("offline");
     offline.hidden = false;
-    offline.textContent = `the logger is not answering, is range_log.py still running? ${error instanceof Error ? error.message : String(error)}`;
+    offline.textContent = `the logger is not answering, is logger.py still running? ${error instanceof Error ? error.message : String(error)}`;
   } finally {
     pollInFlight = false;
   }

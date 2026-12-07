@@ -21,11 +21,12 @@ log = logging.getLogger(__name__)
 TILE_URL = "https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}"
 CONCURRENCY = 64
 MAX_RETRIES = 2
-LARGE_HIGH_ZOOM_RADIUS_DEG = 0.02
 OUTPUT = Path(__file__).resolve().parent / "tiles"
 
-TARGET_LAT = 42.212960017433886
-TARGET_LON = -83.75832819000921
+LOCATIONS = {
+    "lohr": (42.212960017433886, -83.75832819000921),
+    "hubbard": (42.29544413112243, -83.70506814179026),
+}
 
 Outcome = Literal["downloaded", "cached", "failed"]
 
@@ -39,8 +40,7 @@ class Tier(NamedTuple):
 TIERS = [
     Tier(0, 12, 0.8),
     Tier(13, 16, 0.05),
-    Tier(17, 19, 0.015),
-    Tier(20, 22, 0.005),
+    Tier(17, 22, 0.02),
 ]
 
 
@@ -58,24 +58,21 @@ def tile_range(lat: float, lon: float, r: float, z: int) -> tuple[int, int, int,
     return max(0, x0), max(0, y0), min(m, x1), min(m, y1)
 
 
-def zoom_ranges(
-    lat: float, lon: float, high_zoom_radius: float | None
-) -> Iterator[tuple[int, tuple[int, int, int, int]]]:
+def zoom_ranges(lat: float, lon: float) -> Iterator[tuple[int, tuple[int, int, int, int]]]:
     for tier in TIERS:
-        r = high_zoom_radius if high_zoom_radius is not None and tier.z_min >= 17 else tier.radius_deg
         for z in range(tier.z_min, tier.z_max + 1):
-            yield z, tile_range(lat, lon, r, z)
+            yield z, tile_range(lat, lon, tier.radius_deg, z)
 
 
-def tiles(lat: float, lon: float, high_zoom_radius: float | None) -> Iterator[tuple[int, int, int]]:
-    for z, (x0, y0, x1, y1) in zoom_ranges(lat, lon, high_zoom_radius):
+def tiles(lat: float, lon: float) -> Iterator[tuple[int, int, int]]:
+    for z, (x0, y0, x1, y1) in zoom_ranges(lat, lon):
         for x in range(x0, x1 + 1):
             for y in range(y0, y1 + 1):
                 yield z, x, y
 
 
-def count(lat: float, lon: float, high_zoom_radius: float | None) -> int:
-    return sum((x1 - x0 + 1) * (y1 - y0 + 1) for _, (x0, y0, x1, y1) in zoom_ranges(lat, lon, high_zoom_radius))
+def count(lat: float, lon: float) -> int:
+    return sum((x1 - x0 + 1) * (y1 - y0 + 1) for _, (x0, y0, x1, y1) in zoom_ranges(lat, lon))
 
 
 class Progress:
@@ -143,8 +140,8 @@ def download(z: int, x: int, y: int) -> Outcome:
     return "failed"
 
 
-def run(lat: float, lon: float, dry_run: bool, high_zoom_radius: float | None) -> None:
-    total = count(lat, lon, high_zoom_radius)
+def run(lat: float, lon: float, dry_run: bool) -> None:
+    total = count(lat, lon)
     print(f"Tiles: {total:,} -> {OUTPUT}")
     if dry_run:
         return
@@ -157,7 +154,7 @@ def run(lat: float, lon: float, dry_run: bool, high_zoom_radius: float | None) -
     OUTPUT.mkdir(parents=True, exist_ok=True)
     progress = Progress(total)
     pending_limit = CONCURRENCY * 4
-    tile_iter = tiles(lat, lon, high_zoom_radius)
+    tile_iter = tiles(lat, lon)
 
     with ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
         pending: set[Future[Outcome]] = set()
@@ -183,16 +180,12 @@ def run(lat: float, lon: float, dry_run: bool, high_zoom_radius: float | None) -
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=f"download satellite tiles as z/x/y.png into {OUTPUT}")
+    _ = parser.add_argument("--location", required=True, choices=LOCATIONS, help="the area to center the tiles on")
     _ = parser.add_argument("--dry-run", action="store_true", help="only print how many tiles it would fetch")
-    _ = parser.add_argument(
-        "--large",
-        action="store_true",
-        help=f"use a {LARGE_HIGH_ZOOM_RADIUS_DEG} degree radius for zoom 17+ instead of 0.015/0.005",
-    )
     args = parser.parse_args()
     dry_run = cast(bool, args.dry_run)
-    large = cast(bool, args.large)
-    run(TARGET_LAT, TARGET_LON, dry_run, LARGE_HIGH_ZOOM_RADIUS_DEG if large else None)
+    lat, lon = LOCATIONS[cast(str, args.location)]
+    run(lat, lon, dry_run)
 
 
 if __name__ == "__main__":
