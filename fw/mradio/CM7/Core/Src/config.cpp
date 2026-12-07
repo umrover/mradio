@@ -18,7 +18,6 @@ namespace {
 
 using ArduinoJson::JsonObjectConst;
 using ArduinoJson::JsonVariantConst;
-using std::ranges::contains;
 template<typename T>
 using ApiResult = std::expected<T, ApiError>;
 
@@ -149,16 +148,11 @@ ApiResult<TunnelLink> read_tunnel_link(JsonVariantConst value, std::string_view 
     return make_error(400, "out_of_range", path, "expected \"halow\" or \"wifi\"");
 }
 
-std::optional<ApiError> read_wifi_band(JsonVariantConst value, std::string_view path,
-                                       WifiBand &out) {
-    std::string_view text;
-    if (auto error = read_string(value, path, text)) {
-        return error;
-    }
+ApiResult<WifiBand> read_wifi_band(JsonVariantConst value, std::string_view path) {
+    TRY_READ(text, read_string(value, path));
     for (const WifiBand band : {WifiBand::ghz2_4, WifiBand::ghz5}) {
         if (text == wifi_band_name(band)) {
-            out = band;
-            return std::nullopt;
+            return band;
         }
     }
     return make_error(400, "out_of_range", path, "expected \"2.4\" or \"5\"");
@@ -267,6 +261,7 @@ std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate) { /
     TRY_READ(wifi_2_4, read_wifi(root["wifi_2_4"], "wifi_2_4")).error();
     TRY_READ(wifi_5, read_wifi(root["wifi_5"], "wifi_5")).error();
     TRY_READ(text, read_string(root["role"], "role")).error();
+    TRY_READ(wifi_band, read_wifi_band(root["wifi_band"], "wifi_band")).error();
 
     if (text == "base") {
         candidate.role = Role::base;
@@ -287,15 +282,8 @@ std::optional<ApiError> read_patch(JsonVariantConst root, Config &candidate) { /
     candidate.wifi_5 = *wifi_5;
     candidate.tunnel_link = *tunnel_link;
     candidate.port_rules = *port_rules;
+    candidate.wifi_band = *wifi_band;
     return std::nullopt;
-}
-
-bool tx_power_in_range(std::int32_t dbm, std::int32_t max_dbm) { // TODO: this is lowkey just a less than explain yourself
-    return dbm >= TX_POWER_MIN_DBM && dbm <= max_dbm;
-}
-
-std::string tx_power_range_reason(std::int32_t max_dbm) { // TODO: this makes a string
-    return "expected " + std::to_string(TX_POWER_MIN_DBM) + " to " + std::to_string(max_dbm);
 }
 
 std::optional<ApiError> validate_net(const Net &net) {
@@ -316,15 +304,15 @@ std::optional<ApiError> validate_net(const Net &net) {
 
 std::optional<ApiError> validate_halow(const Halow &halow) {
     if (!std::ranges::contains(std::array{1, 2, 4, 8}, halow.bw_mhz)) {
-        return make_error(400, "out_of_range", "halow.bw_mhz", "expected 1, 2, 4 or 8");
+        return make_error(400, "out_of_range", "halow.bw_mhz", "expected 1, 2, 4 or 8").error();
     }
     if (halow.tx_power_dbm < TX_POWER_MIN_DBM || halow.tx_power_dbm > TX_POWER_MAX_DBM) {
         return make_error(400, "out_of_range", "halow.tx_power_dbm",
                           "expected " + std::to_string(TX_POWER_MIN_DBM) + " to " +
-                              std::to_string(TX_POWER_MAX_DBM));
+                              std::to_string(TX_POWER_MAX_DBM)).error();
     }
     if (halow.mcs && (*halow.mcs < 0 || *halow.mcs > 7)) { // TODO: nuke mcs A: yeah probably fine
-        return make_error(400, "out_of_range", "halow.mcs", "expected 0 to 7 or null");
+        return make_error(400, "out_of_range", "halow.mcs", "expected 0 to 7 or null").error();
     }
     return std::nullopt;
 }
@@ -351,17 +339,17 @@ std::optional<ApiError> validate_wifi(std::string_view section, const Wifi &wifi
     const auto limits = std::ranges::find(band, wifi.channel, &ChannelLimits::channel);
     if (limits == band.end()) {
         return make_error(400, "out_of_range", field_path(section, "channel"),
-                          "not a US channel for the band");
+                          "not a US channel for the band").error();
     }
     if (!std::ranges::contains(std::array{20, 40, 80}, wifi.bw_mhz) ||
         wifi.bw_mhz > limits->max_bw_mhz) {
         return make_error(400, "out_of_range", field_path(section, "bw_mhz"),
-                          "width not available on the channel");
+                          "width not available on the channel").error();
     }
     if (wifi.tx_power_dbm < TX_POWER_MIN_DBM || wifi.tx_power_dbm > limits->max_tx_power_dbm) {
         return make_error(400, "out_of_range", field_path(section, "tx_power_dbm"),
                           "expected " + std::to_string(TX_POWER_MIN_DBM) + " to " +
-                              std::to_string(limits->max_tx_power_dbm));
+                              std::to_string(limits->max_tx_power_dbm)).error();
     }
     return std::nullopt;
 }
@@ -507,7 +495,7 @@ std::optional<ApiError> plan_patch(std::string_view body, Change &change) {
         return make_error(409, "other_link_down", change.retuned_field, "no other link is up").error();
     }
     if (change.wifi_band_changed && !other_link_up(wifi_link(previous.wifi_band))) {
-        return make_error(409, "other_link_down", "wifi_band", "no other link is up");
+        return make_error(409, "other_link_down", "wifi_band", "no other link is up").error();
     }
     return std::nullopt;
 }
