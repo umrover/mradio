@@ -62,23 +62,18 @@ constexpr std::uint32_t ipv4(std::uint32_t a, std::uint32_t b, std::uint32_t c, 
     if (!name)                                                                                     \
     return std::unexpected(name.error())
 
-constexpr Role FACTORY_ROLE = HALOW_DEFAULT_ROLE_AP != 0 ? Role::base : Role::rover;
 const Config DEFAULT_CONFIG{
-    .role = FACTORY_ROLE,
-    .net = {.ip = ipv4(192, 168, 1, FACTORY_ROLE == Role::base ? 10 : 11),
-            .mask = ipv4(255, 255, 255, 0)},
-    .halow = {.sub_band = static_cast<SubBand>(HALOW_SUB_BAND_INDEX),
-              .bw_mhz = HALOW_BW_MHZ,
-              .tx_power_dbm = HALOW_TX_POWER_DBM != 0 ? HALOW_TX_POWER_DBM : TX_POWER_MAX_DBM},
+    .role = Role::base,
+    .net = {.ip = ipv4(10, 1, 0, 6), .mask = ipv4(255, 255, 255, 0)},
+    .halow = {.sub_band = SubBand::mid, .bw_mhz = 8, .tx_power_dbm = TX_POWER_MAX_DBM},
     .wifi_2_4 = {.channel = 6, .bw_mhz = 20, .tx_power_dbm = 20},
     .wifi_5 = {.channel = 149, .bw_mhz = 80, .tx_power_dbm = 20},
 };
+
 // only the control task writes these, and it reads them without the lock
 Config current_config = DEFAULT_CONFIG;
 osMutexId_t current_mutex = nullptr;
-Role booted_role =
-    FACTORY_ROLE; // TODO: Why not just use the default config for this. It is never read
-// A: yes its read, FACTORY_ROLE should be removed tho
+Role booted_role = DEFAULT_CONFIG.role;
 
 std::string field_path(std::string_view parent, std::string_view key) {
     std::string path{parent};
@@ -99,8 +94,7 @@ ApiResult<std::int32_t> read_int(JsonVariantConst value, std::string_view path) 
     return make_error(400, "bad_type", path, "expected an integer");
 }
 
-bool printable_ascii(std::string_view text) { // TODO: is this fxn really needed A: could remove, i
-                                              // just think its convenient -kevin
+bool printable_ascii(std::string_view text) {
     return std::all_of(text.begin(), text.end(), [](char c) { return c >= 0x20 && c <= 0x7e; });
 }
 
@@ -454,11 +448,12 @@ void make_current(Config candidate) {
     current_config = std::move(candidate);
 }
 
-void find_shared_changes(
-    Change &change, const Config &previous) { // TODO: Why do we care to check if things changed?
-                                              // ALSO pls pls pls change the name "tuning"
+void find_shared_changes(Change &change, const Config &previous) {
+    // TODO: Why do we care to check if things changed?
+    // ALSO pls pls pls change the name "tuning"
     // A: we care if its a shared change because a shared change needs the other radio's cooperation
     // we disallow shared changes under certain conditions, for example only one link is up -kevin
+
     const Config &candidate = change.config;
     change.tunnel_link_changed = candidate.tunnel_link != previous.tunnel_link;
     change.wifi_band_changed = candidate.wifi_band != previous.wifi_band;
@@ -644,10 +639,7 @@ std::string format_ipv4(std::uint32_t address) {
     return text;
 }
 
-std::string_view role_name(Role role) {
-    return role == Role::base ? "base" : "rover";
-} // TODO: lowkey could chop like all of these enum to string things, use a radio button instead A:
-  // i'm not sure i get what you mean -kevin
+std::string_view role_name(Role role) { return role == Role::base ? "base" : "rover"; }
 
 std::string_view sub_band_name(SubBand sub_band) {
     switch (sub_band) {
