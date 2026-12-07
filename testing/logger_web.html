@@ -38,7 +38,7 @@
              padding: 8px 12px; border: 1px solid #f87171; background: #2a1111; }
   #offline[hidden] { display: none; }
 
-  .headline { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid #262626; }
+  .headline { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-bottom: 1px solid #262626; }
   .headline > div { display: flex; flex-direction: column; gap: 4px; padding: 12px; min-width: 0; }
   .headline > div + div { border-left: 1px solid #262626; }
   .headline .value { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 30px; line-height: 36px; }
@@ -96,6 +96,7 @@
 <div class="headline">
   <div><h2>Distance to base</h2><span class="value" id="big-distance">-</span><span class="truncate muted" id="big-distance-sub">&nbsp;</span></div>
   <div><h2>HaLow at the rover</h2><span class="value" id="big-halow">-</span><span class="truncate muted mono" id="big-halow-sub">&nbsp;</span></div>
+  <div><h2>Wi-Fi 2.4 at the rover</h2><span class="value" id="big-wifi_2_4">-</span><span class="truncate muted mono" id="big-wifi_2_4-sub">&nbsp;</span></div>
   <div><h2>Wi-Fi 5 at the rover</h2><span class="value" id="big-wifi_5">-</span><span class="truncate muted mono" id="big-wifi_5-sub">&nbsp;</span></div>
   <div><h2>Base polls</h2><span class="value" id="big-base">-</span><span class="truncate muted" id="big-base-sub">&nbsp;</span></div>
 </div>
@@ -169,7 +170,7 @@ const MIN_ZOOM = 3;
 const MAX_ZOOM = 22;
 const EARTH_CIRCUMFERENCE_M = 40075016.686;
 const RADIOS = ["rover", "base"];
-const LINK_COLORS = { halow: "#fbbf24", wifi_5: "#4ade80" };
+const LINK_COLORS = { halow: "#fbbf24", wifi_2_4: "#60a5fa", wifi_5: "#4ade80" };
 const TRACK_COLORS = { wifi: "#4ade80", halow: "#fbbf24", down: "#f87171", unknown: "#737373" };
 const CHARTS = [
   { title: "distance (m)", kind: "distance" },
@@ -698,9 +699,9 @@ function drawSquare(context, x, y, size, fill) {
 function trackColor(point) {
   const rover = point.radios.rover;
   if (rover === undefined || rover === null || rover.halow === undefined) return TRACK_COLORS.unknown;
-  if (rover.wifi_5 && rover.wifi_5.up) return TRACK_COLORS.wifi;
+  if ((rover.wifi_5 && rover.wifi_5.up) || (rover.wifi_2_4 && rover.wifi_2_4.up)) return TRACK_COLORS.wifi;
   if (rover.halow && rover.halow.up) return TRACK_COLORS.halow;
-  if (rover.halow === null || rover.wifi_5 === null) return TRACK_COLORS.unknown;
+  if (rover.halow === null || rover.wifi_5 === null || rover.wifi_2_4 === null) return TRACK_COLORS.unknown;
   return TRACK_COLORS.down;
 }
 
