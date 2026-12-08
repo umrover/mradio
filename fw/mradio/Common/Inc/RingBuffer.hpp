@@ -9,7 +9,7 @@
 #include "PacketInfo.hpp"
 
 #define TX_RB_CAPACITY 8 // capacity of each tx ring buffer
-#define RX_RB_CAPACITY 4 // capacity of each rx ring buffer
+#define RX_RB_CAPACITY 16 // capacity of each rx ring buffer
 
 namespace mrover {
     // struct for each slot in ring buffer
