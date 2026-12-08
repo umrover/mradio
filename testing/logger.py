@@ -33,8 +33,7 @@ from pathlib import Path
 from typing import TextIO, cast, override
 
 DEFAULT_RADIOS = {"rover": "10.1.0.7", "base": "10.1.0.6"}
-# wifi_2_4 is stored in config but never run, see docs/api.md
-LINKS = ("halow", "wifi_5")
+LINKS = ("halow", "wifi_2_4", "wifi_5")
 SERIAL_DIR = Path("/dev/serial/by-id")
 RUNS_DIR = Path(__file__).resolve().parent / "runs"
 POLL_TIMEOUT_S = 1.0

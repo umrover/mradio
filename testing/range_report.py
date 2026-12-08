@@ -27,7 +27,7 @@ TRACK_STEP_S = 1.0
 # a longer silence than this is an outage or a missing fix, so the line breaks instead of bridging it
 GAP_S = 2.0
 COLORS = {"wifi": "#2e9e44", "halow": "#e0a100", "down": "#d62728", "starved": "#7f7f7f"}
-LINK_COLORS = {"halow": COLORS["halow"], "wifi_5": COLORS["wifi"]}
+LINK_COLORS = {"halow": COLORS["halow"], "wifi_2_4": "#1f77b4", "wifi_5": COLORS["wifi"]}
 
 
 @dataclass
@@ -300,7 +300,7 @@ def write_track(run: Run, out: Path) -> None:
         last_t = fix.t
         index = bisect.bisect_right(rover_times, fix.t) - 1
         sample = rover[index] if index >= 0 and fix.t - rover[index].t <= FIX_MATCH_S else None
-        wifi_up = sample is not None and link_up(sample, "wifi_5")
+        wifi_up = sample is not None and (link_up(sample, "wifi_5") or link_up(sample, "wifi_2_4"))
         halow_up = sample is not None and link_up(sample, "halow")
         reachable = base_reachable(run, fix.t)
         color = COLORS["wifi"] if wifi_up else COLORS["halow"] if halow_up else COLORS["down"]
