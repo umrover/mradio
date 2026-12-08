@@ -82,9 +82,10 @@ Base URL `http://<radio-ip>/api`
   - forcing `halow` measures HaLow while Wi-Fi is also up
 - each port rule gives every port from `port_begin` to `port_end` its priority
   - a port in several ranges takes the highest of their priorities
-  - a port in no range is `low`
+  - the rules match the destination port of UDP over IPv4, and a datagram whose port is in no range is `low`
+  - all other traffic is `high`
   - a patch with `port_rules` replaces the whole list, and every rule needs all three fields
-  - the rules are saved but nothing classifies traffic by them yet
+  - each radio orders the traffic entering its port and the traffic leaving through it by its own rules
 
 ## ConfigPatch
 

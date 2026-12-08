@@ -24,9 +24,10 @@ From `arm-none-eabi-size -A` built with Release
 ## Ethernet across the cores
 
 - CM4 owns the Ethernet MAC and PHY, and CM7 keeps lwIP and the tunnel, see `ethernet.md`.
-- Frames cross in two rings in AXI SRAM, one for each direction, with 16 slots of 1536 bytes each.
-  - The names follow Nate's `ethernet_dev` code. `tx_ring_buf` carries frames from Ethernet toward the radios and `rx_ring_buf` carries them back, both in `Common/Inc/RingBuffer.hpp`.
-  - CM4's side is `EthDriver` and `mradio.cpp`, where `handleEthRx` fills `tx_ring_buf` and `checkRxBuf` empties `rx_ring_buf`.
+- Frames cross in six rings in AXI SRAM, one per priority in each direction, with slots of 1536 bytes.
+  - The names follow Nate's `ethernet_dev` code. `tx_ring_bufs` carries frames from Ethernet toward the radios in 8 slots per priority and `rx_ring_bufs` carries them back in 4, both in `Common/Inc/RingBuffer.hpp`.
+  - CM4's side is `EthDriver` and `mradio.cpp`, where `handleEthRx` fills `tx_ring_bufs` and `checkRxBuf` empties `rx_ring_bufs`.
+  - Each reader takes from the highest priority ring that holds a frame first.
   - A writer fills a slot in place between `reserve` and `push`, and a reader uses it in place between `front` and `pop`.
   - Each ring has one producer core and one consumer core, so ordered loads and stores of the indices are enough.
   - The producer releases a hardware semaphore after a push, which interrupts the other core. HSEM 1 wakes CM7 and HSEM 2 wakes CM4, and HSEM 0 stays the boot handshake.
