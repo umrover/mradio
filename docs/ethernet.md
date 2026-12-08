@@ -3,18 +3,22 @@
 ## Packet grouping
 
 - The grouping code is Nate's from `ethernet_dev`, in `Common/Inc/PacketHandler.hpp` and `Common/Inc/PacketInfo.hpp`.
-- CM4 runs the MAC in promiscuous mode and sorts each received frame.
-  - UDP over IPv4 with a TOS byte of 0, 1 or 2 is grouped by that value as camera, telemetry or command.
-  - Everything else crosses to CM7 alone.
+- CM4 runs the MAC in promiscuous mode and gives each received frame a priority from the port rules in config, see `PortRuleCache::classify` in `Common/Src/EthBridge.cpp`.
+  - Unfragmented UDP over IPv4 takes the highest priority among the rules matching its destination port, or low when none match, and is grouped by that priority.
+  - Everything else is high and crosses to CM7 alone.
 - A group is a run of frames, each behind a 2-byte little-endian length, up to 1529 bytes in all.
   - That keeps a group within HaLow's 1530 bytes once the tunnel adds its slot type byte.
   - It is sent when the next frame would not fit, or 10 ms after its first frame.
   - A frame too big to fit a group alone crosses as a single frame.
-- Each `BufferSlot` in the SRAM4 rings says whether it holds one frame or a group.
-- CM7 ungroups and hands each frame to lwIP until the radio tunnel below exists.
+- Frames cross the cores in one ring per priority each way, and each side drains the highest priority ring that holds a frame first.
+- Each `BufferSlot` in the rings says whether it holds one frame or a group.
+- CM7 tunnels a group whole, and only ungroups it to find the frames for its own lwIP.
+- The peer's CM7 ungroups it the same way, then queues it whole toward its port at the priority its own rules give the first frame bound for the port.
+  - lwIP's own frames toward the port are classified the same way.
+  - The rules are saved per radio and not synced, so each radio orders traffic by its own rules.
 - CM4 ungroups anything CM7 sends it before putting the frames on the wire.
-- Ordinary traffic has a TOS of 0, so every plain UDP datagram counts as camera and waits up to 10 ms.
-  - On the bench, UDP with TOS 0 to 2 took about 11.8 ms to answer against 1.3 ms for TOS 4.
+- Every UDP datagram waits up to 10 ms for its group to fill, whatever its priority.
+  - On the bench, grouped UDP took about 11.8 ms to answer against 1.3 ms for ungrouped traffic.
 
 ## Layer 2 tunnel
 
@@ -32,7 +36,6 @@
 - The bridge's netif counts as linked while the port or the tunnel is up, so a radio with no cable still answers through the tunnel.
 - `eth: tunnel` lines on the console count packets sent, received, dropped for no link and failed.
 - The tunnel sends over the link `tunnel_link` names in config, Wi-Fi by default, and never fails over to the other.
-  - TODO classify traffic by the port rules in config, which the web page's Packet Prioritization section already edits and saves, once the 3x2 rings exist.
 
 ## Frame size
 
