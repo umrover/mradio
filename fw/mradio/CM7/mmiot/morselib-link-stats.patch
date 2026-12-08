@@ -1,3 +1,20 @@
+What it does
+- Adds noise_dbm to struct mmwlan_stats_umac_data, taken from the same received frame as rssi.
+- On an AP, rssi and noise_dbm are updated from every received data frame.
+- On an AP, the rate control stats handler reports the first associated station by AID.
+
+Why
+- Upstream only updates rssi from beacons of the AP a STA is connected to. An AP never receives
+  beacons, so mmwlan_get_rssi() never changed on the AP side.
+- The chip reports the noise floor in the RX metadata but upstream discarded it. web.cpp shows it
+  and computes SNR from it.
+- On an AP the connection record is unused, so the rate control handler found no station and
+  returned no stats.
+
+Limits
+- With several stations the AP rssi is from whichever station sent last, and rate stats cover the
+  lowest AID only. This assumes one station per AP.
+
 diff --git a/framework/morselib/include/mmwlan_stats.h b/framework/morselib/include/mmwlan_stats.h
 --- a/framework/morselib/include/mmwlan_stats.h
 +++ b/framework/morselib/include/mmwlan_stats.h

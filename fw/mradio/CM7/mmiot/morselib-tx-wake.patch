@@ -1,3 +1,16 @@
+What it does
+- A sender that waited for TX to unpause gives tx_flowcontrol_sem back once it is ready, so the
+  next blocked sender wakes as well.
+- The semaphore is now given whenever a pause source is released, not only when the last one
+  clears.
+
+Why
+- tx_flowcontrol_sem is a binary semaphore and upstream gave it once per unpause. Only one of
+  several blocked senders woke and the rest slept until their timeout, which halved throughput
+  with a second sender.
+- Some senders, such as the AP datapath, wait on a subset of pause sources. One of them can be
+  ready while another source stays paused, and upstream never woke it in that case.
+
 diff --git a/framework/morselib/src/umac/datapath/umac_datapath.c b/framework/morselib/src/umac/datapath/umac_datapath.c
 index 576969db..80c0da1d 100644
 --- a/framework/morselib/src/umac/datapath/umac_datapath.c

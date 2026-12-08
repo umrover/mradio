@@ -1,3 +1,21 @@
+What it does
+- The host aborts a scan still in progress HW_SCAN_TIMEOUT_MS, 10 s, after it started.
+- The host finishes an abort the chip has not confirmed after HW_SCAN_ABORT_TIMEOUT_MS, 2 s.
+- An abort request that fails to reach the chip finishes immediately.
+- Both timers are cancelled when the scan completes or the abort is confirmed.
+
+Why
+- The chip has been seen to accept a scan and never report it finished. The STA then scanned
+  forever and never connected.
+- The chip has also been seen to never confirm an abort, which left the scan state machine stuck
+  in abort pending.
+- Upstream ignored the result of hw_scan_abort_scan(), so a request that never reached the chip
+  also waited for a confirmation that could not come.
+
+Tuning
+- Raise HW_SCAN_TIMEOUT_MS if a full scan legitimately takes longer, such as with a long channel
+  list or long dwell times.
+
 diff --git a/framework/morselib/src/umac/scan/hw_scan.c b/framework/morselib/src/umac/scan/hw_scan.c
 index 2eaa3a46..0000000 100644
 --- a/framework/morselib/src/umac/scan/hw_scan.c

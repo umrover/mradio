@@ -1,3 +1,14 @@
+What it does
+- Adds umac_ba_get_tx_buffer_size(), the window the peer agreed to in the block ack session this
+  station originated for a TID. It is 0 without a session.
+- TX metadata takes tid_max_reorder_buf_size from it instead of umac_ba_get_reorder_buffer_size().
+
+Why
+- umac_ba_get_reorder_buffer_size() reads the recipient session, which covers frames the peer
+  sends to us, not frames we send.
+- On a one way flood there is no reverse session, so the aggregation window was 0 and every frame
+  went out alone.
+
 diff --git a/framework/morselib/src/umac/ba/umac_ba.c b/framework/morselib/src/umac/ba/umac_ba.c
 index 614513e1..43692bcf 100644
 --- a/framework/morselib/src/umac/ba/umac_ba.c

@@ -1,3 +1,16 @@
+What it does
+- mmwlan_shutdown() waits at most MMWLAN_SHUTDOWN_TIMEOUT_MS, 10 s unless defined at build time,
+  and returns MMWLAN_TIMED_OUT after that.
+- On a timeout the shutdown semaphore is leaked instead of deleted.
+
+Why
+- A scan abort the chip never confirms keeps the scan interface up, and shutdown waited forever
+  for it to go away.
+- The event loop may still give the semaphore after the timeout. Deleting it would turn that late
+  give into a use after free, so a few bytes are leaked instead.
+- With morselib-scan-timeouts.patch the abort is finished after 2 s, so this is a backstop for
+  any other way the chip stalls a shutdown.
+
 diff --git a/framework/morselib/src/umac/umac.c b/framework/morselib/src/umac/umac.c
 index 1a7aea8a..02b69adb 100644
 --- a/framework/morselib/src/umac/umac.c
