@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include "PacketInfo.hpp"
+#include "links.hpp"
 #include "stm32h7xx_hal.h"
 
 namespace mrover {
@@ -32,6 +33,7 @@ namespace mrover {
     constexpr std::size_t MAX_PORT_RULES = 16;
     struct PortRule {
         PacketPriority priority = PacketPriority::LOW;
+        TunnelLink link = TunnelLink::halow;
         std::uint16_t port_begin = 0;
         std::uint16_t port_end = 0;
     };
@@ -59,6 +61,7 @@ namespace mrover {
     // struct for classifying packets for grouping and routing
     struct ClassifiedFrame {
         PacketPriority priority = PacketPriority::HIGH;
+        TunnelLink link = TunnelLink::halow;
         bool is_udp = false;
     };
 

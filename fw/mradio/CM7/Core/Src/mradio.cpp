@@ -321,11 +321,6 @@ std::string_view peer_ip(Link link) {
 }
 
 void apply_config(const config::Config &before, const config::Config &after) {
-    if (before.tunnel_link != after.tunnel_link) {
-        eth::set_tunnel_link(after.tunnel_link);
-        std::printf("eth: tunnel now sends over %s\n",
-                    config::tunnel_link_name(after.tunnel_link).data());
-    }
     const HalowTuning halow_after = halow_tuning(after.halow);
     if (halow_tuning(before.halow) != halow_after && !radio.retune(halow_after)) {
         std::printf("halow: retune failed\n");
@@ -364,7 +359,6 @@ void init() {
     mmhal_init();
     config::init();
     sync_port_rules(config::current().port_rules);
-    eth::set_tunnel_link(config::current().tunnel_link);
     std::printf("\nmradio, role %s, built " __DATE__ " " __TIME__ "\n", role_name());
 
     if (!led::init()) {

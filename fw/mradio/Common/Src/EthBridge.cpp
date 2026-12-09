@@ -87,12 +87,12 @@ namespace mrover {
     // classifies a packet's priority and if it is a udp packet
     ClassifiedFrame PortRuleCache::classify(const std::uint8_t *frame, std::uint16_t len) {
         if (frame == nullptr || len < 14) {
-            return {.priority = PacketPriority::HIGH, .is_udp = false};
+            return {.priority = PacketPriority::HIGH, .link = TunnelLink::halow, .is_udp = false};
         }
 
         const std::uint16_t ether_type = static_cast<std::uint16_t>((static_cast<std::uint16_t>(frame[12]) << 8) | frame[13]);
         if (ether_type != 0x0800 || len < 34) {
-            return {.priority = PacketPriority::HIGH, .is_udp = false};
+            return {.priority = PacketPriority::HIGH, .link = TunnelLink::halow, .is_udp = false};
         }
 
         const std::uint8_t ver_ihl = frame[14];
@@ -101,7 +101,7 @@ namespace mrover {
         const std::uint8_t ip_proto = frame[23];
 
         if ((ver_ihl >> 4) != 4 || ihl_bytes < 20 || ip_proto != 17 || (frag_field & 0x1FFFU) != 0 || len < 14U + ihl_bytes + 8U) {
-            return {.priority = PacketPriority::HIGH, .is_udp = false};
+            return {.priority = PacketPriority::HIGH, .link = TunnelLink::halow, .is_udp = false};
         }
 
         if (read_from_cm4(shared.port_rules.seq) != m_seq) {
@@ -110,14 +110,17 @@ namespace mrover {
 
         const std::uint16_t dst_port = static_cast<std::uint16_t>((static_cast<std::uint16_t>(frame[14U + ihl_bytes + 2U]) << 8) | frame[14U + ihl_bytes + 3U]);
         PacketPriority best = PacketPriority::LOW;
+        TunnelLink link = TunnelLink::halow;
         for (std::size_t i = 0; i < m_count; ++i) {
             const PortRule &rule = m_rules[i];
             if (dst_port >= rule.port_begin && dst_port <= rule.port_end) {
                 best = std::max(best, rule.priority);
+                // use min because halow < wifi
+                link = std::min(link, rule.link);
             }
         }
 
-        return {.priority = best, .is_udp = true};
+        return {.priority = best, .link = link, .is_udp = true};
     }
 
     // copies a packet to ring buffer using dma
