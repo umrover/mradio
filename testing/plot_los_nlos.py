@@ -23,6 +23,8 @@ DATA = TESTING / "data"
 LOS, NLOS = "LOS", "NLOS"
 # inside this radius the radios see each other regardless of which leg the rover is on
 NEAR_BASE_M = 30.0
+TITLE_SIZE = 15
+LOG_TICKS = (0.5, 1, 2, 5, 10, 20, 50, 100, 200)
 BANDS = {
     "halow": ("900 MHz HaLow", "#e8693a"),
     "wifi_2_4": ("2.4 GHz WiFi", "#2f7fd8"),
@@ -146,7 +148,7 @@ def config_name(label: str) -> str:
     return label.rsplit(", ", 1)[0]
 
 
-def draw(axis: Axes, view: str, picks: dict[str, Choice | None], x_max: float, y_max: float) -> None:
+def draw(axis: Axes, view: str, picks: dict[str, Choice | None], x_max: float, y_range: tuple[float, float], log: bool) -> None:
     missing: list[str] = []
     for link, (band, color) in BANDS.items():
         choice = picks[link]
@@ -166,10 +168,18 @@ def draw(axis: Axes, view: str, picks: dict[str, Choice | None], x_max: float, y
         for x, median in zip(xs, medians, strict=True):
             text = f"{median:.0f}" if median >= 10 else f"{median:.1f}"
             _ = axis.annotate(text, (x, median), textcoords="offset points", xytext=(4, 5), fontsize=8, color=color)
-    title = f"{view}: best throughput per band vs distance, median with p25 to p75 shaded"
-    pw.style(axis, title, "Mbps sent by the radio cabled to the logger")
+    title = f"{view}: best throughput per band vs distance"
+    pw.style(axis, title + (" (log scale)" if log else ""), "Mbps sent by the radio cabled to the logger")
+    _ = axis.set_title(axis.get_title(loc="left"), loc="left", fontweight="bold", fontsize=TITLE_SIZE)
     _ = axis.set_xlim(0, x_max)
-    _ = axis.set_ylim(0, y_max)
+    if log:
+        axis.set_yscale("log")
+        ticks = [tick for tick in LOG_TICKS if y_range[0] <= tick <= y_range[1]]
+        _ = axis.set_yticks(ticks, [f"{tick:g}" for tick in ticks])
+        axis.minorticks_off()
+        _ = axis.set_ylim(*y_range)
+    else:
+        _ = axis.set_ylim(0, y_range[1])
     if missing:
         note = " and ".join(missing) + " never carried the test traffic here, so there is no throughput to plot"
         _ = axis.text(0.99, 0.62, note, transform=axis.transAxes, ha="right", fontsize=9, color="#555555")
@@ -180,27 +190,27 @@ def main() -> None:
     collected = collect()
     picks = {view: {link: best(collected.get((view, link), [])) for link in BANDS} for view in (LOS, NLOS)}
     reach = [choice.reach_m for by_link in picks.values() for choice in by_link.values() if choice is not None]
-    tops = [row[3] for by_link in picks.values() for choice in by_link.values() if choice is not None
+    rows = [row for by_link in picks.values() for choice in by_link.values() if choice is not None
             for row in binned_throughput(choice.series)]
     if not reach:
         raise SystemExit("no band carried steady test traffic in any run")
     x_max = (max(reach) // 100 + 2) * 100
-    y_max = max(tops) * 1.08
+    y_range = (min(row[2] for row in rows) * 0.8, max(row[3] for row in rows) * 1.25)
     for view in (LOS, NLOS):
         for link, choice in picks[view].items():
             print(f"{view:4} {link:8} " + ("none" if choice is None else f"{choice.series.label}, reach {choice.reach_m:.0f} m, mean {choice.mean_mbps:.1f} Mbps"))
+    for view, log in ((view, log) for view in (LOS, NLOS) for log in (False, True)):
         figure = Figure(figsize=(11, 6.2), facecolor=pw.BACKGROUND)
-        draw(figure.add_subplot(1, 1, 1), view, picks[view], x_max, y_max)
+        draw(figure.add_subplot(1, 1, 1), view, picks[view], x_max, y_range, log)
         _ = figure.text(
             0.01, 0.01,
-            "Best = the configuration with steady throughput furthest out, ties broken by mean throughput. "
-            + "LOS = Dec 3 runs and Dec 8 north legs, NLOS = Dec 8 south legs.\n"
-            + f"Within {NEAR_BASE_M:.0f} m of the base counts as LOS. A sample counts once the band has carried the load "
-            + "for 2.5 s. Sent and received at the far end agree within ~1 Mbps on Dec 3.",
+            "Lines are medians, shading is p25 to p75. Best = the configuration with steady throughput furthest out, ties broken by mean throughput.\n"
+            + f"LOS = Dec 3 runs and Dec 8 north legs, NLOS = Dec 8 south legs. Within {NEAR_BASE_M:.0f} m of the base counts as LOS. A sample counts once the band has carried the load "
+            + "for 2.5 s.\nSent and received at the far end agree within ~1 Mbps on Dec 3.",
             fontsize=8, color="#555555",
         )
-        figure.tight_layout(rect=(0, 0.05, 1, 1))
-        path = DATA / f"best_throughput_{view.lower()}.svg"
+        figure.tight_layout(rect=(0, 0.07, 1, 1))
+        path = DATA / f"best_throughput_{view.lower()}{'_log' if log else ''}.svg"
         _ = FigureCanvasAgg(figure)
         figure.savefig(path)
         print(f"wrote {path}")
