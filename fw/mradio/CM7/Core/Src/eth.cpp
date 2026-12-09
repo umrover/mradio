@@ -21,6 +21,7 @@
 #include "mmwlan.h"
 #include "mradio.hpp"
 #include "tcpip_lock.hpp"
+#include "wifi_radio.hpp"
 
 // from mmhal_wlan.h, whose inline SDIO helpers mix enums in a way C++20 warns about
 extern "C" enum mmwlan_tx_flow_control_state mmhal_wlan_pktmem_tx_flow_control_state(void);
@@ -498,6 +499,7 @@ void eth_task(void *) {
         if (now_ms - last_print_ms >= STATS_PRINT_MS) {
             last_print_ms = now_ms;
             print_tunnel_stats();
+            print_sdio_probe();
         }
     }
 }

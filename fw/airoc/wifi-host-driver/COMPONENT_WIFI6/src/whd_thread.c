@@ -50,6 +50,62 @@
 #endif /* PROTO_MSGBUF */
 #include "whd_buffer_api.h"
 #include "whd_chip_constants.h"
+#include "stm32_cyhal_sdio_probe.h"
+
+/* mradio probe: SDIO device core corestatus, intstatus, then its counters cmd52rd through writeterm */
+static const uint16_t sdio_probe_card_offsets[SDIO_PROBE_CARD_REGS] =
+{
+    0x004, 0x020, 0x110, 0x114, 0x118, 0x11C, 0x120, 0x124, 0x128, 0x12C, 0x130, 0x134, 0x138, 0x13C
+};
+static const char *const sdio_probe_card_names[SDIO_PROBE_CARD_REGS] =
+{
+    "corestatus", "intstatus", "cmd52rd", "cmd52wr", "cmd53rd", "cmd53wr", "abort", "datacrcerror",
+    "rdoutofsync", "wroutofsync", "writebusy", "readwait", "readterm", "writeterm"
+};
+#define SDIO_PROBE_CARD_PERIOD_MS 30000u
+
+static void sdio_probe_card_snapshot(whd_driver_t whd_driver, cy_time_t *last_snapshot_ms)
+{
+    cy_time_t now_ms = 0;
+    (void)cy_rtos_get_time(&now_ms);
+    if ( (sdio_probe.card_snapshot_requested == 0u) && ( (now_ms - *last_snapshot_ms) < SDIO_PROBE_CARD_PERIOD_MS ) )
+    {
+        return;
+    }
+    sdio_probe.card_snapshot_requested = 0u;
+    *last_snapshot_ms = now_ms;
+    if (whd_ensure_wlan_bus_is_up(whd_driver) != WHD_SUCCESS)
+    {
+        sdio_probe.card_read_failures++;
+        printf("sdio_card: bus not up\n");
+        return;
+    }
+    uint32_t base = GET_C_VAR(whd_driver, SDIOD_CORE_BASE_ADDRESS);
+    printf("sdio_card:");
+    for (uint32_t i = 0; i < SDIO_PROBE_CARD_REGS; i++)
+    {
+        uint32_t value = 0;
+        if (whd_bus_read_backplane_value(whd_driver, base + sdio_probe_card_offsets[i], 4, (uint8_t *)&value) !=
+            WHD_SUCCESS)
+        {
+            sdio_probe.card_read_failures++;
+            printf(" %s=fail", sdio_probe_card_names[i]);
+            continue;
+        }
+        sdio_probe.card_regs[i] = value;
+        printf(" %s=0x%lx", sdio_probe_card_names[i], (unsigned long)value);
+    }
+    printf("\n");
+    sdio_probe.card_snapshots++;
+    if (sdio_probe.wlan_log_requested != 0u)
+    {
+        static char line[256];
+        sdio_probe.wlan_log_requested = 0u;
+        whd_result_t log_result = whd_wifi_read_wlan_log(whd_driver, line, sizeof(line) );
+        printf("sdio_card: wlan log read %lu\n", (unsigned long)log_result);
+    }
+    DELAYED_BUS_RELEASE_SCHEDULE(whd_driver, WHD_TRUE);
+}
 
 /******************************************************
 *             Static Function Prototypes
@@ -350,6 +406,7 @@ static void whd_thread_func(cy_thread_arg_t thread_input)
     whd_thread_info_t *thread_info = &whd_driver->thread_info;
 
     WPRINT_WHD_DATA_LOG( ("Started whd Thread\n") );
+    cy_time_t sdio_probe_last_card_ms = 0;
 
     /* Interrupts may be enabled inside thread. To make sure none lost set flag now. */
     thread_info->whd_inited = WHD_TRUE;
@@ -393,6 +450,8 @@ static void whd_thread_func(cy_thread_arg_t thread_input)
         {
             tx_status = whd_thread_send_one_packet(whd_driver);
         } while (tx_status != 0);
+
+        sdio_probe_card_snapshot(whd_driver, &sdio_probe_last_card_ms);
 
         if (rx_cnt >= WHD_THREAD_RX_BOUND)
         {
