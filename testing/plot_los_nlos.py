@@ -25,6 +25,11 @@ LOS, NLOS = "LOS", "NLOS"
 NEAR_BASE_M = 30.0
 TITLE_SIZE = 15
 LOG_TICKS = (0.5, 1, 2, 5, 10, 20, 50, 100, 200)
+DISTANCE_LOG_TICKS = (20, 50, 100, 200, 500, 1000, 2000)
+# the nearest 50 m bin is centred at 25 m, so a log distance axis starts just below it
+DISTANCE_LOG_MIN_M = 20.0
+# file suffix and title suffix for each axis scaling
+SCALES = {"linear": ("", ""), "log": ("_log", " (log scale)"), "loglog": ("_loglog", " (log-log scale)")}
 BANDS = {
     "halow": ("900 MHz HaLow", "#e8693a"),
     "wifi_2_4": ("2.4 GHz WiFi", "#2f7fd8"),
@@ -148,7 +153,7 @@ def config_name(label: str) -> str:
     return label.rsplit(", ", 1)[0]
 
 
-def draw(axis: Axes, view: str, picks: dict[str, Choice | None], x_max: float, y_range: tuple[float, float], log: bool) -> None:
+def draw(axis: Axes, view: str, picks: dict[str, Choice | None], x_max: float, y_range: tuple[float, float], scale: str) -> None:
     missing: list[str] = []
     for link, (band, color) in BANDS.items():
         choice = picks[link]
@@ -169,10 +174,16 @@ def draw(axis: Axes, view: str, picks: dict[str, Choice | None], x_max: float, y
             text = f"{median:.0f}" if median >= 10 else f"{median:.1f}"
             _ = axis.annotate(text, (x, median), textcoords="offset points", xytext=(4, 5), fontsize=8, color=color)
     title = f"{view}: best throughput per band vs distance"
-    pw.style(axis, title + (" (log scale)" if log else ""), "Mbps sent by the radio cabled to the logger")
+    pw.style(axis, title + SCALES[scale][1], "Mbps sent by the radio cabled to the logger")
     _ = axis.set_title(axis.get_title(loc="left"), loc="left", fontweight="bold", fontsize=TITLE_SIZE)
-    _ = axis.set_xlim(0, x_max)
-    if log:
+    if scale == "loglog":
+        axis.set_xscale("log")
+        distance_ticks = [tick for tick in DISTANCE_LOG_TICKS if DISTANCE_LOG_MIN_M <= tick <= x_max]
+        _ = axis.set_xticks(distance_ticks, [f"{tick:g}" for tick in distance_ticks])
+        _ = axis.set_xlim(DISTANCE_LOG_MIN_M, x_max)
+    else:
+        _ = axis.set_xlim(0, x_max)
+    if scale in ("log", "loglog"):
         axis.set_yscale("log")
         ticks = [tick for tick in LOG_TICKS if y_range[0] <= tick <= y_range[1]]
         _ = axis.set_yticks(ticks, [f"{tick:g}" for tick in ticks])
@@ -199,9 +210,9 @@ def main() -> None:
     for view in (LOS, NLOS):
         for link, choice in picks[view].items():
             print(f"{view:4} {link:8} " + ("none" if choice is None else f"{choice.series.label}, reach {choice.reach_m:.0f} m, mean {choice.mean_mbps:.1f} Mbps"))
-    for view, log in ((view, log) for view in (LOS, NLOS) for log in (False, True)):
+    for view, scale in ((view, scale) for view in (LOS, NLOS) for scale in SCALES):
         figure = Figure(figsize=(11, 6.2), facecolor=pw.BACKGROUND)
-        draw(figure.add_subplot(1, 1, 1), view, picks[view], x_max, y_range, log)
+        draw(figure.add_subplot(1, 1, 1), view, picks[view], x_max, y_range, scale)
         _ = figure.text(
             0.01, 0.01,
             "Lines are medians, shading is p25 to p75. Best = the configuration with steady throughput furthest out, ties broken by mean throughput.\n"
@@ -210,7 +221,7 @@ def main() -> None:
             fontsize=8, color="#555555",
         )
         figure.tight_layout(rect=(0, 0.07, 1, 1))
-        path = DATA / f"best_throughput_{view.lower()}{'_log' if log else ''}.svg"
+        path = DATA / f"best_throughput_{view.lower()}{SCALES[scale][0]}.svg"
         _ = FigureCanvasAgg(figure)
         figure.savefig(path)
         print(f"wrote {path}")
