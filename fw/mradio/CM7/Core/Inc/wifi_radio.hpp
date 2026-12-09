@@ -68,4 +68,6 @@ private:
     std::atomic<bool> m_joining = false;
 };
 
+void print_sdio_probe();
+
 } // namespace mrover

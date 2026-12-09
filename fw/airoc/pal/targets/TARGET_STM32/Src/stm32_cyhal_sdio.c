@@ -45,6 +45,7 @@ extern "C"
 #include "cyhal_sdio.h"
 
 #include "stm32_cyhal_sdio_ex.h"
+#include "stm32_cyhal_sdio_probe.h"
 #include "stdio.h"
 #include "string.h"
 #include "cyabs_rtos.h"
@@ -141,6 +142,10 @@ static cy_semaphore_t    sdio_transfer_sema;
 /* mradio: the ISR touches command and data flags only while set, so polled CMD52s keep theirs */
 static volatile bool     _cyhal_sdio_bulk_active = false;
 
+volatile sdio_probe_t sdio_probe;
+static volatile uint32_t _probe_isr_sta;
+static volatile uint32_t _probe_isr_dcount;
+
 /***************************************************************************************************
  *      Private functions
  **************************************************************************************************/
@@ -162,7 +167,7 @@ static void _stm32_sdio_enable_hw_block(cyhal_sdio_t* obj);
 static void _stm32_sdio_disable_hw_block(const cyhal_sdio_t* obj);
 static uint32_t _stm32_safe_divide(uint32_t num, uint32_t denom);
 static void _stm32_sdio_update_mask(SDMMC_TypeDef* sdmmc, uint32_t set_bits, uint32_t clear_bits);
-static void _stm32_sdio_abort_transfer(SDMMC_TypeDef* sdmmc, uint32_t function);
+static uint32_t _stm32_sdio_abort_transfer(SDMMC_TypeDef* sdmmc, uint32_t function);
 
 
 /***************************************************************************************************
@@ -352,6 +357,11 @@ cy_rslt_t cyhal_sdio_send_cmd(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t dire
         case CYHAL_SDIO_CMD_IO_RW_DIRECT:
             /* this one already has  != NULL check inside */
             ret = _stm32_sdio_cmd_rw_direct(obj->hsd->Instance, argument, response);
+            if (ret != SDMMC_ERROR_NONE)
+            {
+                sdio_probe.cmd52_failed++;
+                sdio_probe.cmd52_last_error = ret;
+            }
             break;
 
         /* CMD53 */
@@ -524,6 +534,9 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
 
             __SDMMC_CMDTRANS_ENABLE(obj->hsd->Instance);
 
+            _probe_isr_sta    = 0u;
+            _probe_isr_dcount = 0u;
+            const uint32_t probe_start_cycles = DWT->CYCCNT;
             _cyhal_sdio_bulk_active = true;
             _stm32_sdio_update_mask(obj->hsd->Instance, _CYHAL_SDIO_BULK_IT_MASK, 0u);
 
@@ -558,12 +571,19 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
             }
 
             /* Wait Command/Data path state machine complete operation */
+            uint8_t probe_outcome = (result == CYHAL_SDIO_RET_CMD_TIMEOUT) ? SDIO_PROBE_SEMA_TIMEOUT :
+                                    ((result != CY_RSLT_SUCCESS) ? SDIO_PROBE_ERROR_FLAGS : 0u);
+            const uint32_t probe_elapsed_cycles = DWT->CYCCNT - probe_start_cycles;
             uint32_t timeout = _CYHAL_SDIO_TX_RX_COMPLETE_TIMEOUT;
             do
             {
                 timeout--;
                 if ((timeout == 0u) || ((obj->hsd->Instance->STA & SDMMC_ERROR_MASK) != 0))
                 {
+                    if (probe_outcome == 0u)
+                    {
+                        probe_outcome = SDIO_PROBE_STATE_WAIT;
+                    }
                     _CYHAL_SDIO_LOG("ERROR: cyhal_sdio_bulk_transfer: waiting "
                                     "Command/Data path state machine active returns "
                                     "error: %x [%u]\n", obj->hsd->Instance->STA, timeout);
@@ -575,9 +595,45 @@ cy_rslt_t cyhal_sdio_bulk_transfer(cyhal_sdio_t* obj, cyhal_sdio_transfer_type_t
             /* Set SDIO to init state */
             _stm32_sdio_update_mask(obj->hsd->Instance, 0u, _CYHAL_SDIO_BULK_IT_MASK | SDMMC_IT_IDMABTC);
             __SDMMC_CMDTRANS_DISABLE(obj->hsd->Instance);
-            if (result != CY_RSLT_SUCCESS)
+            const uint32_t probe_sta_after = obj->hsd->Instance->STA;
+            const uint32_t probe_resp1     = obj->hsd->Instance->RESP1;
+            const uint32_t probe_function  = arg.cmd53.function_number % 3u;
+            const uint32_t probe_write     = (direction == CYHAL_SDIO_XFER_TYPE_WRITE) ? 1u : 0u;
+            const uint32_t probe_block     = arg.cmd53.block_mode;
+            if (result == CY_RSLT_SUCCESS)
             {
-                _stm32_sdio_abort_transfer(obj->hsd->Instance, arg.cmd53.function_number);
+                sdio_probe.ok[probe_function][probe_write][probe_block]++;
+            }
+            else
+            {
+                uint32_t abort_resp = _stm32_sdio_abort_transfer(obj->hsd->Instance,
+                                                                 arg.cmd53.function_number);
+                sdio_probe.failed[probe_function][probe_write][probe_block]++;
+                volatile sdio_probe_fault_t* fault =
+                    &sdio_probe.faults[sdio_probe.faults_recorded % SDIO_PROBE_FAULT_SLOTS];
+                fault->tick_ms        = HAL_GetTick();
+                fault->cmd53_arg      = arg.value;
+                fault->sta_isr        = _probe_isr_sta;
+                fault->sta_after      = probe_sta_after;
+                fault->resp1          = probe_resp1;
+                fault->dcount_isr     = _probe_isr_dcount;
+                fault->abort_resp     = abort_resp;
+                fault->abort_sta      = obj->hsd->Instance->STA;
+                fault->elapsed_cycles = probe_elapsed_cycles;
+                fault->length         = length;
+                fault->attempt        = (uint8_t)(_CYHAL_SDIO_RW_RETRY_CYCLES - retry_cycle);
+                fault->outcome        = probe_outcome;
+                sdio_probe.faults_recorded++;
+                sdio_probe.card_snapshot_requested = 1u;
+                printf("sdio_fault #%lu fn%lu %s %s len %u try %u out %u sta_isr 0x%08lx dcount %lu "
+                       "sta 0x%08lx r5 0x%08lx abort_r5 0x%08lx abort_sta 0x%08lx %lu us\n",
+                       (unsigned long)sdio_probe.faults_recorded, (unsigned long)probe_function,
+                       probe_write ? "wr" : "rd", probe_block ? "blk" : "byte", (unsigned)length,
+                       (unsigned)fault->attempt, (unsigned)probe_outcome,
+                       (unsigned long)fault->sta_isr, (unsigned long)fault->dcount_isr,
+                       (unsigned long)probe_sta_after, (unsigned long)probe_resp1,
+                       (unsigned long)abort_resp, (unsigned long)fault->abort_sta,
+                       (unsigned long)(probe_elapsed_cycles / (SystemCoreClock / 1000000u)));
             }
 
             obj->hsd->Instance->DLEN     = 0;
@@ -706,6 +762,8 @@ void stm32_cyhal_sdio_irq_handler(void)
     bool transfer_done = false;
     if ((sta_reg & SDMMC_ERROR_MASK) != 0u)
     {
+        _probe_isr_sta    = sta_reg;
+        _probe_isr_dcount = sdmmc->DCOUNT;
         _cyhal_sdio_handle->ErrorCode = sta_reg & SDMMC_ERROR_MASK;
         sdmmc->ICR    = sta_reg & SDMMC_ERROR_MASK;
         transfer_done = true;
@@ -754,7 +812,7 @@ static void _stm32_sdio_update_mask(SDMMC_TypeDef* sdmmc, uint32_t set_bits, uin
  * _stm32_sdio_abort_transfer
  **************************************************************************************************/
 /* mradio: a failed CMD53 can leave the DPSM and the card mid transfer, failing every later CMD53 */
-static void _stm32_sdio_abort_transfer(SDMMC_TypeDef* sdmmc, uint32_t function)
+static uint32_t _stm32_sdio_abort_transfer(SDMMC_TypeDef* sdmmc, uint32_t function)
 {
     sdio_cmd_argument_t abort_arg = { .value = 0u };
     abort_arg.cmd52.function_number  = 0u;
@@ -764,7 +822,7 @@ static void _stm32_sdio_abort_transfer(SDMMC_TypeDef* sdmmc, uint32_t function)
 
     uint32_t response = 0u;
     __SDMMC_CMDSTOP_ENABLE(sdmmc);
-    (void)_stm32_sdio_cmd_rw_direct(sdmmc, abort_arg.value, &response);
+    const uint32_t abort_error = _stm32_sdio_cmd_rw_direct(sdmmc, abort_arg.value, &response);
     __SDMMC_CMDSTOP_DISABLE(sdmmc);
 
     uint32_t timeout = _CYHAL_SDIO_TX_RX_COMPLETE_TIMEOUT;
@@ -772,6 +830,21 @@ static void _stm32_sdio_abort_transfer(SDMMC_TypeDef* sdmmc, uint32_t function)
     {
         timeout--;
     }
+    /* mradio probe: bit 31 flags a failed abort CMD52 with its HAL error code, bit 30 a stuck DPSM */
+    uint32_t outcome = (abort_error != SDMMC_ERROR_NONE) ? (0x80000000u | (abort_error & 0x3FFFFFFFu)) :
+                       (response & 0x0000FFFFu);
+    if (timeout == 0u)
+    {
+        outcome |= 0x40000000u;
+    }
+    return outcome;
+}
+
+void sdio_probe_init(void)
+{
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL        |= DWT_CTRL_CYCCNTENA_Msk;
+    sdio_probe.magic  = SDIO_PROBE_MAGIC;
 }
 
 
