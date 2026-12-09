@@ -48,11 +48,11 @@ class RunSource:
 
 
 SOURCES = [
-    RunSource("Dec 3", TESTING / "runs/20261203-144015.jsonl", "rover", False),
-    RunSource("Dec 3", TESTING / "runs/20261203-145204.jsonl", "rover", False),
-    RunSource("Dec 3", TESTING / "runs/20261203-145415.jsonl", "rover", False),
-    RunSource("Dec 3", TESTING / "runs/20261203-154444.jsonl", "rover", False),
-    RunSource("Dec 8", TESTING / "runs/20261208-174007.jsonl", "base", True),
+    RunSource("Dec 3", TESTING / "runs/20261203-144015.jsonl.xz", "rover", False),
+    RunSource("Dec 3", TESTING / "runs/20261203-145204.jsonl.xz", "rover", False),
+    RunSource("Dec 3", TESTING / "runs/20261203-145415.jsonl.xz", "rover", False),
+    RunSource("Dec 3", TESTING / "runs/20261203-154444.jsonl.xz", "rover", False),
+    RunSource("Dec 8", TESTING / "runs/20261208-174007.jsonl.xz", "base", True),
 ]
 
 

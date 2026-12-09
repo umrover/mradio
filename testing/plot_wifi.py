@@ -19,7 +19,7 @@ import logger
 import range_report as rr
 
 TESTING = Path(__file__).resolve().parent
-RUNS = {"run 1": TESTING / "runs/20261208-165628.jsonl", "run 2": TESTING / "runs/20261208-174007.jsonl"}
+RUNS = {"run 1": TESTING / "runs/20261208-165628.jsonl.xz", "run 2": TESTING / "runs/20261208-174007.jsonl.xz"}
 # the laptop and GPS were cabled to 10.1.0.6, which the logger always labels "base"
 NEAR = "base"
 BIN_M = 50.0

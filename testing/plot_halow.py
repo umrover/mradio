@@ -449,7 +449,7 @@ def plot_bandwidths(runs: dict[str, rr.Run], windows: dict[str, list[StopWindow]
 
 
 def main() -> None:
-    stops = rr.load_run(RUNS / "20261203-154444.jsonl")
+    stops = rr.load_run(RUNS / "20261203-154444.jsonl.xz")
     # the HaLow bandwidth went from 8 to 4 MHz between the two sets of stops, so the log splits there
     split = next(
         (s.t for s in stops.radios["rover"].samples if logger.lookup(s.status, "links", "halow", "bw_mhz") == 4), None
@@ -457,8 +457,8 @@ def main() -> None:
     if split is None:
         raise SystemExit("20261203-154444 never switched to 4 MHz, so the throughput runs cannot be split")
     runs = {
-        RANGE_1: rr.load_run(RUNS / "20261203-144015.jsonl"),
-        RANGE_2: rr.load_run(RUNS / "20261203-145415.jsonl"),
+        RANGE_1: rr.load_run(RUNS / "20261203-144015.jsonl.xz"),
+        RANGE_2: rr.load_run(RUNS / "20261203-145415.jsonl.xz"),
         THROUGHPUT_1: time_slice(stops, stops.started, split),
         THROUGHPUT_2: time_slice(stops, split, stops.ended + 1),
     }

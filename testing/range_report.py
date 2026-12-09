@@ -10,6 +10,7 @@ import argparse
 import bisect
 import collections
 import json
+import lzma
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,9 +80,21 @@ class Run:
         return logger.haversine_m(base[0], base[1], position[0], position[1])
 
 
+# finished runs are kept xz-compressed so they fit in git, while the logger still writes plain .jsonl
+def read_run_text(path: Path) -> str:
+    if path.suffix == ".xz":
+        with lzma.open(path, "rt", encoding="utf-8") as compressed:
+            return compressed.read()
+    return path.read_text(encoding="utf-8")
+
+
+def run_name(path: Path) -> str:
+    return path.name.removesuffix(".xz").removesuffix(".jsonl")
+
+
 def load_run(path: Path) -> Run:
     records: list[dict[str, object]] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for number, line in enumerate(read_run_text(path).splitlines(), 1):
         try:
             record = cast(object, json.loads(line))
         except json.JSONDecodeError:
@@ -379,18 +392,18 @@ def summarize(run: Run) -> list[str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    _ = parser.add_argument("run", type=Path, nargs="?", help="a runs/*.jsonl file, the newest by default")
+    _ = parser.add_argument("run", type=Path, nargs="?", help="a runs/*.jsonl or runs/*.jsonl.xz file, the newest by default")
     args = parser.parse_args()
     path = cast(Path | None, args.run)
     if path is None:
-        candidates = sorted(logger.RUNS_DIR.glob("*.jsonl"))
+        candidates = sorted([*logger.RUNS_DIR.glob("*.jsonl"), *logger.RUNS_DIR.glob("*.jsonl.xz")], key=run_name)
         if not candidates:
             sys.exit(f"no runs in {logger.RUNS_DIR}")
         path = candidates[-1]
     if not path.is_file():
         sys.exit(f"{path} is not a file")
     run = load_run(path)
-    out = path.with_suffix("")
+    out = path.parent / run_name(path)
     out.mkdir(exist_ok=True)
     plot_time(run, out)
     plot_distance(run, out)
