@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import collections
+
 import logger
 
 
@@ -46,6 +48,22 @@ def main() -> None:
     assert logger.link_rates(rebooted, "halow").tx_mbps is None
     assert logger.link_rates(history[:1], "halow").tx_mbps is None
     assert logger.link_rates(history, "wifi_5").tx_mbps is None
+
+    trimmed = collections.deque[tuple[float, object]]()
+    for step in range(100):
+        logger.push_history(trimmed, step * 0.05, status(step * 50, step * 6_250, 0, step, 0))
+    assert trimmed[0][0] <= trimmed[-1][0] - logger.RATE_WINDOW_S < trimmed[1][0], [t for t, _ in trimmed]
+    trimmed_rates = logger.link_rates(trimmed, "halow")
+    assert trimmed_rates.tx_mbps is not None and abs(trimmed_rates.tx_mbps - 1.0) < 1e-9, trimmed_rates
+
+    burst = logger.PROBE_PACKETS * logger.IP_PACKET_BYTES
+    assert logger.near_from_probe({"rover": burst * 1.02, "base": 300.0}) == "base"
+    assert logger.near_from_probe({"rover": 0.0, "base": burst}) == "rover"
+    assert logger.near_from_probe({"rover": burst, "base": burst}) is None
+    assert logger.near_from_probe({"rover": 0.0, "base": 0.0}) is None
+    assert logger.near_from_probe({"rover": burst}) is None
+    assert logger.total_rx_bytes({"local": {"links": {link: {"rx_bytes": 5} for link in logger.LINKS}}}) == 15
+    assert logger.total_rx_bytes({"local": {"links": {"halow": {"rx_bytes": 5}}}}) is None
 
     assert logger.restarted(history[-1][1], rebooted[-1][1])
     assert not logger.restarted(history[0][1], history[1][1])

@@ -56,6 +56,12 @@ class Run:
     bases: list[tuple[float, tuple[float, float] | None]]
     marks: list[tuple[float, str]]
     radios: dict[str, Radio]
+    # the radio cabled to the logger, which answers every poll whatever the links do
+    near: str
+
+    @property
+    def far(self) -> str:
+        return logger.far_radio(self.near)
 
     def position(self, t: float) -> tuple[float, float] | None:
         times = [fix.t for fix in self.fixes]
@@ -110,18 +116,21 @@ def load_run(path: Path) -> Run:
     marks: list[tuple[float, str]] = []
     radios: dict[str, Radio] = collections.defaultdict(Radio)
     histories: dict[str, collections.deque[tuple[float, object]]] = collections.defaultdict(
-        lambda: collections.deque[tuple[float, object]](maxlen=64)
+        lambda: collections.deque[tuple[float, object]]()
     )
     last_ok: dict[str, float] = {}
     down_since: dict[str, float] = {}
     times = [t for record in records if (t := logger.number(record.get("t"))) is not None]
+    near: str | None = None
     for record in records:
         t = logger.number(record.get("t"))
         source = record.get("src")
         if t is None or not isinstance(source, str):
             continue
         line = record.get("line")
-        if source == "gps" and isinstance(line, str):
+        if source == "meta" and record.get("near") in logger.ROLES:
+            near = cast(str, record["near"])
+        elif source == "gps" and isinstance(line, str):
             fix = logger.parse_gga(t, line)
             if fix is not None:
                 fixes.append(fix)
@@ -143,7 +152,7 @@ def load_run(path: Path) -> Run:
                     reason = logger.lookup(record["status"], "local", "system", "reset_reason")
                     radio.restarts.append((t, reason if isinstance(reason, str) else "unknown"))
                 history = histories[name]
-                history.append((t, record["status"]))
+                logger.push_history(history, t, record["status"])
                 rates = {link: logger.link_rates(history, link) for link in logger.LINKS}
                 radio.samples.append(Sample(t, record["status"], rates))
             elif name not in down_since:
@@ -154,7 +163,10 @@ def load_run(path: Path) -> Run:
             radios[name].outages.append((since, ended))
     fixes.sort(key=lambda fix: fix.t)
     bases.sort(key=lambda base: base[0])
-    return Run(started=min(times), ended=ended, fixes=fixes, bases=bases, marks=marks, radios=dict(radios))
+    if near is None:
+        # runs from before --near existed, where the cabled radio is the one that answered more polls
+        near = max(logger.ROLES, key=lambda role: len(radios[role].samples) if role in radios else -1)
+    return Run(started=min(times), ended=ended, fixes=fixes, bases=bases, marks=marks, radios=dict(radios), near=near)
 
 
 def stacked_axes(figure: Figure, count: int) -> list[Axes]:
@@ -187,12 +199,12 @@ def link_up(sample: Sample, link: str) -> bool:
     return logger.lookup(sample.status, "links", link, "state") == "up"
 
 
-# the rover answers over its own cable, so a span where it reports no link up is a real outage, while a
-# base that stops answering with a link up only had its polls starved by the load
+# the near radio answers over its own cable, so a span where it reports no link up is a real outage, while a
+# far radio that stops answering with a link up only lost its polls in the tunnel
 def link_down_spans(run: Run) -> list[tuple[float, float]]:
     spans: list[tuple[float, float]] = []
     start: float | None = None
-    for sample in run.radios.get("rover", Radio()).samples:
+    for sample in run.radios.get(run.near, Radio()).samples:
         if not logger.any_link_up(sample.status):
             if start is None:
                 start = sample.t
@@ -255,7 +267,7 @@ def plot_time(run: Run, out: Path) -> None:
                         label = throughput_label(name, link, SENDERS[key]) if key in SENDERS else f"{link} {name}"
                         _ = axis.plot(*broken_line(points, GAP_S / 60), linewidth=1, color=LINK_COLORS[link],
                                       linestyle="-" if name == "rover" else "--", label=label)
-        for start, end in run.radios.get("base", Radio()).outages:
+        for start, end in run.radios.get(run.far, Radio()).outages:
             _ = axis.axvspan(to_minutes(start), to_minutes(end), color=COLORS["starved"], alpha=0.15, linewidth=0)
         for start, end in link_down_spans(run):
             _ = axis.axvspan(to_minutes(start), to_minutes(end), color=COLORS["down"], alpha=0.25, linewidth=0)
@@ -269,7 +281,7 @@ def plot_time(run: Run, out: Path) -> None:
     _ = axes[1].legend(loc="upper right", fontsize=8, ncols=4)
     _ = axes[4].legend(loc="upper right", fontsize=8, ncols=4)
     _ = axes[5].legend(loc="upper right", fontsize=8, ncols=4)
-    _ = axes[-1].set_xlabel("minutes, red = no link up, gray = base polls unanswered, dashed = a radio restarted")
+    _ = axes[-1].set_xlabel(f"minutes, red = no link up, gray = {run.far} polls unanswered, dashed = a radio restarted")
     save(figure, out / "time.png")
 
 
@@ -302,20 +314,20 @@ def plot_distance(run: Run, out: Path) -> None:
 
 
 def base_reachable(run: Run, t: float) -> bool:
-    return not any(start <= t <= end for start, end in run.radios.get("base", Radio()).outages)
+    return not any(start <= t <= end for start, end in run.radios.get(run.far, Radio()).outages)
 
 
 def write_track(run: Run, out: Path) -> None:
-    rover = run.radios.get("rover", Radio()).samples
-    rover_times = [s.t for s in rover]
+    near = run.radios.get(run.near, Radio()).samples
+    near_times = [s.t for s in near]
     features: list[object] = []
     last_t = float("-inf")
     for fix in run.fixes:
         if fix.lat is None or fix.lon is None or fix.t - last_t < TRACK_STEP_S:
             continue
         last_t = fix.t
-        index = bisect.bisect_right(rover_times, fix.t) - 1
-        sample = rover[index] if index >= 0 and fix.t - rover[index].t <= FIX_MATCH_S else None
+        index = bisect.bisect_right(near_times, fix.t) - 1
+        sample = near[index] if index >= 0 and fix.t - near[index].t <= FIX_MATCH_S else None
         wifi_up = sample is not None and (link_up(sample, "wifi_5") or link_up(sample, "wifi_2_4"))
         halow_up = sample is not None and link_up(sample, "halow")
         reachable = base_reachable(run, fix.t)
@@ -323,7 +335,7 @@ def write_track(run: Run, out: Path) -> None:
         properties: dict[str, object] = {
             "time_s": round(fix.t - run.started, 1),
             "distance_m": run.distance_m(fix.t),
-            "base_answered": reachable,
+            "far_answered": reachable,
             "wifi_up": wifi_up,
             "halow_up": halow_up,
             "marker-color": color,
@@ -365,7 +377,7 @@ def summarize(run: Run) -> list[str]:
         f"max distance {max(distances):.0f} m" if distances else "max distance unknown, no base point or no GPS fix",
     ]
     for link in logger.LINKS:
-        furthest = furthest_up(run, "rover", link)
+        furthest = furthest_up(run, run.near, link)
         lines.append(f"{link} furthest up {'unknown' if furthest is None else f'{furthest:.0f} m'}")
     def describe(label: str, spans: list[tuple[float, float]]) -> str:
         if not spans:
@@ -377,9 +389,9 @@ def summarize(run: Run) -> list[str]:
             + f"first at {'unknown distance' if first is None else f'{first:.0f} m'}"
         )
 
-    lines.append(describe("no link up at the rover", link_down_spans(run)))
+    lines.append(describe(f"no link up at the {run.near}", link_down_spans(run)))
     for name, radio in run.radios.items():
-        label = f"{name} polls unanswered, including while the load saturated the link" if name != "rover" else "rover polls unanswered"
+        label = f"{name} polls unanswered, including tunnel polls lost while a link was up" if name != run.near else f"{name} polls unanswered"
         lines.append(describe(label, radio.outages))
         for t, reason in radio.restarts:
             distance = run.distance_m(t)

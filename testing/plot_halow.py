@@ -111,7 +111,7 @@ def time_slice(run: rr.Run, start: float, end: float) -> rr.Run:
         )
         for name, radio in run.radios.items()
     }
-    return rr.Run(max(run.started, start), min(run.ended, end), run.fixes, run.bases, run.marks, radios)
+    return rr.Run(max(run.started, start), min(run.ended, end), run.fixes, run.bases, run.marks, radios, run.near)
 
 
 # a stop is a stretch of load with no gap over 15 s, lasting at least 30 s

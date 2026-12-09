@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import TextIO, cast, override
 
 DEFAULT_RADIOS = {"rover": "10.1.0.7", "base": "10.1.0.6"}
+ROLES = ("rover", "base")
 LINKS = ("halow", "wifi_2_4", "wifi_5")
 SERIAL_DIR = Path("/dev/serial/by-id")
 RUNS_DIR = Path(__file__).resolve().parent / "runs"
@@ -61,6 +62,10 @@ MAX_NOTE_CHARS = 200
 SERIES_STEP_S = 1.0
 TRACK_FIX_MAX_AGE_S = 2.0
 SERIES_KEYS = ("rssi_dbm", "snr_db", "mcs", "tx_loss_pct", "tx_mbps", "rx_mbps")
+PROBE_PACKETS = 40
+# paced well under HaLow's rate, so the burst neither overflows the cabled radio's ring nor queues long
+PROBE_RATE_MBPS = 2.0
+PROBE_SETTLE_S = 0.5
 
 
 def lookup(tree: object, *keys: str) -> object:
@@ -182,6 +187,13 @@ def counter_delta(oldest: object, newest: object, link: str, key: str) -> float 
     return after - before
 
 
+def push_history(history: collections.deque[tuple[float, object]], t: float, status: object) -> None:
+    history.append((t, status))
+    # link_rates measures from the newest sample at or before the window start, so keep exactly one of those
+    while len(history) > 1 and history[1][0] <= t - RATE_WINDOW_S:
+        _ = history.popleft()
+
+
 def link_rates(history: Sequence[tuple[float, object]], link: str) -> LinkRates:
     if len(history) < 2:
         return LinkRates(None, None, None)
@@ -235,7 +247,7 @@ class Port:
 class RadioState:
     address: str
     history: collections.deque[tuple[float, object]] = field(
-        default_factory=lambda: collections.deque[tuple[float, object]](maxlen=64)
+        default_factory=lambda: collections.deque[tuple[float, object]]()
     )
     poll_ms: float | None = None
     last_ok: float | None = None
@@ -257,6 +269,8 @@ class Mark:
 class State:
     started: float
     radios: dict[str, RadioState]
+    # the radio cabled to this PC, the other one answers only through the tunnel over a radio link
+    near: str
     lock: threading.Lock = field(default_factory=threading.Lock)
     fixes: collections.deque[Fix] = field(default_factory=lambda: collections.deque[Fix](maxlen=64))
     base: tuple[float, float] | None = None
@@ -277,9 +291,14 @@ class State:
         return haversine_m(self.base[0], self.base[1], fix.lat, fix.lon)
 
     # call with the lock held
-    def rover_link_up(self) -> bool:
-        rover = self.radios.get("rover")
-        return rover is not None and rover.down_since is None and bool(rover.history) and any_link_up(rover.history[-1][1])
+    def near_link_up(self) -> bool:
+        near = self.radios.get(self.near)
+        return near is not None and near.down_since is None and bool(near.history) and any_link_up(near.history[-1][1])
+
+    # call with the lock held
+    def tunnel_silent(self, name: str) -> bool:
+        radio = self.radios[name]
+        return radio.down_since is not None and name != self.near and self.near_link_up()
 
 
 def fetch_json(url: str, timeout_s: float) -> object:
@@ -323,7 +342,7 @@ def poll_radio(name: str, state: State, run_log: RunLog, interval_s: float, stop
                 radio.down_since = None
                 radio.last_ok = now
                 radio.poll_ms = elapsed_ms
-                radio.history.append((now, status))
+                push_history(radio.history, now, status)
         next_poll += interval_s
         wait_s = next_poll - time.monotonic()
         # a slow answer pushes the schedule on instead of firing a burst to catch up
@@ -626,15 +645,13 @@ def draw(screen: curses.window, state: State, load: Load | None, run_log: RunLog
             on = load.shared_rate.value > 0
             put(screen, 4, f"LOAD      {'on' if on else 'off'} at {load.rate_mbps:g} Mbps, sent {text_or_dash(load.sent_mbps, '.1f', ' Mbps')}")
 
-        rover_link_up = state.rover_link_up()
         row = 6
         for name, radio in state.radios.items():
             if radio.down_since is None:
                 line = f"{name.upper():<9} {radio.address} up, poll {text_or_dash(radio.poll_ms, '.0f', ' ms')}"
                 attribute = 0
-            elif name != "rover" and rover_link_up:
-                # polls of the base queue behind the load in the tunnel, so a full link stops them answering
-                line = f"{name.upper():<9} {radio.address} no answer {now - radio.down_since:.1f} s, rover link up so the load is likely saturating it"
+            elif state.tunnel_silent(name):
+                line = f"{name.upper():<9} {radio.address} no answer {now - radio.down_since:.1f} s, {state.near} has a link up, so tunnel polls are lost or queued"
                 attribute = 0
             else:
                 line = f"{name.upper():<9} {radio.address} UNREACHABLE {now - radio.down_since:.1f} s  {radio.last_error[:60]}"
@@ -792,7 +809,6 @@ def snapshot(context: WebContext) -> dict[str, object]:
             "age_s": None if fix is None else now - fix.t,
             "hz": recent_fixes / FIX_RATE_WINDOW_S,
         }
-        rover_link_up = state.rover_link_up()
         radios: dict[str, object] = {}
         for name, radio in state.radios.items():
             silent = radio.down_since is not None
@@ -801,8 +817,7 @@ def snapshot(context: WebContext) -> dict[str, object]:
                 "answering": not silent,
                 "poll_ms": radio.poll_ms,
                 "silent_s": None if radio.down_since is None else now - radio.down_since,
-                # polls of the base queue behind the load in the tunnel, so a full link stops them answering
-                "likely_saturated": silent and name != "rover" and rover_link_up,
+                "tunnel_silent": state.tunnel_silent(name),
                 "error": radio.last_error,
                 "outages": len(radio.outages),
                 "last_outage_s": radio.outages[-1] if radio.outages else None,
@@ -819,6 +834,8 @@ def snapshot(context: WebContext) -> dict[str, object]:
             "now": now,
             "started": state.started,
             "links": list(LINKS),
+            "near": state.near,
+            "far": far_radio(state.near),
             "tiles": context.tiles is not None,
             "gps": gps,
             "base": None if state.base is None else list(state.base),
@@ -963,6 +980,60 @@ def run_web(server: WebServer, context: WebContext) -> None:
         server.server_close()
 
 
+def far_radio(near: str) -> str:
+    return "base" if near == "rover" else "rover"
+
+
+def host_of(address: str) -> str:
+    return urllib.parse.urlsplit(f"http://{address}").hostname or address
+
+
+def total_rx_bytes(status: object) -> float | None:
+    counts = [number(lookup(status, "local", "links", link, "rx_bytes")) for link in LINKS]
+    return None if any(count is None for count in counts) else sum(count for count in counts if count is not None)
+
+
+# a radio's rx_bytes counts only frames off its radio links, so a burst to its control port shows up there only if it is far
+def near_from_probe(rx_gain: dict[str, float]) -> str | None:
+    threshold = PROBE_PACKETS * IP_PACKET_BYTES / 2
+    crossed = [name for name, gain in rx_gain.items() if gain >= threshold]
+    if len(rx_gain) != len(ROLES) or len(crossed) != 1:
+        return None
+    return far_radio(crossed[0])
+
+
+def detect_near(radios: dict[str, str]) -> str | None:
+    answering: list[str] = []
+    for name, address in radios.items():
+        try:
+            _ = fetch_json(f"http://{address}/api/status", POLL_TIMEOUT_S)
+        except (OSError, ValueError):
+            continue
+        answering.append(name)
+    # the far radio answers only through the cabled one, so a lone answer settles it
+    if len(answering) != len(ROLES):
+        return answering[0] if len(answering) == 1 else None
+    rx_gain: dict[str, float] = {}
+    payload = bytes(PAYLOAD_BYTES)
+    interval_s = IP_PACKET_BYTES * 8 / (PROBE_RATE_MBPS * 1e6)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        for name, address in radios.items():
+            try:
+                before = total_rx_bytes(fetch_json(f"http://{address}/api/status", POLL_TIMEOUT_S))
+                for _ in range(PROBE_PACKETS):
+                    _ = sock.sendto(payload, (host_of(address), CONTROL_PORT))
+                    time.sleep(interval_s)
+                time.sleep(PROBE_SETTLE_S)
+                after = total_rx_bytes(fetch_json(f"http://{address}/api/status", POLL_TIMEOUT_S))
+            except (OSError, ValueError):
+                return None
+            # a restart during the probe resets the counters, so the gain means nothing
+            if before is None or after is None or after < before:
+                return None
+            rx_gain[name] = after - before
+    return near_from_probe(rx_gain)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument("--name", help="added to the log file name, letters, digits, - and _")
@@ -972,9 +1043,12 @@ def main() -> None:
     _ = parser.add_argument("--rover", default=DEFAULT_RADIOS["rover"], help="the rover radio's address")
     _ = parser.add_argument("--base", default=DEFAULT_RADIOS["base"], help="the base radio's address")
     _ = parser.add_argument("--base-point", type=parse_base, help="the base's position as LAT,LON, instead of pressing b there")
-    _ = parser.add_argument("--poll-hz", type=positive, default=4.0, help="status polls per second for each radio")
+    _ = parser.add_argument("--near", choices=ROLES, help="the radio cabled to this PC, probed for when not given")
+    _ = parser.add_argument("--poll-hz", type=positive, default=20.0, help="status polls per second of the cabled radio")
+    # each poll of the far radio is a TCP exchange over the radio link, so it takes airtime from the link under test
+    _ = parser.add_argument("--far-poll-hz", type=positive, default=4.0, help="status polls per second of the far radio")
     _ = parser.add_argument("--gps-hz", type=positive, default=5.0, help=f"GPS fix rate to ask for, up to {MAX_GPS_HZ:g}")
-    _ = parser.add_argument("--load", type=positive, help="UDP Mbps to send to the base radio, starts on, l toggles it")
+    _ = parser.add_argument("--load", type=positive, help="UDP Mbps to send to the far radio, starts on, l toggles it")
     _ = parser.add_argument(
         "--web", nargs="?", const=8080, type=int, metavar="PORT",
         help="show the live view in a browser instead of the terminal, on port 8080 unless given",
@@ -984,6 +1058,8 @@ def main() -> None:
     name = cast(str | None, args.name)
     gps_hz = cast(float, args.gps_hz)
     poll_hz = cast(float, args.poll_hz)
+    far_poll_hz = cast(float, args.far_poll_hz)
+    near_argument = cast(str | None, args.near)
     load_mbps = cast(float | None, args.load)
     if name is not None and not NAME_PATTERN.fullmatch(name):
         sys.exit("--name takes letters, digits, - and _ only")
@@ -1035,12 +1111,22 @@ def main() -> None:
         except (OSError, ValueError) as error:
             configs[radio_name] = {"error": str(error)}
             print(f"warning: no config from the {radio_name} at {address}: {error}", file=sys.stderr)
+    if near_argument is not None:
+        near, near_source = near_argument, "argument"
+    else:
+        detected = detect_near(radios)
+        if detected is None:
+            near, near_source = "rover", "default"
+            print("warning: could not tell which radio is cabled to this PC, assuming the rover, pass --near to set it", file=sys.stderr)
+        else:
+            near, near_source = detected, "probe"
+            print(f"the {near} at {radios[near]} is cabled to this PC")
     run_log.write(
         "meta", argv=sys.argv, radios=radios, ports=[port.__dict__ for port in ports],
-        poll_hz=poll_hz, gps_hz=gps_hz, load_mbps=load_mbps, configs=configs,
+        near=near, near_source=near_source, poll_hz=poll_hz, far_poll_hz=far_poll_hz, gps_hz=gps_hz, load_mbps=load_mbps, configs=configs,
     )
 
-    state = State(started=time.time(), radios={key: RadioState(address) for key, address in radios.items()})
+    state = State(started=time.time(), radios={key: RadioState(address) for key, address in radios.items()}, near=near)
     base_point = cast(tuple[float, float] | None, args.base_point)
     if base_point is not None:
         state.base = base_point
@@ -1048,7 +1134,11 @@ def main() -> None:
 
     stop = threading.Event()
     threads = [
-        threading.Thread(target=poll_radio, args=(radio_name, state, run_log, 1 / poll_hz, stop), daemon=True)
+        threading.Thread(
+            target=poll_radio,
+            args=(radio_name, state, run_log, 1 / (poll_hz if radio_name == near else far_poll_hz), stop),
+            daemon=True,
+        )
         for radio_name in radios
     ]
     threads += [
@@ -1065,7 +1155,8 @@ def main() -> None:
         sent: Synchronized[int] = multiprocessing.Value("Q", 0)
         load = Load(rate_mbps=load_mbps, shared_rate=shared_rate, sent=sent)
         # a separate process, so pacing thousands of packets a second never fights the GIL with the readers
-        load_target = urllib.parse.urlsplit(f"http://{radios['base']}").hostname or radios["base"]
+        # the near radio drops control port packets that came in on its cable, so only the far one makes them cross the link
+        load_target = host_of(radios[far_radio(near)])
         load_process = multiprocessing.Process(target=send_load, args=(load_target, shared_rate, sent, load_stop), daemon=True)
         load_process.start()
         run_log.write("event", text=f"load on at {load_mbps:g} Mbps")

@@ -56,18 +56,26 @@ if ip -br addr show dev "$nic" | grep -qF " ${address%/*}/"; then
     exit 1
 fi
 
-sudo ip netns add "$NAMESPACE"
-trap 'rm -f "$ADDRESS_FILE"; sudo ip link del "$RECEIVER_LINK" 2>/dev/null || true; sudo ip netns del "$NAMESPACE"' EXIT
+# one root shell sets up, serves and cleans up, so Ctrl-C after sudo's cached login expired asks for no password
+serve_as_root() {
+    set -euo pipefail
+    trap 'exit 130' INT TERM
+    ip netns add "$1"
+    trap "ip link del $2 2>/dev/null || true; ip netns del $1" EXIT
+    ip link set "$3" up
+    ip link add "$2" link "$3" type macvlan mode bridge
+    ip link set "$2" netns "$1"
+    ip -n "$1" link set lo up
+    ip -n "$1" addr add "$4" dev "$2"
+    ip -n "$1" link set "$2" up
+    echo "receiving on ${4%/*} through $3"
+    ip netns exec "$1" iperf3 --server --format m
+}
+
+trap 'rm -f "$ADDRESS_FILE"' EXIT
 trap 'exit 130' INT TERM
-sudo ip link set "$nic" up
-sudo ip link add "$RECEIVER_LINK" link "$nic" type macvlan mode bridge
-sudo ip link set "$RECEIVER_LINK" netns "$NAMESPACE"
-sudo ip -n "$NAMESPACE" link set lo up
-sudo ip -n "$NAMESPACE" addr add "$address" dev "$RECEIVER_LINK"
-sudo ip -n "$NAMESPACE" link set "$RECEIVER_LINK" up
 echo "${address%/*}" > "$ADDRESS_FILE"
-echo "receiving on ${address%/*} through $nic"
 if [[ ${address%/*} != "10.1.0.21" ]]; then
     echo "from another machine send with: ./iperf3_send.sh --to ${address%/*} (--tcp | --udp <Mbps>)"
 fi
-sudo ip netns exec "$NAMESPACE" iperf3 --server --format m
+sudo bash -c "$(declare -f serve_as_root); serve_as_root \"\$@\"" serve_as_root "$NAMESPACE" "$RECEIVER_LINK" "$nic" "$address"

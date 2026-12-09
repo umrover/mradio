@@ -95,10 +95,10 @@
 
 <div class="headline">
   <div><h2>Distance to base</h2><span class="value" id="big-distance">-</span><span class="truncate muted" id="big-distance-sub">&nbsp;</span></div>
-  <div><h2>HaLow at the rover</h2><span class="value" id="big-halow">-</span><span class="truncate muted mono" id="big-halow-sub">&nbsp;</span></div>
-  <div><h2>Wi-Fi 2.4 at the rover</h2><span class="value" id="big-wifi_2_4">-</span><span class="truncate muted mono" id="big-wifi_2_4-sub">&nbsp;</span></div>
-  <div><h2>Wi-Fi 5 at the rover</h2><span class="value" id="big-wifi_5">-</span><span class="truncate muted mono" id="big-wifi_5-sub">&nbsp;</span></div>
-  <div><h2>Base polls</h2><span class="value" id="big-base">-</span><span class="truncate muted" id="big-base-sub">&nbsp;</span></div>
+  <div><h2 id="title-halow">HaLow</h2><span class="value" id="big-halow">-</span><span class="truncate muted mono" id="big-halow-sub">&nbsp;</span></div>
+  <div><h2 id="title-wifi_2_4">Wi-Fi 2.4</h2><span class="value" id="big-wifi_2_4">-</span><span class="truncate muted mono" id="big-wifi_2_4-sub">&nbsp;</span></div>
+  <div><h2 id="title-wifi_5">Wi-Fi 5</h2><span class="value" id="big-wifi_5">-</span><span class="truncate muted mono" id="big-wifi_5-sub">&nbsp;</span></div>
+  <div><h2 id="title-far">Far radio polls</h2><span class="value" id="big-far">-</span><span class="truncate muted" id="big-far-sub">&nbsp;</span></div>
 </div>
 
 <main>
@@ -172,12 +172,13 @@ const EARTH_CIRCUMFERENCE_M = 40075016.686;
 const RADIOS = ["rover", "base"];
 const LINK_COLORS = { halow: "#fbbf24", wifi_2_4: "#60a5fa", wifi_5: "#4ade80" };
 const TRACK_COLORS = { wifi: "#4ade80", halow: "#fbbf24", down: "#f87171", unknown: "#737373" };
+const LINK_TITLES = { halow: "HaLow", wifi_2_4: "Wi-Fi 2.4", wifi_5: "Wi-Fi 5" };
 const CHARTS = [
   { title: "distance (m)", kind: "distance" },
   { title: "RSSI (dBm), link up", kind: "link", key: "rssi_dbm" },
   { title: "SNR (dB), link up", kind: "link", key: "snr_db" },
   { title: "MCS, link up", kind: "link", key: "mcs" },
-  { title: "Mbps rover to base, rover sent, base received", kind: "throughput" },
+  { title: null, kind: "throughput" },
   { title: "tx loss %, link up", kind: "link", key: "tx_loss_pct" },
 ];
 
@@ -343,7 +344,7 @@ function buildStatic(data) {
     const panel = document.createElement("div");
     panel.className = "panel chart";
     const title = document.createElement("h2");
-    title.textContent = chart.title;
+    title.textContent = chart.title ?? `Mbps ${data.near} to ${data.far}, ${data.near} sent, ${data.far} received`;
     const canvas = document.createElement("canvas");
     canvas.id = `chart-${index}`;
     panel.append(title, canvas);
@@ -369,31 +370,33 @@ function render() {
     setText("big-distance-sub", data.base === null ? "base not set, press Set base here at the base" : "no GPS fix", "warn");
   }
 
-  const rover = data.radios.rover;
+  const near = data.radios[data.near];
   for (const link of data.links) {
-    const view = rover && rover.answering ? rover.links[link] : null;
+    setText(`title-${link}`, `${LINK_TITLES[link] ?? link} at the ${data.near}`);
+    const view = near && near.answering ? near.links[link] : null;
     if (view === null || view === undefined) {
       setText(`big-${link}`, "?", "down");
-      setText(`big-${link}-sub`, "rover not answering, check the cable", "down");
+      setText(`big-${link}-sub`, `${data.near} not answering, check the cable and --near`, "down");
     } else {
       setText(`big-${link}`, view.state === "up" ? fmt(view.rssi_dbm, 0, " dBm") : (view.state ?? "-"), stateClass(view.state));
       setText(`big-${link}-sub`, `${view.state ?? "-"} ${fmt(view.state_s, 0, " s")}, snr ${fmt(view.snr_db)}, mcs ${fmt(view.mcs)}, tx ${fmt(view.tx_mbps, 2)} Mbps`, "muted");
     }
   }
 
-  const base = data.radios.base;
-  if (base === undefined) {
-    setText("big-base", "-");
-    setText("big-base-sub", "");
-  } else if (base.answering) {
-    setText("big-base", "answering", "up");
-    setText("big-base-sub", `poll ${fmt(base.poll_ms, 0, " ms")}, ${base.outages} outages`, "muted");
-  } else if (base.likely_saturated) {
-    setText("big-base", `silent ${fmt(base.silent_s, 0, " s")}`, "warn");
-    setText("big-base-sub", "rover link up, so the load is likely saturating it", "warn");
+  const far = data.radios[data.far];
+  setText("title-far", `${data.far} polls, through the tunnel`);
+  if (far === undefined) {
+    setText("big-far", "-");
+    setText("big-far-sub", "");
+  } else if (far.answering) {
+    setText("big-far", "answering", "up");
+    setText("big-far-sub", `poll ${fmt(far.poll_ms, 0, " ms")}, ${far.outages} outages`, "muted");
+  } else if (far.tunnel_silent) {
+    setText("big-far", `silent ${fmt(far.silent_s, 0, " s")}`, "warn");
+    setText("big-far-sub", `${data.near} has a link up, so tunnel polls are lost or queued`, "warn");
   } else {
-    setText("big-base", `silent ${fmt(base.silent_s, 0, " s")}`, "down");
-    setText("big-base-sub", base.error || "no answer yet", "down");
+    setText("big-far", `silent ${fmt(far.silent_s, 0, " s")}`, "down");
+    setText("big-far-sub", far.error || "no answer yet", "down");
   }
 
   for (const link of data.links) {
@@ -421,8 +424,8 @@ function render() {
     if (state.answering) {
       text = `${state.address} answering, poll ${fmt(state.poll_ms, 0, " ms")}`;
       className = "";
-    } else if (state.likely_saturated) {
-      text = `${state.address} silent ${fmt(state.silent_s, 1, " s")}, load likely saturating the link`;
+    } else if (state.tunnel_silent) {
+      text = `${state.address} silent ${fmt(state.silent_s, 1, " s")}, ${data.near} has a link up, so tunnel polls are lost or queued`;
       className = "warn";
     } else {
       text = `${state.address} silent ${fmt(state.silent_s, 1, " s")} ${state.error}`;
@@ -489,10 +492,10 @@ function valueStep(span) {
   return 10 * magnitude;
 }
 
-function roverDown(point) {
-  const rover = point.radios.rover;
-  if (rover === undefined || rover === null) return false;
-  const views = Object.values(rover);
+function nearDown(point) {
+  const near = point.radios[latest.near];
+  if (near === undefined || near === null) return false;
+  const views = Object.values(near);
   if (views.some((view) => view === null)) return false;
   return !views.some((view) => view.up);
 }
@@ -507,7 +510,7 @@ function chartLines(chart) {
       const values = points.map((point) => {
         const view = point.radios[radio] ? point.radios[radio][link] : null;
         if (view === null || view === undefined) return null;
-        if (chart.kind === "throughput") return radio === "rover" ? view.tx_mbps : view.rx_mbps;
+        if (chart.kind === "throughput") return radio === latest.near ? view.tx_mbps : view.rx_mbps;
         return view.up ? view[chart.key] : null;
       });
       lines.push({ color: LINK_COLORS[link] ?? "#d4d4d4", dash: radio !== "rover", values });
@@ -552,7 +555,7 @@ function drawChart(canvas, chart, start, end) {
   context.fillStyle = "rgba(248, 113, 113, 0.18)";
   let downFrom = null;
   points.forEach((point, index) => {
-    const down = roverDown(point) && point.t >= start;
+    const down = nearDown(point) && point.t >= start;
     if (down && downFrom === null) downFrom = point.t;
     const last = index === points.length - 1;
     if (downFrom !== null && (!down || last)) {
@@ -697,11 +700,11 @@ function drawSquare(context, x, y, size, fill) {
 }
 
 function trackColor(point) {
-  const rover = point.radios.rover;
-  if (rover === undefined || rover === null || rover.halow === undefined) return TRACK_COLORS.unknown;
-  if ((rover.wifi_5 && rover.wifi_5.up) || (rover.wifi_2_4 && rover.wifi_2_4.up)) return TRACK_COLORS.wifi;
-  if (rover.halow && rover.halow.up) return TRACK_COLORS.halow;
-  if (rover.halow === null || rover.wifi_5 === null || rover.wifi_2_4 === null) return TRACK_COLORS.unknown;
+  const near = point.radios[latest.near];
+  if (near === undefined || near === null || near.halow === undefined) return TRACK_COLORS.unknown;
+  if ((near.wifi_5 && near.wifi_5.up) || (near.wifi_2_4 && near.wifi_2_4.up)) return TRACK_COLORS.wifi;
+  if (near.halow && near.halow.up) return TRACK_COLORS.halow;
+  if (near.halow === null || near.wifi_5 === null || near.wifi_2_4 === null) return TRACK_COLORS.unknown;
   return TRACK_COLORS.down;
 }
 
