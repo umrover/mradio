@@ -11,6 +11,7 @@
 #include "lwip/def.h"
 #include "lwip/netif.h"
 #include "mutex_lock.hpp"
+#include "stm32_cyhal_sdio_probe.h"
 #include "stm32h7xx_hal_sd.h"
 #include "tcpip_lock.hpp"
 #include "whd.h"
@@ -115,7 +116,49 @@ private:
     netif *m_saved = nullptr;
 };
 
+// AVD level 0 trips when VDDA, the +1V8 rail feeding the MCU and the SDIO pull-ups, falls below about 1.7 V
+void start_rail_watch() {
+    PWREx_AVDTypeDef avd{.AVDLevel = PWR_AVDLEVEL_0, .Mode = PWR_AVD_MODE_IT_RISING_FALLING};
+    HAL_PWREx_ConfigAVD(&avd);
+    HAL_PWREx_EnableAVD();
+    HAL_NVIC_SetPriority(PVD_AVD_IRQn, 6, 0);
+    HAL_NVIC_EnableIRQ(PVD_AVD_IRQn);
+}
+
 } // namespace
+
+void print_sdio_probe() {
+    static std::array<uint32_t, 8> printed{};
+    const auto ok = [](uint32_t function, uint32_t write, uint32_t block) {
+        return static_cast<uint32_t>(sdio_probe.ok[function][write][block]);
+    };
+    uint32_t failed = 0;
+    for (uint32_t function = 0; function < 3; function++) {
+        for (uint32_t write = 0; write < 2; write++) {
+            for (uint32_t block = 0; block < 2; block++) {
+                failed += sdio_probe.failed[function][write][block];
+            }
+        }
+    }
+    const std::array<uint32_t, 8> now{ok(1, 0, 0) + ok(1, 0, 1) + ok(1, 1, 0) + ok(1, 1, 1),
+                                      ok(2, 0, 0) + ok(2, 0, 1),
+                                      ok(2, 1, 0) + ok(2, 1, 1),
+                                      failed,
+                                      sdio_probe.cmd52_failed,
+                                      sdio_probe.avd_below,
+                                      sdio_probe.avd_recovered,
+                                      sdio_probe.card_read_failures};
+    if (now == printed) {
+        return;
+    }
+    printed = now;
+    std::printf("sdio: ok f1 %lu f2 rd %lu wr %lu, cmd53 failed %lu, cmd52 failed %lu, 1v8 below "
+                "%lu recovered %lu, card read failed %lu\n",
+                static_cast<unsigned long>(now[0]), static_cast<unsigned long>(now[1]),
+                static_cast<unsigned long>(now[2]), static_cast<unsigned long>(now[3]),
+                static_cast<unsigned long>(now[4]), static_cast<unsigned long>(now[5]),
+                static_cast<unsigned long>(now[6]), static_cast<unsigned long>(now[7]));
+}
 
 bool WifiRadio::init(const RadioConfig &config, const WifiTuning &tuning) {
     if (m_mutex != nullptr || instance != nullptr) {
@@ -144,6 +187,8 @@ bool WifiRadio::init(const RadioConfig &config, const WifiTuning &tuning) {
     }
     m_ip_settings = {.ip_address = *local, .gateway = *gateway, .netmask = *netmask};
 
+    sdio_probe_init();
+    start_rail_watch();
     sdio_handle.Instance = SDMMC1;
     if (!succeeded(stm32_cypal_wifi_sdio_init(&sdio_handle), "sdio init")) {
         return false;
@@ -470,4 +515,15 @@ void WifiRadio::on_event(cy_wcm_event_t event, cy_wcm_event_data_t * /*event_dat
 
 extern "C" {
 void SDMMC1_IRQHandler(void) { stm32_cyhal_sdio_irq_handler(); }
+
+void PVD_AVD_IRQHandler(void) {
+    __HAL_PWR_PVD_EXTI_CLEAR_FLAG();
+    if (__HAL_PWR_GET_FLAG(PWR_FLAG_AVDO)) {
+        sdio_probe.avd_below = sdio_probe.avd_below + 1;
+    }
+    else {
+        sdio_probe.avd_recovered = sdio_probe.avd_recovered + 1;
+    }
+    sdio_probe.avd_last_tick_ms = HAL_GetTick();
+}
 }

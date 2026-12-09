@@ -225,19 +225,6 @@
           <button>Apply</button><output></output>
         </form>
 
-        <h3>Tunnel Settings</h3>
-
-        <form data-section="">
-          <p>
-            tunnel_link
-            <select name="tunnel_link">
-              <option>wifi</option>
-              <option>halow</option>
-            </select>
-          </p>
-          <button>Apply</button><output></output>
-        </form>
-
         <h3>
           Packet Prioritization
           <span
@@ -253,6 +240,7 @@
             <thead>
               <tr>
                 <th>priority</th>
+                <th>link</th>
                 <th>port begin</th>
                 <th>port end</th>
                 <th></th>
@@ -490,6 +478,10 @@
         for (const name of ["low", "medium", "high"])
           priority.add(new Option(name));
         priority.value = rule.priority;
+        const link = document.createElement("select");
+        for (const name of ["halow", "wifi"])
+          link.add(new Option(name));
+        link.value = rule.link;
         const remove = document.createElement("button");
         remove.type = "button";
         remove.textContent = "Remove";
@@ -499,6 +491,7 @@
         };
         for (const element of [
           priority,
+          link,
           portInput(rule.port_begin),
           portInput(rule.port_end),
           remove,
@@ -517,10 +510,11 @@
       function readRules() {
         const rules = [];
         for (const row of rulesBody.rows) {
-          const [priority, portBegin, portEnd] =
+          const [priority, link, portBegin, portEnd] =
             row.querySelectorAll("select, input");
           rules.push({
             priority: priority.value,
+            link: link.value,
             port_begin: Number(portBegin.value),
             port_end: Number(portEnd.value),
           });

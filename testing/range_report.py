@@ -51,7 +51,8 @@ class Run:
     started: float
     ended: float
     fixes: list[logger.Fix]
-    bases: list[tuple[float, float, float]]
+    # a base with no position marks where the base location stopped being known
+    bases: list[tuple[float, tuple[float, float] | None]]
     marks: list[tuple[float, str]]
     radios: dict[str, Radio]
 
@@ -72,8 +73,10 @@ class Run:
         if position is None or not self.bases:
             return None
         earlier = [base for base in self.bases if base[0] <= t]
-        _, base_lat, base_lon = earlier[-1] if earlier else self.bases[0]
-        return logger.haversine_m(base_lat, base_lon, position[0], position[1])
+        _, base = earlier[-1] if earlier else self.bases[0]
+        if base is None:
+            return None
+        return logger.haversine_m(base[0], base[1], position[0], position[1])
 
 
 def load_run(path: Path) -> Run:
@@ -90,7 +93,7 @@ def load_run(path: Path) -> Run:
         sys.exit(f"{path} has no records")
 
     fixes: list[logger.Fix] = []
-    bases: list[tuple[float, float, float]] = []
+    bases: list[tuple[float, tuple[float, float] | None]] = []
     marks: list[tuple[float, str]] = []
     radios: dict[str, Radio] = collections.defaultdict(Radio)
     histories: dict[str, collections.deque[tuple[float, object]]] = collections.defaultdict(
@@ -111,8 +114,7 @@ def load_run(path: Path) -> Run:
                 fixes.append(fix)
         elif source == "base":
             lat, lon = logger.number(record.get("lat")), logger.number(record.get("lon"))
-            if lat is not None and lon is not None:
-                bases.append((t, lat, lon))
+            bases.append((t, None if lat is None or lon is None else (lat, lon)))
         elif source == "mark":
             note = record.get("note")
             marks.append((t, note if isinstance(note, str) else ""))
@@ -138,6 +140,7 @@ def load_run(path: Path) -> Run:
         if name in last_ok:
             radios[name].outages.append((since, ended))
     fixes.sort(key=lambda fix: fix.t)
+    bases.sort(key=lambda base: base[0])
     return Run(started=min(times), ended=ended, fixes=fixes, bases=bases, marks=marks, radios=dict(radios))
 
 
@@ -326,10 +329,12 @@ def write_track(run: Run, out: Path) -> None:
                 "geometry": {"type": "Point", "coordinates": [position[1], position[0]]},
                 "properties": {"mark": note, "time_s": round(t - run.started, 1), "marker-symbol": "star"},
             })
-    for t, lat, lon in run.bases:
+    for t, base in run.bases:
+        if base is None:
+            continue
         features.append({
             "type": "Feature",
-            "geometry": {"type": "Point", "coordinates": [lon, lat]},
+            "geometry": {"type": "Point", "coordinates": [base[1], base[0]]},
             "properties": {"base": True, "time_s": round(t - run.started, 1), "marker-symbol": "building"},
         })
     _ = (out / "track.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": features}), encoding="utf-8")
