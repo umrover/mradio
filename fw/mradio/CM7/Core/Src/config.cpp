@@ -217,10 +217,13 @@ ApiResult<std::uint16_t> read_port(JsonVariantConst parent, std::string_view par
 }
 
 ApiResult<PortRule> read_port_rule(JsonVariantConst value, std::string_view path) {
-    constexpr std::array<std::string_view, 3> fields{"priority", "port_begin", "port_end"};
+    constexpr std::array<std::string_view, 3> fields{"priority", "link", "port_begin", "port_end"};
     TRY_READ(object, read_object(value, path, fields));
     if ((*object)["priority"].isUnbound()) {
         return make_error(400, "missing_field", field_path(path, "priority"), "");
+    }
+    if ((*object)["link"].isUnbound()) {
+        return make_error(400, "missing_field", field_path(path, "link "");
     }
     if ((*object)["port_begin"].isUnbound()) {
         return make_error(400, "missing_field", field_path(path, "port_begin"), "");
@@ -230,6 +233,8 @@ ApiResult<PortRule> read_port_rule(JsonVariantConst value, std::string_view path
     }
 
     TRY_READ(priority, read_priority(value, path, "priority"));
+    TRY_READ(tunnel_link,
+             read_member(value, "", "tunnel_link", previous.tunnel_link, read_tunnel_link));
     TRY_READ(port_begin, read_port(value, path, "port_begin"));
     TRY_READ(port_end, read_port(value, path, "port_end"));
 
@@ -239,6 +244,7 @@ ApiResult<PortRule> read_port_rule(JsonVariantConst value, std::string_view path
 
     return PortRule{
         .priority = *priority,
+        .tunnel_link = *tunnel_link,
         .port_begin = *port_begin,
         .port_end = *port_end,
     };
@@ -320,8 +326,6 @@ ApiResult<Config> read_patch(JsonVariantConst root, const Config &previous) {
     TRY_READ(wifi_2_4, read_wifi((*object)["wifi_2_4"], "wifi_2_4", previous.wifi_2_4));
     TRY_READ(wifi_5, read_wifi((*object)["wifi_5"], "wifi_5", previous.wifi_5));
     TRY_READ(wifi_band, read_member(*object, "", "wifi_band", previous.wifi_band, read_wifi_band));
-    TRY_READ(tunnel_link,
-             read_member(*object, "", "tunnel_link", previous.tunnel_link, read_tunnel_link));
     TRY_READ(port_rules,
              read_member(*object, "", "port_rules", previous.port_rules, read_port_rules));
 
@@ -455,7 +459,6 @@ void find_shared_changes(Change &change, const Config &previous) {
     // we disallow shared changes under certain conditions, for example only one link is up -kevin
 
     const Config &candidate = change.config;
-    change.tunnel_link_changed = candidate.tunnel_link != previous.tunnel_link;
     change.wifi_band_changed = candidate.wifi_band != previous.wifi_band;
     if (retuned(candidate.halow, previous.halow)) {
         change.retuned_link = Link::halow;
@@ -568,9 +571,6 @@ std::string peer_patch(const Change &change) {
     ArduinoJson::JsonDocument document;
     if (change.retuned_link) {
         write_tuning(document, change.config, *change.retuned_link);
-    }
-    if (change.tunnel_link_changed) {
-        document["tunnel_link"] = tunnel_link_name(change.config.tunnel_link);
     }
     if (change.wifi_band_changed) {
         document["wifi_band"] = wifi_band_name(change.config.wifi_band);

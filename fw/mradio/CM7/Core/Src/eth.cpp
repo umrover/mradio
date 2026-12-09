@@ -92,7 +92,6 @@ osSemaphoreId_t frames_ready = nullptr;
 bool tunnel_open = false;
 std::optional<ip_addr_t> halow_peer;
 std::optional<ip_addr_t> wifi_peer;
-std::atomic<TunnelLink> tunnel_link = TunnelLink::wifi;
 TunnelStats tunnel_stats;
 // only touched under the core lock
 std::array<RemoteMac, REMOTE_MAC_SLOTS> remote_macs;
@@ -134,11 +133,8 @@ std::optional<ip_addr_t> parse_peer(Link link) {
 bool link_up(Link link) { return link_status::snapshot(link).up; }
 
 std::optional<Peer> choose_peer() {
-    if (tunnel_link == TunnelLink::wifi) {
-        if (wifi_peer && (link_up(Link::wifi_2_4) || link_up(Link::wifi_5))) {
-            return Peer{.address = *wifi_peer, .max_bytes = WIFI_TUNNEL_MAX, .wifi = true};
-        }
-        return std::nullopt;
+    if (wifi_peer && (link_up(Link::wifi_2_4) || link_up(Link::wifi_5))) {
+        return Peer{.address = *wifi_peer, .max_bytes = WIFI_TUNNEL_MAX, .wifi = true};
     }
     if (halow_peer && link_up(Link::halow)) {
         return Peer{.address = *halow_peer, .max_bytes = HALOW_TUNNEL_MAX, .wifi = false};
@@ -218,8 +214,7 @@ Route refuse(SendResult refusal) {
     return {.hop = std::nullopt, .refusal = refusal};
 }
 
-Route route_to_peer() {
-    const std::optional<Peer> peer = choose_peer();
+Route route_to_peer(const std::optional<Peer> &peer) {
     if (!peer) {
         return refuse(SendResult::no_link);
     }
@@ -238,6 +233,11 @@ Route route_to_peer() {
         return refuse(SendResult::no_link);
     }
     return {.hop = Hop{.radio = radio, .mac = *mac, .max_bytes = peer->max_bytes}};
+}
+
+Route route_to_peer() {
+    const std::optional<Peer> peer = choose_peer();
+    return rout_to_peer(peer);
 }
 
 void write_tunnel_header(uint8_t *out, const Hop &hop, SlotType slot_type) {
@@ -286,8 +286,8 @@ SendResult send_to_peer(SlotType slot_type, uint16_t length, Fill &&fill) {
 
 // caller holds the core lock, and bytes go by reference since both radio drivers copy them before
 // linkoutput returns
-SendResult send_bytes_to_peer(SlotType slot_type, const uint8_t *bytes, uint16_t length) {
-    const Route route = route_to_peer();
+SendResult send_bytes_to_peer(SlotType slot_type, TunnelLink link, const uint8_t *bytes, uint16_t length) {
+    const Route route = route_to_peer(link);
     if (!route.hop) {
         return route.refusal;
     }
@@ -333,12 +333,16 @@ bool receive_frames() {
             const auto priority = static_cast<PacketPriority>(i);
             if (tx_ring(priority).pop([&](const BufferSlot &slot) {
                     bool tunnel = false;
+                    TunnelLink link = TunnelLink::halow;
                     const auto handle = [&tunnel, i](const uint8_t *frame, uint16_t length) {
                         if (length < ETH_HEADER_BYTES) {
                             return;
                         }
                         if (!front_delivered[i] && for_lwip(frame)) {
                             input_frame(frame, length);
+                        }
+                        if (!is_ours(frame)) {
+                            link = port_rules_cache.classify(frame, length).link;
                         }
                         tunnel = tunnel || !is_ours(frame);
                     };
@@ -352,7 +356,7 @@ bool receive_frames() {
                     if (tunnel) {
                         const TcpipCoreLock lock;
                         const SendResult result =
-                            send_bytes_to_peer(slot.slot_type, slot.packet.data(), slot.len);
+                            send_bytes_to_peer(slot.slot_type, link, slot.packet.data(), slot.len);
                         if (result == SendResult::backlogged) {
                             tunnel_stats.backlogged.fetch_add(1, std::memory_order_relaxed);
                             backlogged = true;
@@ -559,8 +563,6 @@ void open_tunnel() {
 }
 
 } // namespace
-
-void set_tunnel_link(TunnelLink link) { tunnel_link = link; }
 
 bool init(const ip4_addr_t &ip, const ip4_addr_t &mask) {
     mac_address = shared.mac_address;

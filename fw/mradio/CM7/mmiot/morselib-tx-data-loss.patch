@@ -1,3 +1,18 @@
+What it does
+- Adds datapath_tx_data_frames and datapath_tx_data_frames_failed to struct
+  mmwlan_stats_umac_data.
+- mmdrv_host_process_tx_status() counts each unicast data or QoS data frame once, when the chip
+  reports its final status, and counts it as failed if that status carries a fail flag.
+
+Why
+- Rate control stats count every attempt, retries included, so a frame that got through on its
+  third try looked like two losses.
+- halow_radio.cpp reports HaLow loss from these counters, which give the share of frames that
+  never got through after all retries.
+
+Limits
+- Management, multicast and null data frames are not counted.
+
 diff --git a/framework/morselib/include/mmwlan_stats.h b/framework/morselib/include/mmwlan_stats.h
 --- a/framework/morselib/include/mmwlan_stats.h
 +++ b/framework/morselib/include/mmwlan_stats.h

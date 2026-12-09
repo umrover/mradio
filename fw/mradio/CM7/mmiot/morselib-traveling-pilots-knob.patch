@@ -1,3 +1,14 @@
+What it does
+- TX requests traveling pilots only when the peer supports them and
+  mradio_tx_traveling_pilots_allowed() returns true.
+- The switch is in fw/mradio/CM7/Core/Src/debug_knobs.cpp. It allows them by default and when
+  the knob block is not valid.
+
+Why
+- Bench comparison of the same link sent with and without traveling pilots.
+- This makes morselib depend on a symbol mradio defines, so morselib does not link without
+  debug_knobs.cpp.
+
 diff --git a/framework/morselib/src/umac/connection/umac_connection.c b/framework/morselib/src/umac/connection/umac_connection.c
 index a26fb9cc..80fb0109 100644
 --- a/framework/morselib/src/umac/connection/umac_connection.c

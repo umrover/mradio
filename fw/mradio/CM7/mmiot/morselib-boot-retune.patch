@@ -1,3 +1,13 @@
+What it does
+- Adds umac_interface_is_link_active(), true only when a STA or AP interface type is active. It
+  ignores UMAC_INTERFACE_NONE.
+- mmwlan_set_channel_list() uses it instead of umac_interface_is_active().
+
+Why
+- mmwlan_boot() adds an idle interface of type NONE, and upstream counted it as active.
+- A booted chip therefore refused every channel list change, so a band change needed a full
+  shutdown and boot.
+
 --- a/framework/morselib/src/umac/umac.c
 +++ b/framework/morselib/src/umac/umac.c
 @@ -89,7 +89,8 @@

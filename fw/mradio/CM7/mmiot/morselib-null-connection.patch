@@ -1,3 +1,13 @@
+What it does
+- umac_interface_addr_matches_mac_addr() returns false for a NULL station instead of
+  dereferencing it.
+
+Why
+- umac_connection_get_stad() returns NULL once the STA interface is gone, which is the state of an
+  AP restarted with mmwlan_shutdown().
+- The first frame received after such a restart asserted on the NULL station. Frequency switching
+  restarts the AP this way, so every switch crashed once traffic resumed.
+
 diff --git a/framework/morselib/src/umac/interface/umac_interface.c b/framework/morselib/src/umac/interface/umac_interface.c
 index c8ce2696..4b6fc9c3 100644
 --- a/framework/morselib/src/umac/interface/umac_interface.c
