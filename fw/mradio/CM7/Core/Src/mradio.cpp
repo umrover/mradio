@@ -130,6 +130,7 @@ void sync_port_rules(const std::vector<config::PortRule> &rules) {
     for (std::size_t i = 0; i < count; ++i) {
         shared_rules[i] = {
             .priority = to_packet_priority(rules[i].priority),
+            .link = rules[i].link,
             .port_begin = rules[i].port_begin,
             .port_end = rules[i].port_end,
         };

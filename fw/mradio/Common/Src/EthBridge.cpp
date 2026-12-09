@@ -110,7 +110,7 @@ namespace mrover {
 
         const std::uint16_t dst_port = static_cast<std::uint16_t>((static_cast<std::uint16_t>(frame[14U + ihl_bytes + 2U]) << 8) | frame[14U + ihl_bytes + 3U]);
         PacketPriority best = PacketPriority::LOW;
-        TunnelLink link = TunnelLink::halow;
+        TunnelLink link = TunnelLink::wifi;
         for (std::size_t i = 0; i < m_count; ++i) {
             const PortRule &rule = m_rules[i];
             if (dst_port >= rule.port_begin && dst_port <= rule.port_end) {
