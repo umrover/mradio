@@ -2,14 +2,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include "tunnel_links.hpp"
 
 namespace mrover {
 
 enum class Link : std::uint8_t { halow, wifi_2_4, wifi_5 };
-
-// the one link the Ethernet tunnel sends over, with no failover so a test measures that link
-enum class TunnelLink : std::uint8_t { halow, wifi };
-inline constexpr std::size_t LINK_COUNT = 3;
 
 enum class WifiBand : std::uint8_t { ghz2_4, ghz5 };
 

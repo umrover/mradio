@@ -36,6 +36,7 @@ enum class Priority : std::uint8_t { low, medium, high };
 
 struct PortRule {
     Priority priority = Priority::low;
+    TunnelLink link = TunnelLink::halow;
     std::uint16_t port_begin = 0;
     std::uint16_t port_end = 0;
 };
@@ -50,7 +51,6 @@ struct Config {
     Wifi wifi_2_4;
     Wifi wifi_5;
     WifiBand wifi_band = WifiBand::ghz5;
-    TunnelLink tunnel_link = TunnelLink::wifi;
     // a port in several ranges takes the highest priority, and any other port is low
     std::vector<PortRule> port_rules;
 };
@@ -66,11 +66,10 @@ struct Change {
     Config config;
     std::optional<Link> retuned_link;
     std::string retuned_field;
-    bool tunnel_link_changed = false;
     bool wifi_band_changed = false;
 
     bool shared() const {
-        return retuned_link.has_value() || tunnel_link_changed || wifi_band_changed;
+        return retuned_link.has_value() || wifi_band_changed;
     }
 };
 
