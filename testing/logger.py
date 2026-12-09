@@ -858,6 +858,13 @@ class WebServer(http.server.ThreadingHTTPServer):
         # a page on another site can reach 127.0.0.1 by DNS rebinding, but it cannot forge the Host header
         self.allowed_hosts: frozenset[str] = frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
 
+    # the browser drops tile requests it no longer needs when the map moves, so a closed connection is routine
+    @override
+    def handle_error(self, request: socket.socket | tuple[bytes, socket.socket], client_address: object) -> None:
+        if isinstance(sys.exception(), ConnectionError):
+            return
+        super().handle_error(request, client_address)
+
 
 class WebHandler(http.server.BaseHTTPRequestHandler):
     @override
