@@ -510,10 +510,11 @@
       function readRules() {
         const rules = [];
         for (const row of rulesBody.rows) {
-          const [priority, portBegin, portEnd] =
+          const [priority, link, portBegin, portEnd] =
             row.querySelectorAll("select, input");
           rules.push({
             priority: priority.value,
+            link: link.value,
             port_begin: Number(portBegin.value),
             port_end: Number(portEnd.value),
           });
