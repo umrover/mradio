@@ -13,9 +13,9 @@ From `arm-none-eabi-size -A` built with Release
 | --------------- | ------------ | ------ | --------------------------------------------------------------- | ------------------------------- |
 | ITCM            | `0x00000000` | 64 KB  | Unused                                                          | Not cached                      |
 | DTCM            | `0x20000000` | 128 KB | The first heap region                                           | Not cached                      |
-| AXI SRAM        | `0x24000000` | 384 KB | CM7 data, then the second heap region                           | D-cache                         |
-| AXI SRAM        | `0x24060000` | 64 KB  | Frames between the cores, `Common/eth_bridge.ld`                | Write-through on CM7, MPU region 2 |
-| AXI SRAM        | `0x24070000` | 64 KB  | The third heap region, then the main stack                      | D-cache                         |
+| AXI SRAM        | `0x24000000` | 256 KB | CM7 data, then the second heap region                           | D-cache                         |
+| AXI SRAM        | `0x24040000` | 160 KB | Frames between the cores, `Common/eth_bridge.ld`                | Write-through on CM7, MPU regions 2 and 3 |
+| AXI SRAM        | `0x24068000` | 96 KB  | The third heap region, then the main stack                      | D-cache                         |
 | SRAM1 and SRAM2 | `0x10000000` | 256 KB | CM4 data, heaps and stacks                                      | CM4 has no cache                |
 | SRAM3           | `0x30040000` | 32 KB  | CM4 Ethernet DMA descriptors and receive buffers, `CM4/eth.ld`  | CM4 has no cache                |
 | SRAM4           | `0x38000000` | 64 KB  | The debug knobs, `Common/sram4.ld`                              | Uncached on CM7 by MPU region 1 |
@@ -25,7 +25,7 @@ From `arm-none-eabi-size -A` built with Release
 
 - CM4 owns the Ethernet MAC and PHY, and CM7 keeps lwIP and the tunnel, see `ethernet.md`.
 - Frames cross in six rings in AXI SRAM, one per priority in each direction, with slots of 1536 bytes.
-  - The names follow Nate's `ethernet_dev` code. `tx_ring_bufs` carries frames from Ethernet toward the radios in 8 slots per priority and `rx_ring_bufs` carries them back in 4, both in `Common/Inc/RingBuffer.hpp`.
+  - The names follow Nate's `ethernet_dev` code. `tx_ring_bufs` carries frames from Ethernet toward the radios in 16 slots per priority and `rx_ring_bufs` carries them back in 16, both in `Common/Inc/RingBuffer.hpp`.
   - CM4's side is `EthDriver` and `mradio.cpp`, where `handleEthRx` fills `tx_ring_bufs` and `checkRxBuf` empties `rx_ring_bufs`.
   - Each reader takes from the highest priority ring that holds a frame first.
   - A writer fills a slot in place between `reserve` and `push`, and a reader uses it in place between `front` and `pop`.

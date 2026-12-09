@@ -453,8 +453,8 @@
         (field) => `local.system.${field}`,
       );
       addStatusTable(
-        "Ring drops",
-        ["tx_ring_dropped", "rx_ring_dropped"],
+        "Ring buffers",
+        ["tx_ring_size", "rx_ring_size", "tx_ring_dropped", "rx_ring_dropped"],
         ["low", "medium", "high"],
         (field, priority) => `local.system.${field}.${priority}`,
       );

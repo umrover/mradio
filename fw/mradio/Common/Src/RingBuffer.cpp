@@ -1,5 +1,7 @@
 #include "RingBuffer.hpp"
 
+#include <algorithm>
+
 #include "EthBridge.hpp"
 
 namespace mrover {
@@ -25,6 +27,22 @@ namespace mrover {
     bool RingBufferBase::isEmpty() const {
         refresh(&m_head, sizeof m_head);
         return m_head.load(std::memory_order_acquire) == m_tail.load(std::memory_order_relaxed);
+    }
+
+    // returns the number of queued slots in the ring buffer
+    std::size_t RingBufferBase::size(std::size_t capacity) const {
+        std::uint32_t head = 0;
+        std::uint32_t tail = 0;
+        if (m_hsem == HSEM_TX_RING) {
+            tail = m_tail.load(std::memory_order_acquire);
+            refresh(&m_head, sizeof m_head);
+            head = m_head.load(std::memory_order_acquire);
+        } else {
+            head = m_head.load(std::memory_order_acquire);
+            refresh(&m_tail, sizeof m_tail);
+            tail = m_tail.load(std::memory_order_acquire);
+        }
+        return std::min<std::size_t>(head - tail, capacity);
     }
 
     // claims the next available slot in a ring buffer
