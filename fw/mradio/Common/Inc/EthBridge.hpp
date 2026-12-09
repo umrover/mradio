@@ -6,7 +6,7 @@
 #include <cstdint>
 
 #include "PacketInfo.hpp"
-#include "links.hpp"
+#include "tunnel_links.hpp"
 #include "stm32h7xx_hal.h"
 
 namespace mrover {

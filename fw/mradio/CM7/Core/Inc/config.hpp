@@ -36,7 +36,7 @@ enum class Priority : std::uint8_t { low, medium, high };
 
 struct PortRule {
     Priority priority = Priority::low;
-    TunnelLink tunnel_link = TunnelLink::halow;
+    TunnelLink link = TunnelLink::halow;
     std::uint16_t port_begin = 0;
     std::uint16_t port_end = 0;
 };

@@ -159,8 +159,9 @@ ApiResult<SubBand> read_sub_band(JsonVariantConst value, std::string_view path) 
     return make_error(400, "out_of_range", path, "expected \"low\", \"mid\" or \"high\"");
 }
 
-ApiResult<TunnelLink> read_tunnel_link(JsonVariantConst value, std::string_view path) {
-    TRY_READ(text, read_string(value, path));
+ApiResult<TunnelLink> read_tunnel_link(JsonVariantConst parent, std::string_view parent_path, std::string_view name) {
+    const std::string path = field_path(parent_path, name);
+    TRY_READ(text, read_string(parent[name], path));
     for (const TunnelLink link : {TunnelLink::halow, TunnelLink::wifi}) {
         if (*text == tunnel_link_name(link)) {
             return link;
@@ -217,13 +218,13 @@ ApiResult<std::uint16_t> read_port(JsonVariantConst parent, std::string_view par
 }
 
 ApiResult<PortRule> read_port_rule(JsonVariantConst value, std::string_view path) {
-    constexpr std::array<std::string_view, 3> fields{"priority", "link", "port_begin", "port_end"};
+    constexpr std::array<std::string_view, 4> fields{"priority", "link", "port_begin", "port_end"};
     TRY_READ(object, read_object(value, path, fields));
     if ((*object)["priority"].isUnbound()) {
         return make_error(400, "missing_field", field_path(path, "priority"), "");
     }
     if ((*object)["link"].isUnbound()) {
-        return make_error(400, "missing_field", field_path(path, "link "");
+        return make_error(400, "missing_field", field_path(path, "link"), "");
     }
     if ((*object)["port_begin"].isUnbound()) {
         return make_error(400, "missing_field", field_path(path, "port_begin"), "");
@@ -233,8 +234,7 @@ ApiResult<PortRule> read_port_rule(JsonVariantConst value, std::string_view path
     }
 
     TRY_READ(priority, read_priority(value, path, "priority"));
-    TRY_READ(tunnel_link,
-             read_member(value, "", "tunnel_link", previous.tunnel_link, read_tunnel_link));
+    TRY_READ(tunnel_link, read_tunnel_link(value, path, "link"));
     TRY_READ(port_begin, read_port(value, path, "port_begin"));
     TRY_READ(port_end, read_port(value, path, "port_end"));
 
@@ -244,7 +244,7 @@ ApiResult<PortRule> read_port_rule(JsonVariantConst value, std::string_view path
 
     return PortRule{
         .priority = *priority,
-        .tunnel_link = *tunnel_link,
+        .link = *tunnel_link,
         .port_begin = *port_begin,
         .port_end = *port_end,
     };
@@ -336,7 +336,6 @@ ApiResult<Config> read_patch(JsonVariantConst root, const Config &previous) {
         .wifi_2_4 = *wifi_2_4,
         .wifi_5 = *wifi_5,
         .wifi_band = *wifi_band,
-        .tunnel_link = *tunnel_link,
         .port_rules = std::move(*port_rules),
     };
 }
@@ -586,7 +585,6 @@ std::string shared_patch() {
     for (const Link link : {Link::halow, Link::wifi_2_4, Link::wifi_5}) {
         write_tuning(document, config, link);
     }
-    document["tunnel_link"] = tunnel_link_name(config.tunnel_link);
     document["wifi_band"] = wifi_band_name(config.wifi_band);
     std::string json;
     serializeJson(document, json);
@@ -673,11 +671,11 @@ void write_json(ArduinoJson::JsonVariant out, const Config &config) {
         out[section]["tx_power_dbm"] = wifi.tx_power_dbm;
     }
     out["wifi_band"] = wifi_band_name(config.wifi_band);
-    out["tunnel_link"] = tunnel_link_name(config.tunnel_link);
     const auto rules = out["port_rules"].to<ArduinoJson::JsonArray>();
     for (const PortRule &rule : config.port_rules) {
         const auto entry = rules.add<ArduinoJson::JsonObject>();
         entry["priority"] = priority_name(rule.priority);
+        entry["link"] = tunnel_link_name(rule.link);
         entry["port_begin"] = rule.port_begin;
         entry["port_end"] = rule.port_end;
     }

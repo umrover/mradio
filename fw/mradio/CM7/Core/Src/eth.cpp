@@ -236,7 +236,7 @@ Route route_to_peer(const std::optional<Peer> &peer) {
 
 Route route_to_peer() {
     const std::optional<Peer> peer = choose_peer();
-    return rout_to_peer(peer);
+    return route_to_peer(peer);
 }
 
 void write_tunnel_header(uint8_t *out, const Hop &hop, SlotType slot_type) {
@@ -286,7 +286,14 @@ SendResult send_to_peer(SlotType slot_type, uint16_t length, Fill &&fill) {
 // caller holds the core lock, and bytes go by reference since both radio drivers copy them before
 // linkoutput returns
 SendResult send_bytes_to_peer(SlotType slot_type, TunnelLink link, const uint8_t *bytes, uint16_t length) {
-    const Route route = route_to_peer(link);
+    Peer peer;
+    if (link == TunnelLink::wifi) {
+        peer = Peer{.address = *wifi_peer, .max_bytes = WIFI_TUNNEL_MAX, .wifi = true};
+    }
+    else {
+        peer = Peer{.address = *halow_peer, .max_bytes = HALOW_TUNNEL_MAX, .wifi = false};
+    }
+    const Route route = route_to_peer(peer);
     if (!route.hop) {
         return route.refusal;
     }
@@ -333,7 +340,7 @@ bool receive_frames() {
             if (tx_ring(priority).pop([&](const BufferSlot &slot) {
                     bool tunnel = false;
                     TunnelLink link = TunnelLink::halow;
-                    const auto handle = [&tunnel, i](const uint8_t *frame, uint16_t length) {
+                    const auto handle = [&tunnel, &link, i](const uint8_t *frame, uint16_t length) {
                         if (length < ETH_HEADER_BYTES) {
                             return;
                         }
