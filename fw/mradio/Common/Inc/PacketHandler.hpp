@@ -1,36 +1,56 @@
+#pragma once
+
 #include <cstdint>
+#include <cstring>
+#include "PacketInfo.hpp"
+#include "RingBuffer.hpp"
 
-#define MTU 1536 // ETH header + IP payload + VLAN + CRC
+#define GROUPING_DEADLINE 10 // deadline in ms before a group is flushed
 
-// enum representing packet type
-enum class PacketType : uint8_t {
-    CAMERA = 0,
-    TELEMETRY = 1,
-    COMMAND = 2
-};
+namespace mrover {
+    // struct for a slot in the grouping buffer
+    struct GroupSlot {
+        alignas(32) uint8_t payload[MTU] = {};
+        uint32_t initial_time = 0;
+        uint16_t len = 0;
+    };
 
-// class for handling packing and parsing IP packets
-class PacketHandler {
-public:
-    // default packet handler constructor
-    PacketHandler() = default;
+    // class for handling grouping and degrouping packets
+    class PacketHandler {
+    private:
+        // grouping buffer per packet priority
+        GroupSlot group_buf[NUM_PACKET_PRIORITIES];
 
-    // groups two packets into grouped_buf and returns the resulting size, returns UINT16_MAX on failure
-    uint16_t groupPackets(uint8_t* buf1, uint16_t buf1_size, uint8_t* buf2, uint16_t buf2_size, uint8_t* grouped_buf);
+        // flushes a packet group to its tx buffer
+        void flushGroup(PacketPriority priority);
 
-    // compresses buf and returns the resulting size, returns UINT16_MAX on failure
-    uint16_t compress(uint8_t* buf);
+    public:
+        // default packet handler constructor
+        PacketHandler() = default;
 
-    // parses packet_in and places the parsed packet payload in payload_out, returns the size of payload_out, returns UINT16_MAX on failure
-    uint16_t parsePacket(const uint8_t* packet_in, uint16_t length, const uint8_t* payload_out);
+        // groups packet, flushes current group to its tx buffer if size will exceed GROUP_MAX_BYTES
+        void groupPacket(const uint8_t* frame, uint16_t len, PacketPriority priority);
 
-    // packs an IP packet into out_buf, returns resulting length, returns UINT16_MAX on failure
-    uint16_t packPacket(uint8_t* out_buf,
-                        uint32_t src_ip,
-                        uint32_t dst_ip,
-                        uint16_t src_port,
-                        uint16_t dst_port,
-                        PacketType type,
-                        const uint8_t* payload,
-                        uint16_t payload_len);
-};
+        // check if a group has reached its deadline, flush the group if so
+        void checkDeadline(PacketPriority priority);
+
+        // degroups container into individual ethernet frames
+        template <typename Callback>
+        void degroupPackets(const uint8_t* grouped_packet, uint16_t total_len, Callback&& callback) {
+            size_t offset = 0;
+
+            while (offset + sizeof(uint16_t) <= total_len) {
+                uint16_t frame_len;
+                std::memcpy(&frame_len, grouped_packet + offset, sizeof(frame_len));
+                offset += sizeof(frame_len);
+
+                if (offset + frame_len > total_len) {
+                    break;
+                }
+
+                callback(grouped_packet + offset, frame_len);
+                offset += frame_len;
+            }
+        }
+    };
+}

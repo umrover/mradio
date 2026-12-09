@@ -11,7 +11,7 @@ NC="\e[0m"
 # Resolves ESW_ROOT to the 'fw/' directory
 ESW_ROOT="$(dirname "$(dirname "$(realpath "$0")")")"
 SRC=""
-PRESET="Debug"
+PRESET="Release"
 TARGET_NAME=""
 DO_FLASH=false
 DO_CLEAN=false
@@ -28,7 +28,7 @@ Usage: $SCRIPT_NAME --src <path> [options]
 
 options:
   -s, --src <path>      path to source directory (required)
-  -p, --preset <name>   cmake preset (default: Debug)
+  -p, --preset <name>   cmake preset (default: Release)
   -t, --target <name>   cmake target name (default: build all targets)
   -f, --flash           flash CM7 and CM4 binaries after build
   -c, --clean           clean build directory

@@ -4,128 +4,364 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>mradio interface</title>
+    <style>
+      body {
+        font:
+          14px system-ui,
+          sans-serif;
+        max-width: 66em;
+        margin: 0 auto;
+        padding: 0 1em 2em;
+      }
+      main {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 30em), 1fr));
+        gap: 0 2em;
+        align-items: start;
+      }
+      h2 {
+        border-bottom: 1px solid #ccc;
+      }
+      h2 output {
+        font-size: 14px;
+        font-weight: normal;
+      }
+      h3 {
+        margin-bottom: 0.25em;
+      }
+      form[data-section] {
+        border: 1px solid #ccc;
+        padding: 0 1em 0.75em;
+      }
+      form p {
+        display: grid;
+        grid-template-columns: 9em 1fr;
+        align-items: center;
+        margin: 0.5em 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+      }
+      th:first-child {
+        width: 9em;
+      }
+      th,
+      td {
+        border: 1px solid #ccc;
+        padding: 0.15em 0.5em;
+      }
+      tbody th {
+        font-weight: normal;
+        text-align: left;
+      }
+      td {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      td.na {
+        color: #999;
+        background: #f4f4f4;
+      }
+      button:not(:disabled) {
+        cursor: pointer;
+      }
+      output {
+        margin-left: 0.5em;
+      }
+      .info {
+        position: relative;
+        font-size: 14px;
+        font-weight: normal;
+        color: #666;
+        cursor: help;
+      }
+      .info::after {
+        content: attr(aria-label);
+        display: none;
+        position: absolute;
+        left: 0;
+        top: 1.5em;
+        z-index: 1;
+        width: 22em;
+        padding: 0.4em 0.6em;
+        background: #fff;
+        border: 1px solid #ccc;
+      }
+      .info:hover::after,
+      .info:focus::after {
+        display: block;
+      }
+      #port-rules {
+        display: grid;
+        gap: 0.5em;
+        justify-items: start;
+      }
+      #port-rules table {
+        width: 100%;
+      }
+      #port-rules td {
+        text-align: left;
+      }
+      #port-rules input,
+      #port-rules select {
+        width: 100%;
+        box-sizing: border-box;
+      }
+    </style>
   </head>
   <body>
-    <p id="message"></p>
+    <main>
+      <section id="status">
+        <h2>Status<output></output></h2>
+      </section>
 
-    <h2>Status</h2>
+      <section>
+        <h2>Config</h2>
 
-    <p>under construction</p>
+        <form data-section="">
+          <p>
+            role
+            <select name="role">
+              <option>base</option>
+              <option>rover</option>
+            </select>
+          </p>
+          <button>Apply</button><output></output>
+        </form>
 
-    <h2>Config</h2>
+        <h3>Net Settings</h3>
 
-    <form data-section="">
-      <p>
-        role
-        <select name="role">
-          <option>base</option>
-          <option>rover</option>
-        </select>
-      </p>
-      <button>Apply</button>
-    </form>
+        <form data-section="net">
+          <p>ip <input name="ip" required /></p>
+          <p>mask <input name="mask" required /></p>
+          <button>Apply</button><output></output>
+        </form>
 
-    <h3>Net Settings</h3>
+        <h3>Halow Settings</h3>
 
-    <form data-section="net">
-      <p>ip <input name="ip" required /></p>
-      <p>mask <input name="mask" required /></p>
-      <button>Apply</button>
-    </form>
+        <form data-section="halow">
+          <p>
+            sub_band
+            <select name="sub_band">
+              <option>low</option>
+              <option>mid</option>
+              <option>high</option>
+            </select>
+          </p>
+          <p>
+            bw_mhz
+            <select name="bw_mhz">
+              <option>1</option>
+              <option>2</option>
+              <option>4</option>
+              <option>8</option>
+            </select>
+          </p>
+          <p>
+            tx_power_dbm <input name="tx_power_dbm" type="number" required />
+          </p>
+          <button>Apply</button><output></output>
+        </form>
 
-    <h3>Link Settings</h3>
+        <h3>Wifi Band</h3>
 
-    <form data-section="link">
-      <p>
-        passphrase
-        <input
-          name="passphrase"
-          type="password"
-          minlength="8"
-          maxlength="63"
-          placeholder="unchanged"
-        />
-      </p>
-      <p>passphrase_set <input name="passphrase_set" disabled /></p>
-      <button>Apply</button>
-    </form>
+        <form data-section="">
+          <p>
+            wifi_band
+            <select name="wifi_band">
+              <option>5</option>
+              <option>2.4</option>
+            </select>
+          </p>
+          <button>Apply</button><output></output>
+        </form>
 
-    <h3>Halow Settings</h3>
+        <h3>Wifi 2.4 GHz Settings</h3>
 
-    <form data-section="halow">
-      <p>
-        center_khz <input name="center_khz" type="number" step="500" required />
-      </p>
-      <p>bw_mhz <input name="bw_mhz" type="number" required /></p>
-      <p>tx_power_dbm <input name="tx_power_dbm" type="number" required /></p>
-      <p>
-        mcs
-        <select name="mcs">
-          <option>auto</option>
-          <option>0</option>
-          <option>1</option>
-          <option>2</option>
-          <option>3</option>
-          <option>4</option>
-          <option>5</option>
-          <option>6</option>
-          <option>7</option>
-        </select>
-      </p>
-      <button>Apply</button>
-    </form>
+        <form data-section="wifi_2_4">
+          <p>
+            channel
+            <select
+              name="channel"
+              data-options="1 2 3 4 5 6 7 8 9 10 11"
+            ></select>
+          </p>
+          <p>
+            bw_mhz
+            <select name="bw_mhz">
+              <option>20</option>
+              <option>40</option>
+            </select>
+          </p>
+          <p>
+            tx_power_dbm <input name="tx_power_dbm" type="number" required />
+          </p>
+          <button>Apply</button><output></output>
+        </form>
 
-    <h3>Wifi Settings</h3>
+        <h3>Wifi 5 GHz Settings</h3>
 
-    <form data-section="wifi">
-      <p>
-        band
-        <select name="band">
-          <option>2.4</option>
-          <option>5</option>
-        </select>
-      </p>
-      <p>channel <input name="channel" type="number" required /></p>
-      <p>bw_mhz <input name="bw_mhz" type="number" required /></p>
-      <p>tx_power_dbm <input name="tx_power_dbm" type="number" required /></p>
-      <button>Apply</button>
-    </form>
+        <form data-section="wifi_5">
+          <p>
+            channel
+            <select
+              name="channel"
+              data-options="36 40 44 48 52 56 60 64 100 104 108 112 116 120 124 128 132 136 140 144 149 153 157 161 165"
+            ></select>
+          </p>
+          <p>
+            bw_mhz
+            <select name="bw_mhz">
+              <option>20</option>
+              <option>40</option>
+              <option>80</option>
+            </select>
+          </p>
+          <p>
+            tx_power_dbm <input name="tx_power_dbm" type="number" required />
+          </p>
+          <button>Apply</button><output></output>
+        </form>
 
-    <h2>Reboot</h2>
-    <form id="reboot"><button>Reboot</button></form>
+        <h3>
+          Packet Prioritization
+          <span
+            class="info"
+            tabindex="0"
+            aria-label="A port in multiple ranges adopt higher priority. Unclassified packets receive low priority."
+            >ⓘ</span
+          >
+        </h3>
+
+        <form id="port-rules">
+          <table>
+            <thead>
+              <tr>
+                <th>priority</th>
+                <th>link</th>
+                <th>port begin</th>
+                <th>port end</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <div>
+            <button type="button" id="add-rule">Add rule</button>
+            <button>Apply</button><output></output>
+          </div>
+        </form>
+
+        <h2>Reboot</h2>
+        <form id="reboot"><button>Reboot</button><output></output></form>
+      </section>
+    </main>
 
     <script>
-      const message = document.getElementById("message");
       const configForms = document.querySelectorAll("form[data-section]");
+      for (const select of document.querySelectorAll("select[data-options]"))
+        for (const value of select.dataset.options.split(" "))
+          select.add(new Option(value));
+      const statusSection = document.getElementById("status");
+      const statusOutputs = statusSection.querySelectorAll("h2 output");
+      const linkNames = ["halow", "wifi_2_4", "wifi_5"];
+      // never reported, so these show N/A instead of a dash that reads as a failure
+      const unsupportedPaths = new Set([
+        "local.links.wifi_2_4.mcs",
+        "local.links.wifi_5.mcs",
+      ]);
 
-      async function request(method, path, body) {
+      function show(outputs, text) {
+        for (const output of outputs) output.textContent = text;
+      }
+
+      async function request(method, path, body, outputs) {
         const options = {
           method,
           headers: { "Content-Type": "application/json" },
         };
         if (body !== undefined) options.body = JSON.stringify(body);
+        show(outputs, "");
         try {
           const response = await fetch("/api" + path, options);
           const text = await response.text();
-          message.textContent = response.ok
-            ? "ok"
-            : `${response.status} ${text}`;
-          return response.ok ? JSON.parse(text) : null;
+          if (!response.ok) {
+            show(outputs, `${response.status} ${text}`);
+            return null;
+          }
+          show(outputs, method === "GET" ? "" : "ok");
+          return JSON.parse(text);
         } catch (error) {
-          message.textContent = error.message;
+          show(outputs, error.message);
           return null;
         }
       }
 
-      function fillForms(config) {
+      function headerCell(text) {
+        const cell = document.createElement("th");
+        cell.textContent = text;
+        return cell;
+      }
+
+      function addStatusTable(title, fieldNames, columnNames, pathOf) {
+        const heading = document.createElement("h3");
+        heading.textContent = title;
+        const table = document.createElement("table");
+        table
+          .createTHead()
+          .insertRow()
+          .append(headerCell(""), ...columnNames.map(headerCell));
+        const body = table.createTBody();
+        for (const field of fieldNames) {
+          const row = body.insertRow();
+          row.append(headerCell(field));
+          for (const column of columnNames) {
+            const cell = row.insertCell();
+            const path = pathOf(field, column);
+            if (unsupportedPaths.has(path)) {
+              cell.textContent = "N/A";
+              cell.className = "na";
+            } else cell.dataset.path = path;
+          }
+        }
+        statusSection.append(heading, table);
+      }
+
+      function formatStatus(value) {
+        if (value === undefined || value === null) return "-";
+        if (Array.isArray(value)) return value.join(", ") || "-";
+        return String(value);
+      }
+
+      function fillStatus(status) {
+        for (const cell of statusSection.querySelectorAll("td[data-path]")) {
+          const value = cell.dataset.path
+            .split(".")
+            .reduce((parent, key) => parent?.[key], status);
+          cell.textContent =
+            cell.dataset.path.endsWith(".tx_pkt_loss_pct") &&
+            typeof value === "number"
+              ? value.toFixed(2)
+              : formatStatus(value);
+        }
+      }
+
+      async function pollStatus() {
+        fillStatus(await request("GET", "/status", undefined, statusOutputs));
+        setTimeout(pollStatus, 1000);
+      }
+
+      function fillForms(config, forms) {
         if (config === null) return;
-        for (const form of configForms) {
+        for (const form of forms) {
           const values = form.dataset.section
             ? config[form.dataset.section]
             : config;
           for (const field of form.elements) {
             if (field.name in values)
-              field.value = values[field.name] ?? "auto";
+              field.value = values[field.name];
           }
         }
       }
@@ -135,8 +371,11 @@
         for (const field of form.elements) {
           if (!field.name || field.disabled) continue;
           if (field.type === "password" && field.value === "") continue;
-          if (field.value === "auto") values[field.name] = null;
-          else if (field.type === "number" || field.name === "mcs")
+          if (
+            field.type === "number" ||
+            field.name === "channel" ||
+            field.name === "bw_mhz"
+          )
             values[field.name] = Number(field.value);
           else values[field.name] = field.value;
         }
@@ -145,19 +384,175 @@
           : values;
       }
 
+      function linkPath(field, link) {
+        if (field === "sub_band/ch")
+          field = link === "halow" ? "sub_band" : "channel";
+        return `links.${link}.${field}`;
+      }
+
+      addStatusTable(
+        "Links",
+        [
+          "state",
+          "state_s",
+          "sub_band/ch",
+          "bw_mhz",
+          "rtt_ms",
+          "heartbeats_sent",
+          "heartbeats_acked",
+        ],
+        linkNames,
+        linkPath,
+      );
+      addStatusTable(
+        "Local links",
+        [
+          "rssi_dbm",
+          "noise_dbm",
+          "snr_db",
+          "mcs",
+          "tx_bytes",
+          "rx_bytes",
+          "tx_packets",
+          "tx_failed",
+          "tx_pkt_loss_pct",
+        ],
+        linkNames,
+        (field, link) => `local.links.${link}.${field}`,
+      );
+      addStatusTable(
+        "Radio",
+        ["role", "ip", "uptime_ms", "fw"],
+        ["local"],
+        (field) => `local.${field}`,
+      );
+      addStatusTable(
+        "System",
+        [
+          "mcu_temp_c",
+          "heap_free",
+          "heap_min",
+          "cm7_load_pct",
+          "cm4_load_pct",
+          "eth",
+          "reset_reason",
+        ],
+        ["local"],
+        (field) => `local.system.${field}`,
+      );
+      addStatusTable(
+        "Ring buffers",
+        ["tx_ring_size", "rx_ring_size", "tx_ring_dropped", "rx_ring_dropped"],
+        ["low", "medium", "high"],
+        (field, priority) => `local.system.${field}.${priority}`,
+      );
+
       for (const form of configForms) {
         form.onsubmit = async (event) => {
           event.preventDefault();
-          fillForms(await request("POST", "/config", readForm(form)));
+          const outputs = form.querySelectorAll("output");
+          fillForms(await request("POST", "/config", readForm(form), outputs), [
+            form,
+          ]);
         };
       }
 
-      document.getElementById("reboot").onsubmit = async (event) => {
+      const rulesForm = document.getElementById("port-rules");
+      const rulesBody = rulesForm.querySelector("tbody");
+      const addRuleButton = document.getElementById("add-rule");
+      const maxPortRules = 16;
+
+      function portInput(value) {
+        const input = document.createElement("input");
+        input.type = "number";
+        input.min = 1;
+        input.max = 65535;
+        input.required = true;
+        input.value = value ?? "";
+        return input;
+      }
+
+      function addRuleRow(rule) {
+        const row = rulesBody.insertRow();
+        const priority = document.createElement("select");
+        for (const name of ["low", "medium", "high"])
+          priority.add(new Option(name));
+        priority.value = rule.priority;
+        const link = document.createElement("select");
+        for (const name of ["halow", "wifi"])
+          link.add(new Option(name));
+        link.value = rule.link;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "Remove";
+        remove.onclick = () => {
+          row.remove();
+          addRuleButton.disabled = false;
+        };
+        for (const element of [
+          priority,
+          link,
+          portInput(rule.port_begin),
+          portInput(rule.port_end),
+          remove,
+        ])
+          row.insertCell().append(element);
+        addRuleButton.disabled = rulesBody.rows.length >= maxPortRules;
+      }
+
+      function fillRules(config) {
+        if (config === null) return;
+        rulesBody.replaceChildren();
+        addRuleButton.disabled = false;
+        for (const rule of config.port_rules) addRuleRow(rule);
+      }
+
+      function readRules() {
+        const rules = [];
+        for (const row of rulesBody.rows) {
+          const [priority, link, portBegin, portEnd] =
+            row.querySelectorAll("select, input");
+          rules.push({
+            priority: priority.value,
+            link: link.value,
+            port_begin: Number(portBegin.value),
+            port_end: Number(portEnd.value),
+          });
+        }
+        return { port_rules: rules };
+      }
+
+      addRuleButton.onclick = () => addRuleRow({ priority: "low" });
+      rulesForm.onsubmit = async (event) => {
         event.preventDefault();
-        await request("POST", "/reboot");
+        fillRules(
+          await request(
+            "POST",
+            "/config",
+            readRules(),
+            rulesForm.querySelectorAll("output"),
+          ),
+        );
       };
 
-      request("GET", "/config").then(fillForms);
+      document.getElementById("reboot").onsubmit = async (event) => {
+        event.preventDefault();
+        await request(
+          "POST",
+          "/reboot",
+          undefined,
+          event.target.querySelectorAll("output"),
+        );
+      };
+
+      const loadOutputs = document.querySelectorAll(
+        "form[data-section] output",
+      );
+      request("GET", "/config", undefined, loadOutputs).then((config) => {
+        fillForms(config, configForms);
+        fillRules(config);
+      });
+      pollStatus();
     </script>
   </body>
 </html>

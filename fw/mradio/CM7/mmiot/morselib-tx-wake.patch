@@ -1,0 +1,76 @@
+What it does
+- A sender that waited for TX to unpause gives tx_flowcontrol_sem back once it is ready, so the
+  next blocked sender wakes as well.
+- The semaphore is now given whenever a pause source is released, not only when the last one
+  clears.
+
+Why
+- tx_flowcontrol_sem is a binary semaphore and upstream gave it once per unpause. Only one of
+  several blocked senders woke and the rest slept until their timeout, which halved throughput
+  with a second sender.
+- Some senders, such as the AP datapath, wait on a subset of pause sources. One of them can be
+  ready while another source stays paused, and upstream never woke it in that case.
+
+diff --git a/framework/morselib/src/umac/datapath/umac_datapath.c b/framework/morselib/src/umac/datapath/umac_datapath.c
+index 576969db..80c0da1d 100644
+--- a/framework/morselib/src/umac/datapath/umac_datapath.c
++++ b/framework/morselib/src/umac/datapath/umac_datapath.c
+@@ -77,11 +77,13 @@ enum mmwlan_status umac_datapath_wait_for_tx_ready_(struct umac_datapath_data *d
+                                                     uint32_t timeout_ms,
+                                                     uint16_t mask)
+ {
++    bool waited = false;
+     if (timeout_ms == UINT32_MAX)
+     {
+         while (umac_datapath_tx_is_paused(data, mask))
+         {
+             mmosal_semb_wait(data->tx_flowcontrol_sem, UINT32_MAX);
++            waited = true;
+         }
+     }
+     else
+@@ -97,9 +99,16 @@ enum mmwlan_status umac_datapath_wait_for_tx_ready_(struct umac_datapath_data *d
+             }
+ 
+             mmosal_semb_wait(data->tx_flowcontrol_sem, sleep_time_ms);
++            waited = true;
+         }
+     }
+ 
++    /* the unpause gives this binary semaphore once, so pass it on to any other blocked sender */
++    if (waited)
++    {
++        mmosal_semb_give(data->tx_flowcontrol_sem);
++    }
++
+     return MMWLAN_SUCCESS;
+ }
+ 
+@@ -2454,6 +2463,7 @@ void umac_datapath_update_tx_paused(struct umac_data *umacd,
+                                     mmdrv_host_update_tx_paused_cb_t cb)
+ {
+     bool pause_state_changed;
++    bool sources_released = false;
+     struct umac_datapath_data *data = umac_data_get_datapath(umacd);
+ 
+     MMOSAL_TASK_ENTER_CRITICAL();
+@@ -2464,6 +2474,7 @@ void umac_datapath_update_tx_paused(struct umac_data *umacd,
+     }
+     else
+     {
++        sources_released = (data->tx_paused & source_mask) != 0;
+         pause_state_changed = umac_datapath_unpause_protected(data, source_mask);
+     }
+     MMOSAL_TASK_EXIT_CRITICAL();
+@@ -2474,6 +2485,11 @@ void umac_datapath_update_tx_paused(struct umac_data *umacd,
+     if (pause_state_changed && !is_paused)
+     {
+         umac_core_evt_wake(umacd);
++    }
++
++    /* mradio: a sender that waits on fewer sources can be ready while other sources stay paused */
++    if (sources_released)
++    {
+         mmosal_semb_give(data->tx_flowcontrol_sem);
+     }
+ 

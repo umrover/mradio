@@ -1,0 +1,84 @@
+What it does
+- Adds noise_dbm to struct mmwlan_stats_umac_data, taken from the same received frame as rssi.
+- On an AP, rssi and noise_dbm are updated from every received data frame.
+- On an AP, the rate control stats handler reports the first associated station by AID.
+
+Why
+- Upstream only updates rssi from beacons of the AP a STA is connected to. An AP never receives
+  beacons, so mmwlan_get_rssi() never changed on the AP side.
+- The chip reports the noise floor in the RX metadata but upstream discarded it. web.cpp shows it
+  and computes SNR from it.
+- On an AP the connection record is unused, so the rate control handler found no station and
+  returned no stats.
+
+Limits
+- With several stations the AP rssi is from whichever station sent last, and rate stats cover the
+  lowest AID only. This assumes one station per AP.
+
+diff --git a/framework/morselib/include/mmwlan_stats.h b/framework/morselib/include/mmwlan_stats.h
+--- a/framework/morselib/include/mmwlan_stats.h
++++ b/framework/morselib/include/mmwlan_stats.h
+@@ -63,6 +63,9 @@
+     /** Current RSSI value for AP. */
+     int16_t rssi;
+ 
++    /** mradio: background noise the chip measured with the frame that set rssi. */
++    int8_t noise_dbm;
++
+     /** Count of the number of times the driver has sent a hardware restart notification. */
+     uint16_t hw_restart_counter;
+ 
+diff --git a/framework/morselib/src/umac/datapath/umac_datapath.c b/framework/morselib/src/umac/datapath/umac_datapath.c
+--- a/framework/morselib/src/umac/datapath/umac_datapath.c
++++ b/framework/morselib/src/umac/datapath/umac_datapath.c
+@@ -169,6 +169,7 @@
+ 
+     int16_t new_rssi = rx_metadata->rssi;
+     umac_stats_set_rssi(umacd, new_rssi);
++    umac_data_get_stats(umacd)->noise_dbm = rx_metadata->noise_dbm;
+ 
+     umac_connection_process_beacon_ies(umacd,
+                                        mmpkt_get_data_start(rxbufview),
+diff --git a/framework/morselib/src/umac/datapath/umac_datapath_ap.c b/framework/morselib/src/umac/datapath/umac_datapath_ap.c
+--- a/framework/morselib/src/umac/datapath/umac_datapath_ap.c
++++ b/framework/morselib/src/umac/datapath/umac_datapath_ap.c
+@@ -217,6 +217,13 @@
+ 
+     bool ok = true;
+ 
++    if (frame_type == DOT11_FC_TYPE_DATA)
++    {
++        /* mradio: mmwlan_get_rssi() otherwise only tracks beacons, which an AP never receives */
++        umac_stats_set_rssi(umac_sta_data_get_umacd(stad), metadata->rssi);
++        umac_data_get_stats(umac_sta_data_get_umacd(stad))->noise_dbm = metadata->noise_dbm;
++    }
++
+     if (frame_is_data_mgmt)
+     {
+         bool asleep = dot11_frame_control_get_power_mgmt(frame_control_le);
+diff --git a/framework/morselib/src/umac/umac.c b/framework/morselib/src/umac/umac.c
+--- a/framework/morselib/src/umac/umac.c
++++ b/framework/morselib/src/umac/umac.c
+@@ -12,6 +12,7 @@
+ #include "umac/umac.h"
+ #include "umac/umac_root_data.h"
+ #include "umac/ap/umac_ap.h"
++#include "umac/ap/umac_ap_data.h"
+ #include "umac/core/umac_core.h"
+ #include "umac/supplicant_shim/umac_supp_shim.h"
+ #include "umac/interface/umac_interface.h"
+@@ -1574,7 +1575,13 @@
+ 
+ static void umac_get_rc_stats_handler(struct umac_data *umacd, const struct umac_evt *evt)
+ {
+-    struct umac_sta_data *stad = umac_connection_get_stad(umacd);
++    /* mradio: an AP's connection record is unused, so report its first associated station */
++    const struct umac_ap_data *ap = umac_data_get_ap(umacd);
++    struct umac_sta_data *stad = ap == NULL ? umac_connection_get_stad(umacd) : NULL;
++    for (uint16_t aid = 1; stad == NULL && ap != NULL && aid < ap->max_stas; aid++)
++    {
++        stad = umac_ap_lookup_sta_by_aid(umacd, aid);
++    }
+     if (stad != NULL)
+     {
+         MMOSAL_DEV_ASSERT(evt->args.get_rc_stats.stats != NULL);

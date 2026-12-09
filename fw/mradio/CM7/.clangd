@@ -1,0 +1,3 @@
+# CM7/build is the stale top-level CubeMX build
+CompileFlags:
+  CompilationDatabase: ../build/normal_ap

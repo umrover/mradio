@@ -1,0 +1,39 @@
+What it does
+- mmnetif_tx() checks HaLow flow control once instead of waiting up to 1000 ms for it to clear.
+- A frame refused because TX is paused returns ERR_MEM instead of ERR_BUF.
+
+Why
+- lwIP calls mmnetif_tx() with its core lock held. Waiting out a pause there stalled every other
+  netif, including Wi-Fi and the tunnel, for up to a second.
+- The wait never paced the send rate, it only gates on the pause. A refused frame is dropped,
+  never sent early, so no wait cannot push frames faster than the chip accepts them.
+- TCP keeps a refused segment queued and resends it on the next ACK, write or retransmit timer.
+  UDP datagrams are lost.
+- ERR_MEM matches the allocation failure path just below it. TCP handles both codes the same way.
+
+Tuning
+- mmosal_semb_wait() works in whole 1 ms ticks, so a timeout of 1 waits anywhere from 0 to 1 ms.
+  Use 2 for a short wait that is reliably at least 1 ms.
+- A short wait only helps if most pauses are shorter than it. Compare 2 against 0 on the bench if
+  link.drop climbs together with TCP slowdowns.
+
+diff --git a/framework/src/mmipal/lwip/mmnetif.c b/framework/src/mmipal/lwip/mmnetif.c
+index b330f3c2..bdc29271 100644
+--- a/framework/src/mmipal/lwip/mmnetif.c
++++ b/framework/src/mmipal/lwip/mmnetif.c
+@@ -173,12 +173,13 @@ static err_t mmnetif_tx(struct netif *netif, struct pbuf *p)
+         .vif = state->vif,
+     };
+ 
+-    status = mmwlan_tx_wait_until_ready(1000);
++    /* mradio: lwIP holds its core lock here, so waiting out a pause froze every other netif too */
++    status = mmwlan_tx_wait_until_ready(0);
+     if (status != MMWLAN_SUCCESS)
+     {
+         LWIP_DEBUGF(NETIF_DEBUG | LWIP_DBG_LEVEL_SERIOUS, ("mmnetif: transmit blocked\n"));
+         LINK_STATS_INC(link.drop);
+-        return ERR_BUF;
++        return ERR_MEM;
+     }
+ 
+     pkt = mmwlan_alloc_mmpkt_for_tx(p->tot_len, metadata.tid);

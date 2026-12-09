@@ -9,92 +9,117 @@ Base URL `http://<radio-ip>/api`
 | POST   | `/config` | see below    | `200` Config |
 | POST   | `/reboot` | none         | `200` Ok     |
 
+- every POST must send `Content-Type: application/json`, which keeps other sites in the operator's browser from posting
+
 ## Status
 
-`<link>` is `halow` or `wifi`, and `<radio>` is `local` or `peer`.
+`<link>` is `halow`, `wifi_2_4` or `wifi_5`.
 
-- read only, this is how the basestation gets telemetry
-- the radio keeps no history, so it reports running counts and the basestation computes rates from the change between polls
+- read only
+- the radio keeps no history
 - every count is a uint64 since boot
-- `peer` is null until the first heartbeat
-- should be totally achievable my firmware
+- each radio reports only itself
 
-| Field                             | Type          | Values                                                       |
-| :-------------------------------- | :------------ | :----------------------------------------------------------- |
-| `links.<link>.state`              | string        | `down`, `associating`, `up`                                  |
-| `links.<link>.state_s`            | int           | seconds passed since current state                           |
-| `links.halow.center_khz`          | int           |                                                              |
-| `links.wifi.band`                 | string        | `2.4`, `5`                                                   |
-| `links.wifi.channel`              | int           | channel number, band dependent                               |
-| `links.<link>.bw_mhz`             | int           |                                                              |
-| `links.<link>.rtt_ms`             | float or null | for heartbeats, null if none yet                             |
-| `links.<link>.heartbeats_sent`    | int           |                                                              |
-| `links.<link>.heartbeats_acked`   | int           |                                                              |
-| `<radio>.role`                    | string        | `base`, `rover`, changes only on reboot                      |
-| `<radio>.ip`                      | string        | IPv4                                                         |
-| `<radio>.uptime_ms`               | int           |                                                              |
-| `<radio>.fw`                      | string        | fw version                                                   |
-| `<radio>.links.<link>.rssi_dbm`   | int or null   |                                                              |
-| `<radio>.links.<link>.mcs`        | int or null   |                                                              |
-| `<radio>.links.<link>.tx_bytes`   | int           |                                                              |
-| `<radio>.links.<link>.rx_bytes`   | int           |                                                              |
-| `<radio>.links.<link>.tx_packets` | int or null   | packets sent                                                 |
-| `<radio>.links.<link>.tx_failed`  | int or null   | packets not acked after all retries                          |
-| `<radio>.links.<link>.txq_depth`  | int           | packets queued                                               |
-| `<radio>.links.<link>.txq_drops`  | int           | packets dropped from the queue                               |
-| `<radio>.system.temp_c`           | int           |                                                              |
-| `<radio>.system.heap_free`        | int           | bytes                                                        |
-| `<radio>.system.heap_min`         | int           | bytes, lowest since boot to show max usage                   |
-| `<radio>.system.cm7_idle_us`      | int           | idle time, for CPU utilization                               |
-| `<radio>.system.cm4_idle_us`      | int           | idle time, for CPU utilization                               |
-| `<radio>.system.eth`              | string        | `down`, `10H`, `10F`, `100H`, `100F`, detects bad hardware   |
-| `<radio>.system.reset_reason`     | string array  | any of `power_on`, `pin`, `software`, `watchdog`, `brownout` |
+| Field                                | Type          | Values                                                             |
+| :----------------------------------- | :------------ | :----------------------------------------------------------------- |
+| `links.<link>.state`                 | string        | `down`, `associating`, `up`                                        |
+| `links.<link>.state_s`               | int           | seconds passed since current state                                 |
+| `links.halow.sub_band`               | string        | `low`, `mid`, `high`                                               |
+| `links.wifi_<band>.channel`          | int           | channel number, band dependent                                     |
+| `links.<link>.bw_mhz`                | int           |                                                                    |
+| `links.<link>.rtt_ms`                | float or null | for heartbeats, null if none yet                                   |
+| `links.<link>.heartbeats_sent`       | int           |                                                                    |
+| `links.<link>.heartbeats_acked`      | int           |                                                                    |
+| `local.role`                         | string        | `base`, `rover`, changes only on reboot                            |
+| `local.ip`                           | string        | IPv4                                                               |
+| `local.uptime_ms`                    | int           |                                                                    |
+| `local.fw`                           | string        | fw version                                                         |
+| `local.links.<link>.rssi_dbm`        | int or null   | the peer's signal                                                  |
+| `local.links.<link>.noise_dbm`       | int or null   | the channel's noise floor                                          |
+| `local.links.<link>.snr_db`          | int or null   | rssi_dbm minus noise_dbm                                           |
+| `local.links.<link>.mcs`             | int or null   | busiest MCS since the last poll, HaLow only                        |
+| `local.links.<link>.tx_bytes`        | int           | Ethernet frame bytes handed to the radio, tunnel frames included  |
+| `local.links.<link>.rx_bytes`        | int           | Ethernet frame bytes taken from the radio, tunnel frames included |
+| `local.links.<link>.tx_packets`      | int or null   | packets sent, a retried one counts once, HaLow counts unicast data |
+| `local.links.<link>.tx_failed`       | int or null   | packets not acked after all retries                                |
+| `local.links.<link>.tx_pkt_loss_pct` | float or null | tx_failed over tx_packets as a percent, to 0.01, null if none sent |
+| `local.system.mcu_temp_c`            | int or null   | MCU die temperature in °C, null if the ADC failed to start         |
+| `local.system.heap_free`             | int           | bytes free in the FreeRTOS heap, which malloc and new share        |
+| `local.system.heap_min`              | int           | bytes, lowest since boot to show max usage                         |
+| `local.system.cm7_load_pct`          | int or null   | percent of the last second the CM7 was busy, null until then       |
+| `local.system.cm4_load_pct`          | int           | percent of the last second the CM4 was busy                        |
+| `local.system.eth`                   | string        | `down`, `10H`, `10F`, `100H`, `100F`, detects bad hardware         |
+| `local.system.reset_reason`          | string        | `power_on`, `brownout`, `watchdog`, `software`, `pin`, `unknown`   |
+| `local.system.tx_ring_size.<pri>`    | int           | queued slots in CM4 -> CM7 ring per priority (`low`, `medium`, `high`) |
+| `local.system.rx_ring_size.<pri>`    | int           | queued slots in CM7 -> CM4 ring per priority (`low`, `medium`, `high`) |
+| `local.system.tx_ring_dropped.<pri>` | int           | CM4 -> CM7 ring drops per priority (`low`, `medium`, `high`)           |
+| `local.system.rx_ring_dropped.<pri>` | int           | CM7 -> CM4 ring drops per priority (`low`, `medium`, `high`)           |
 
 ## Config
 
-| Field                 | Type        | Values                                   |
-| :-------------------- | :---------- | :--------------------------------------- |
-| `role`                | string      | `base`, `rover`                          |
-| `net.ip`              | string      | IPv4                                     |
-| `net.mask`            | string      | IPv4 contiguous                          |
-| `link.passphrase_set` | bool        | read only                                |
-| `halow.center_khz`    | int         | multiple of 500                          |
-| `halow.bw_mhz`        | int         | 1, 2, 4, or 8                            |
-| `halow.tx_power_dbm`  | int         |                                          |
-| `halow.mcs`           | int or null | 0 to 7, null for auto                    |
-| `wifi.band`           | string      | `2.4`, `5`                               |
-| `wifi.channel`        | int         | 1 to 11 at 2.4 GHz, US channels at 5 GHz |
-| `wifi.bw_mhz`         | int         | 20, 40, 80. 80 at 5 GHz only             |
-| `wifi.tx_power_dbm`   | int         |                                          |
+| Field                       | Type        | Values                  |
+| :-------------------------- | :---------- | :---------------------- |
+| `role`                      | string      | `base`, `rover`         |
+| `net.ip`                    | string      | IPv4                    |
+| `net.mask`                  | string      | IPv4, /8 to /30         |
+| `halow.sub_band`            | string      | `low`, `mid`, `high`    |
+| `halow.bw_mhz`              | int         | 1, 2, 4, 8              |
+| `halow.tx_power_dbm`        | int         | 0 to 30                 |
+| `wifi_2_4.channel`          | int         | 1 to 11                 |
+| `wifi_2_4.bw_mhz`           | int         | 20, 40                  |
+| `wifi_2_4.tx_power_dbm`     | int         | 0 to 30                 |
+| `wifi_5.channel`            | int         | US channels             |
+| `wifi_5.bw_mhz`             | int         | 20, 40, 80              |
+| `wifi_5.tx_power_dbm`       | int         | 0 to 24 or 0 to 30      |
+| `wifi_band`                 | string      | `5`, `2.4`              |
+| `tunnel_link`               | string      | `wifi`, `halow`         |
+| `port_rules`                | array       | up to 16 rules          |
+| `port_rules.<n>.priority`   | string      | `low`, `medium`, `high` |
+| `port_rules.<n>.port_begin` | int         | 1 to 65535              |
+| `port_rules.<n>.port_end`   | int         | `port_begin` to 65535   |
+
+- `wifi_band` picks the band Wi-Fi runs on, `5` by default, since the chip runs one band at a time
+- `tunnel_link` is the one link the Ethernet tunnel sends over, `wifi` by default
+  - it never fails over, so while that link is down the tunnel carries nothing
+  - forcing `halow` measures HaLow while Wi-Fi is also up
+- each port rule gives every port from `port_begin` to `port_end` its priority
+  - a port in several ranges takes the highest of their priorities
+  - the rules match the destination port of UDP over IPv4, and a datagram whose port is in no range is `low`
+  - all other traffic is `high`
+  - a patch with `port_rules` replaces the whole list, and every rule needs all three fields
+  - each radio orders the traffic entering its port and the traffic leaving through it by its own rules
 
 ## ConfigPatch
 
-Any subset* of config, as well as:
-
-`link.passphrase`, 8 to 63 chars
+Any subset* of config
 
 *see error handling below
 
-| Fields                                                 | Applied to      | Takes effect   |
-| :----------------------------------------------------- | :-------------- | :------------- |
-| `role`, `net`                                          | this radio only | on next reboot |
-| `link`                                                 | both radios     | on next reboot |
-| `halow.center_khz`, `halow.bw_mhz`                     | both radios     | immediately    |
-| `wifi.band`, `wifi.channel`, `wifi.bw_mhz`             | both radios     | immediately    |
-| `halow.tx_power_dbm`, `halow.mcs`, `wifi.tx_power_dbm` | this radio only | immediately    |
+| Fields                                      | Applied to      | Takes effect   |
+| :------------------------------------------ | :-------------- | :------------- |
+| `role`, `net`                               | this radio only | on next reboot |
+| `halow.sub_band`, `halow.bw_mhz`            | both radios     | immediately    |
+| `wifi_<band>.channel`, `wifi_<band>.bw_mhz` | both radios     | immediately    |
+| `wifi_band`, `tunnel_link`                  | both radios     | immediately    |
+| `halow.tx_power_dbm`                        | this radio only | immediately    |
+| `wifi_<band>.tx_power_dbm`                  | this radio only | immediately    |
+| `port_rules`                                | this radio only | immediately    |
 
 - both radios must share a frequency and width for a link to come up, so those fields are synced
-- transmit power and MCS is scoped only to the local radio
-- to change the peer's own fields, send the request to `peer.ip` from Status
+- `tunnel_link` is synced so both directions of the tunnel use the same link
+- the sync goes to the peer over UDP port 5002 on every link that is up, and only radio links accept it
+- `base` should run access points, `rover` the stations
+- both links use a passphrase built into the firmware, HaLow with SAE and Wi-Fi with WPA2
 
 ### Error Handling
 
 - a field sent with its current value is not a change, and none of these rules apply to it
 - reject `net` values that are invalid with `400 out_of_range`
 - if it's a both radio change, and the peer is unreachable, reject with `502 peer_unreachable`
-- shared `halow` fields change only while `wifi` is up and vice versa, otherwise `409 other_link_down`
+  - the peer may still have taken the change, and within 10 s the rover follows whatever the base holds
+- a link's shared fields change only while another link is up, otherwise `409 other_link_down`
   - a failed retune on the only working link would leave the radios unable to reach each other
-- do not allow changes to shared `halow` and `wifi` fields at the same time, reject with `400 both_links_changed`
+- do not allow changes to the shared fields of more than one link at a time, reject with `400 multiple_links_changed`
 
 ## Ok
 
@@ -113,16 +138,20 @@ sample:
 ```json
 {
   "error": "out_of_range",
-  "field": "halow.center_khz",
-  "reason": "channel 905000 to 913000 crosses a sub-band boundary"
+  "field": "halow.bw_mhz",
+  "reason": "expected 1, 2, 4 or 8"
 }
 ```
 
 Error table
 
-| Status | `error`                                                                       |
-| :----- | :---------------------------------------------------------------------------- |
-| 400    | `bad_json`, `unknown_field`, `bad_type`, `out_of_range`, `both_links_changed` |
-| 409    | `other_link_down`                                                             |
-| 500    | `internal`                                                                    |
-| 502    | `peer_unreachable`                                                            |
+| Status | `error`                                                                                            |
+| :----- | :------------------------------------------------------------------------------------------------- |
+| 400    | `bad_json`, `unknown_field`, `missing_field`, `bad_type`, `out_of_range`, `multiple_links_changed` |
+| 404    | `not_found`                                                                                        |
+| 409    | `other_link_down`                                                                                  |
+| 413    | `too_large`                                                                                        |
+| 415    | `unsupported_media_type`                                                                           |
+| 500    | `internal`                                                                                         |
+| 502    | `peer_unreachable`                                                                                 |
+| 503    | `busy`                                                                                             |

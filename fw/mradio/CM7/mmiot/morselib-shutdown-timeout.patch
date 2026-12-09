@@ -1,0 +1,43 @@
+What it does
+- mmwlan_shutdown() waits at most MMWLAN_SHUTDOWN_TIMEOUT_MS, 10 s unless defined at build time,
+  and returns MMWLAN_TIMED_OUT after that.
+- On a timeout the shutdown semaphore is leaked instead of deleted.
+
+Why
+- A scan abort the chip never confirms keeps the scan interface up, and shutdown waited forever
+  for it to go away.
+- The event loop may still give the semaphore after the timeout. Deleting it would turn that late
+  give into a use after free, so a few bytes are leaked instead.
+- With morselib-scan-timeouts.patch the abort is finished after 2 s, so this is a backstop for
+  any other way the chip stalls a shutdown.
+
+diff --git a/framework/morselib/src/umac/umac.c b/framework/morselib/src/umac/umac.c
+index 1a7aea8a..02b69adb 100644
+--- a/framework/morselib/src/umac/umac.c
++++ b/framework/morselib/src/umac/umac.c
+@@ -490,6 +490,10 @@ static void umac_shutdown_evt_handler(struct umac_data *umacd, const struct umac
+     umac_supp_deinit(umacd);
+ }
+ 
++#ifndef MMWLAN_SHUTDOWN_TIMEOUT_MS
++#define MMWLAN_SHUTDOWN_TIMEOUT_MS 10000
++#endif
++
+ enum mmwlan_status mmwlan_shutdown(void)
+ {
+     struct umac_data *umacd = umac_data_get_umacd();
+@@ -520,7 +524,13 @@ enum mmwlan_status mmwlan_shutdown(void)
+     {
+         return MMWLAN_ERROR;
+     }
+-    mmosal_semb_wait(semb, UINT32_MAX);
++    /* mradio: a scan abort the chip never confirms keeps the scan interface up, which hung here forever */
++    if (!mmosal_semb_wait(semb, MMWLAN_SHUTDOWN_TIMEOUT_MS))
++    {
++        MMLOG_ERR("Shutdown timed out\n");
++        /* mradio: the event loop may still give semb, so it is leaked rather than deleted */
++        return MMWLAN_TIMED_OUT;
++    }
+     mmosal_semb_delete(semb);
+ 
+     umac_stop_core_if_no_interface(umacd);

@@ -1,0 +1,3 @@
+# both cores build these, the CM4 database is the smaller one to index
+CompileFlags:
+  CompilationDatabase: ../build/cm4

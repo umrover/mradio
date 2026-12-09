@@ -1,0 +1,5 @@
+runs/*
+# compressed run logs are small enough to keep; plain logs and the regenerable report folders are not
+!runs/*.jsonl.xz
+__pycache__/
+tiles/

@@ -1,21 +1,21 @@
 /* USER CODE BEGIN Header */
 /**
-  ******************************************************************************
-  * @file           : main.h
-  * @brief          : Header for main.c file.
-  *                   This file contains the common defines of the application.
-  ******************************************************************************
-  * @attention
-  *
-  * Copyright (c) 2026 STMicroelectronics.
-  * All rights reserved.
-  *
-  * This software is licensed under terms that can be found in the LICENSE file
-  * in the root directory of this software component.
-  * If no LICENSE file comes with this software, it is provided AS-IS.
-  *
-  ******************************************************************************
-  */
+ ******************************************************************************
+ * @file           : main.h
+ * @brief          : Header for main.c file.
+ *                   This file contains the common defines of the application.
+ ******************************************************************************
+ * @attention
+ *
+ * Copyright (c) 2026 STMicroelectronics.
+ * All rights reserved.
+ *
+ * This software is licensed under terms that can be found in the LICENSE file
+ * in the root directory of this software component.
+ * If no LICENSE file comes with this software, it is provided AS-IS.
+ *
+ ******************************************************************************
+ */
 /* USER CODE END Header */
 
 /* Define to prevent recursive inclusion -------------------------------------*/
@@ -28,6 +28,21 @@ extern "C" {
 
 /* Includes ------------------------------------------------------------------*/
 #include "stm32h7xx_hal.h"
+
+#include "stm32h7xx_ll_adc.h"
+#include "stm32h7xx_ll_rtc.h"
+#include "stm32h7xx_ll_rcc.h"
+#include "stm32h7xx_ll_spi.h"
+#include "stm32h7xx_ll_usart.h"
+#include "stm32h7xx_ll_system.h"
+#include "stm32h7xx_ll_gpio.h"
+#include "stm32h7xx_ll_exti.h"
+#include "stm32h7xx_ll_bus.h"
+#include "stm32h7xx_ll_cortex.h"
+#include "stm32h7xx_ll_utils.h"
+#include "stm32h7xx_ll_pwr.h"
+#include "stm32h7xx_ll_dma.h"
+#include "stm32h7xx_ll_hsem.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -51,45 +66,28 @@ extern "C" {
 
 /* Exported functions prototypes ---------------------------------------------*/
 void Error_Handler(void);
-void MX_USART1_UART_Init(void);
 
 /* USER CODE BEGIN EFP */
-
+void ethInit(void);
+void checkRxBuf(void);
+void handleEthRx(const uint8_t* frame, uint16_t len);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define WM_RESET_Pin GPIO_PIN_2
-#define WM_RESET_GPIO_Port GPIOE
-#define WM_WAKE_Pin GPIO_PIN_3
-#define WM_WAKE_GPIO_Port GPIOE
-#define WM_BUSY_Pin GPIO_PIN_4
-#define WM_BUSY_GPIO_Port GPIOE
-#define M4_DBG1_Pin GPIO_PIN_7
+#define M4_DBG1_Pin LL_GPIO_PIN_7
 #define M4_DBG1_GPIO_Port GPIOF
-#define M4_DBG2_Pin GPIO_PIN_8
+#define M4_DBG2_Pin LL_GPIO_PIN_8
 #define M4_DBG2_GPIO_Port GPIOF
-#define STLINK_TX_Pin GPIO_PIN_14
-#define STLINK_TX_GPIO_Port GPIOB
-#define STLINK_RX_Pin GPIO_PIN_15
-#define STLINK_RX_GPIO_Port GPIOB
-#define SoS_LED1_Pin GPIO_PIN_15
-#define SoS_LED1_GPIO_Port GPIOD
-#define SoS_LED2_Pin GPIO_PIN_6
-#define SoS_LED2_GPIO_Port GPIOG
-#define SoS_LED3_Pin GPIO_PIN_7
-#define SoS_LED3_GPIO_Port GPIOG
-#define SoS_LED4_Pin GPIO_PIN_8
-#define SoS_LED4_GPIO_Port GPIOG
-#define WL_REG_ON_Pin GPIO_PIN_6
-#define WL_REG_ON_GPIO_Port GPIOD
-#define WL_DEV_WAKE_Pin GPIO_PIN_7
-#define WL_DEV_WAKE_GPIO_Port GPIOD
-#define WL_HOST_WAKE_Pin GPIO_PIN_9
-#define WL_HOST_WAKE_GPIO_Port GPIOG
-#define SPI1_CS_Pin GPIO_PIN_14
-#define SPI1_CS_GPIO_Port GPIOG
-#define SPI_INT_Pin GPIO_PIN_6
-#define SPI_INT_GPIO_Port GPIOB
+#define ETH_RESET_Pin LL_GPIO_PIN_4
+#define ETH_RESET_GPIO_Port GPIOA
+#define LED_WIFI_5_Pin LL_GPIO_PIN_15
+#define LED_WIFI_5_GPIO_Port GPIOD
+#define LED_WIFI_2_4_Pin LL_GPIO_PIN_6
+#define LED_WIFI_2_4_GPIO_Port GPIOG
+#define LED_HALOW_Pin LL_GPIO_PIN_7
+#define LED_HALOW_GPIO_Port GPIOG
+#define LED_SYSTEM_Pin LL_GPIO_PIN_8
+#define LED_SYSTEM_GPIO_Port GPIOG
 
 /* USER CODE BEGIN Private defines */
 

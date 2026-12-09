@@ -12,9 +12,17 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
 # Define the build type
 if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE "Debug")
+    set(CMAKE_BUILD_TYPE "RelWithDebInfo")
+endif()
+string(TOUPPER "${CMAKE_BUILD_TYPE}" BUILD_TYPE_UPPER)
+if(BUILD_TYPE_UPPER STREQUAL "DEBUG")
+    message(FATAL_ERROR "Debug builds break stuff, use RelWithDebInfo or Release")
 endif()
 
 message("Build type: " ${CMAKE_BUILD_TYPE})
@@ -48,18 +56,29 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined symbols
 )
 
-# Enable CMake support for ASM and C languages
-enable_language(C ASM)
+# Enable CMake support for ASM, C, and C++
+enable_language(C CXX ASM)
+
+file(GLOB USER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/*.cpp")
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined include paths
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Inc
 )
 
 # Add sources to executable
+# CubeMX lists the HAL ETH driver only for the core that owns ETH in the .ioc
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user sources here
+    ${USER_SOURCES}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/EthBridge.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/RingBuffer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/PacketHandler.cpp
 )
+
+foreach(script ${CMAKE_CURRENT_SOURCE_DIR}/flash_limit.ld ${CMAKE_CURRENT_SOURCE_DIR}/eth.ld ${CMAKE_CURRENT_SOURCE_DIR}/../Common/sram4.ld ${CMAKE_CURRENT_SOURCE_DIR}/../Common/eth_bridge.ld)
+    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "-T${script}")
+    set_property(TARGET ${CMAKE_PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "${script}")
+endforeach()
 
 # Link directories setup
 target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE

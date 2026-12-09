@@ -12,9 +12,17 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
 # Define the build type
 if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE "Debug")
+    set(CMAKE_BUILD_TYPE "RelWithDebInfo")
+endif()
+string(TOUPPER "${CMAKE_BUILD_TYPE}" BUILD_TYPE_UPPER)
+if(BUILD_TYPE_UPPER STREQUAL "DEBUG")
+    message(FATAL_ERROR "Debug builds break stuff, use RelWithDebInfo or Release")
 endif()
 
 message("Build type: " ${CMAKE_BUILD_TYPE})
@@ -26,7 +34,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 set(STM32_MCU_FLAGS  "-mcpu=cortex-m7 -mfpu=fpv5-d16 -mfloat-abi=hard " )
 
 #Linker options
-set(STM32_LINKER_SCRIPT stm32h745xx_flash_CM7.ld)
+set(STM32_LINKER_SCRIPT mradio_CM7.ld)
 set(STM32_LINKER_OPTION  )
 
 # Set the project name
@@ -43,23 +51,32 @@ include("mx-generated.cmake")
 # In order to use CMake for cross-compiling
 set(CMAKE_CXX_COMPILER_FORCED "true")
 
-# Add project symbols (macros)
-target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined symbols
-)
-
 # Enable CMake support for ASM and C languages
-enable_language(C ASM)
+enable_language(C CXX ASM)
+
+file(GLOB USER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/*.cpp")
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined include paths
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Inc
 )
 
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user sources here
+    ${USER_SOURCES}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/EthBridge.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/RingBuffer.cpp
 )
+
+include("mmiot.cmake")
+include("web.cmake")
+include("wifi.cmake")
+
+# mradio_CM7.ld INCLUDEs these by name
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "-L${CMAKE_CURRENT_SOURCE_DIR}" "-L${CMAKE_CURRENT_SOURCE_DIR}/../Common")
+foreach(script mradio_CM7.ld wifi.ld ../Common/sram4.ld ../Common/eth_bridge.ld stm32h745xx_flash_CM7.ld)
+    set_property(TARGET ${CMAKE_PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${script}")
+endforeach()
 
 # Link directories setup
 target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
