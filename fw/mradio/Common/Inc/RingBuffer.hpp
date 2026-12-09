@@ -8,7 +8,7 @@
 
 #include "PacketInfo.hpp"
 
-#define TX_RB_CAPACITY 8 // capacity of each tx ring buffer
+#define TX_RB_CAPACITY 16 // capacity of each tx ring buffer
 #define RX_RB_CAPACITY 16 // capacity of each rx ring buffer
 
 namespace mrover {
@@ -54,6 +54,9 @@ namespace mrover {
 
         // returns true if the buffer is empty, false otherwise
         bool isEmpty() const;
+
+        // returns the number of queued slots in the ring buffer
+        std::size_t size(std::size_t capacity) const;
     };
 
     // shared memory ring buffer implementation
@@ -64,6 +67,7 @@ namespace mrover {
 
     public:
         bool isFull() const { return RingBufferBase::isFull(Capacity); }
+        std::size_t size() const { return RingBufferBase::size(Capacity); }
 
         // pushes a contiguous packet into the end of the buffer, returns false on failure
         bool push(const uint8_t* packet, uint16_t len, SlotType slot_type = SlotType::SINGLE_FRAME) {

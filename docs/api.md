@@ -50,8 +50,10 @@ Base URL `http://<radio-ip>/api`
 | `local.system.cm4_load_pct`          | int           | percent of the last second the CM4 was busy                        |
 | `local.system.eth`                   | string        | `down`, `10H`, `10F`, `100H`, `100F`, detects bad hardware         |
 | `local.system.reset_reason`          | string        | `power_on`, `brownout`, `watchdog`, `software`, `pin`, `unknown`   |
-| `local.system.tx_ring_dropped.<pri>` | int           | CM4 -> CM7 ring drops per priority (`low`, `medium`, `high`)       |
-| `local.system.rx_ring_dropped.<pri>` | int           | CM7 -> CM4 ring drops per priority (`low`, `medium`, `high`)       |
+| `local.system.tx_ring_size.<pri>`    | int           | queued slots in CM4 -> CM7 ring per priority (`low`, `medium`, `high`) |
+| `local.system.rx_ring_size.<pri>`    | int           | queued slots in CM7 -> CM4 ring per priority (`low`, `medium`, `high`) |
+| `local.system.tx_ring_dropped.<pri>` | int           | CM4 -> CM7 ring drops per priority (`low`, `medium`, `high`)           |
+| `local.system.rx_ring_dropped.<pri>` | int           | CM7 -> CM4 ring drops per priority (`low`, `medium`, `high`)           |
 
 ## Config
 

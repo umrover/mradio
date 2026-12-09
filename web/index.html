@@ -441,8 +441,8 @@
         (field) => `local.system.${field}`,
       );
       addStatusTable(
-        "Ring drops",
-        ["tx_ring_dropped", "rx_ring_dropped"],
+        "Ring buffers",
+        ["tx_ring_size", "rx_ring_size", "tx_ring_dropped", "rx_ring_dropped"],
         ["low", "medium", "high"],
         (field, priority) => `local.system.${field}.${priority}`,
       );
@@ -510,10 +510,11 @@
       function readRules() {
         const rules = [];
         for (const row of rulesBody.rows) {
-          const [priority, portBegin, portEnd] =
+          const [priority, link, portBegin, portEnd] =
             row.querySelectorAll("select, input");
           rules.push({
             priority: priority.value,
+            link: link.value,
             port_begin: Number(portBegin.value),
             port_end: Number(portEnd.value),
           });

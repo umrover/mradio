@@ -20,6 +20,7 @@
 #include "control.hpp"
 #include "eth.hpp"
 #include "EthBridge.hpp"
+#include "RingBuffer.hpp"
 #include "link_status.hpp"
 #include "lwip/apps/fs.h"
 #include "lwip/apps/httpd.h"
@@ -235,18 +236,25 @@ void write_status(JsonDocument &json) {
     system["eth"] = eth::link_state();
     system["reset_reason"] = reset_reason;
 
-    const auto write_ring_drops = [&](const char *key, const auto &counters, bool from_cm4) {
-        const JsonObject drops = system[key].to<JsonObject>();
+    const auto write_ring_metrics = [&](const char *key, auto &&read_metric) {
+        const JsonObject metrics = system[key].to<JsonObject>();
         for (const auto &[name, priority] :
              {std::pair{"low", PacketPriority::LOW}, std::pair{"medium", PacketPriority::MEDIUM},
               std::pair{"high", PacketPriority::HIGH}}) {
-            const auto &counter = counters[static_cast<std::size_t>(priority)];
-            drops[name] = from_cm4 ? read_from_cm4(counter)
-                                   : counter.load(std::memory_order_relaxed);
+            metrics[name] = read_metric(priority);
         }
     };
-    write_ring_drops("tx_ring_dropped", shared.tx_ring_dropped, true);
-    write_ring_drops("rx_ring_dropped", shared.rx_ring_dropped, false);
+    write_ring_metrics("tx_ring_size",
+                       [](PacketPriority priority) { return tx_ring(priority).size(); });
+    write_ring_metrics("rx_ring_size",
+                       [](PacketPriority priority) { return rx_ring(priority).size(); });
+    write_ring_metrics("tx_ring_dropped", [](PacketPriority priority) {
+        return read_from_cm4(shared.tx_ring_dropped[static_cast<std::size_t>(priority)]);
+    });
+    write_ring_metrics("rx_ring_dropped", [](PacketPriority priority) {
+        return shared.rx_ring_dropped[static_cast<std::size_t>(priority)].load(
+            std::memory_order_relaxed);
+    });
 }
 
 // every system reset also drives NRST and sets PINRST, and a power on also sets BORRST
