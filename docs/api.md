@@ -24,7 +24,7 @@ Base URL `http://<radio-ip>/api`
 | :----------------------------------- | :------------ | :----------------------------------------------------------------- |
 | `links.<link>.state`                 | string        | `down`, `associating`, `up`                                        |
 | `links.<link>.state_s`               | int           | seconds passed since current state                                 |
-| `links.halow.sub_band`               | string        | `low`, `mid`, `high`                                               |
+| `links.halow.sub_band`               | int           | 0, 1, 2 for the 906, 915, 924 MHz sub-bands                        |
 | `links.wifi_<band>.channel`          | int           | channel number, band dependent                                     |
 | `links.<link>.bw_mhz`                | int           |                                                                    |
 | `links.<link>.rtt_ms`                | float or null | for heartbeats, null if none yet                                   |
@@ -62,7 +62,7 @@ Base URL `http://<radio-ip>/api`
 | `role`                      | string      | `base`, `rover`         |
 | `net.ip`                    | string      | IPv4                    |
 | `net.mask`                  | string      | IPv4, /8 to /30         |
-| `halow.sub_band`            | string      | `low`, `mid`, `high`    |
+| `halow.sub_band`            | int         | 0, 1, 2                 |
 | `halow.bw_mhz`              | int         | 1, 2, 4, 8              |
 | `halow.tx_power_dbm`        | int         | 0 to 30                 |
 | `wifi_2_4.channel`          | int         | 1 to 11                 |
@@ -74,7 +74,7 @@ Base URL `http://<radio-ip>/api`
 | `wifi_band`                 | string      | `5`, `2.4`              |
 | `tunnel_link`               | string      | `wifi`, `halow`         |
 | `port_rules`                | array       | up to 16 rules          |
-| `port_rules.<n>.priority`   | string      | `low`, `medium`, `high` |
+| `port_rules.<n>.priority`   | int         | 0 low, 1 medium, 2 high |
 | `port_rules.<n>.port_begin` | int         | 1 to 65535              |
 | `port_rules.<n>.port_end`   | int         | `port_begin` to 65535   |
 

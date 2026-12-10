@@ -147,19 +147,23 @@ ApiResult<T> read_member(JsonObjectConst object, std::string_view parent_path,
     return read(value, field_path(parent_path, name));
 }
 
-// TODO: Why not just store and read the SubBand as and int?
-// will allow us to nuke this fxn and all of the conversions
-ApiResult<SubBand> read_sub_band(JsonVariantConst value, std::string_view path) {
-    TRY_READ(text, read_string(value, path));
-    for (const SubBand sub_band : {SubBand::low, SubBand::mid, SubBand::high}) {
-        if (*text == sub_band_name(sub_band)) {
-            return sub_band;
-        }
+// the enums index channel tables and ring arrays, so the range check guards an array access
+template <typename Enum>
+ApiResult<Enum> read_enum_index(JsonVariantConst value, std::string_view path, Enum last) {
+    TRY_READ(index, read_int(value, path));
+    const auto max_index = static_cast<std::int32_t>(last);
+    if (*index < 0 || *index > max_index) {
+        return make_error(400, "out_of_range", path, "expected 0 to " + std::to_string(max_index));
     }
-    return make_error(400, "out_of_range", path, "expected \"low\", \"mid\" or \"high\"");
+    return static_cast<Enum>(*index);
 }
 
-ApiResult<TunnelLink> read_tunnel_link(JsonVariantConst parent, std::string_view parent_path, std::string_view name) {
+ApiResult<SubBand> read_sub_band(JsonVariantConst value, std::string_view path) {
+    return read_enum_index(value, path, SubBand::high);
+}
+
+ApiResult<TunnelLink> read_tunnel_link(JsonVariantConst parent, std::string_view parent_path,
+                                       std::string_view name) {
     const std::string path = field_path(parent_path, name);
     TRY_READ(text, read_string(parent[name], path));
     for (const TunnelLink link : {TunnelLink::halow, TunnelLink::wifi}) {
@@ -178,32 +182,6 @@ ApiResult<WifiBand> read_wifi_band(JsonVariantConst value, std::string_view path
         }
     }
     return make_error(400, "out_of_range", path, "expected \"2.4\" or \"5\"");
-}
-
-std::string_view
-priority_name(PacketPriority priority) { // TDOO: this seems redundant with the previous sub_band_name
-                                   // stuff - just store ints on disk and convert to enums
-    switch (priority) {
-    case PacketPriority::LOW:
-        return "low";
-    case PacketPriority::MEDIUM:
-        return "medium";
-    case PacketPriority::HIGH:
-        return "high";
-    }
-    std::unreachable();
-}
-
-ApiResult<PacketPriority> read_priority(JsonVariantConst parent, std::string_view parent_path,
-                                  std::string_view name) {
-    const std::string path = field_path(parent_path, name);
-    TRY_READ(text, read_string(parent[name], path));
-    for (const PacketPriority priority : {PacketPriority::LOW, PacketPriority::MEDIUM, PacketPriority::HIGH}) {
-        if (text == priority_name(priority)) {
-            return priority;
-        }
-    }
-    return make_error(400, "out_of_range", path, "expected \"low\", \"medium\" or \"high\"");
 }
 
 ApiResult<std::uint16_t> read_port(JsonVariantConst parent, std::string_view parent_path,
@@ -233,7 +211,8 @@ ApiResult<PortRule> read_port_rule(JsonVariantConst value, std::string_view path
         return make_error(400, "missing_field", field_path(path, "port_end"), "");
     }
 
-    TRY_READ(priority, read_priority(value, path, "priority"));
+    TRY_READ(priority, read_enum_index(value["priority"], field_path(path, "priority"),
+                                       PacketPriority::HIGH));
     TRY_READ(tunnel_link, read_tunnel_link(value, path, "link"));
     TRY_READ(port_begin, read_port(value, path, "port_begin"));
     TRY_READ(port_end, read_port(value, path, "port_end"));
@@ -452,11 +431,6 @@ void make_current(Config candidate) {
 }
 
 void find_shared_changes(Change &change, const Config &previous) {
-    // TODO: Why do we care to check if things changed?
-    // ALSO pls pls pls change the name "tuning"
-    // A: we care if its a shared change because a shared change needs the other radio's cooperation
-    // we disallow shared changes under certain conditions, for example only one link is up -kevin
-
     const Config &candidate = change.config;
     change.wifi_band_changed = candidate.wifi_band != previous.wifi_band;
     if (retuned(candidate.halow, previous.halow)) {
@@ -476,7 +450,7 @@ void find_shared_changes(Change &change, const Config &previous) {
 void write_tuning(ArduinoJson::JsonDocument &document, const Config &config, Link link) {
     switch (link) {
     case Link::halow:
-        document["halow"]["sub_band"] = sub_band_name(config.halow.sub_band);
+        document["halow"]["sub_band"] = static_cast<int>(config.halow.sub_band);
         document["halow"]["bw_mhz"] = config.halow.bw_mhz;
         break;
     case Link::wifi_2_4:
@@ -639,18 +613,6 @@ std::string format_ipv4(std::uint32_t address) {
 
 std::string_view role_name(Role role) { return role == Role::base ? "base" : "rover"; }
 
-std::string_view sub_band_name(SubBand sub_band) {
-    switch (sub_band) {
-    case SubBand::low:
-        return "low";
-    case SubBand::mid:
-        return "mid";
-    case SubBand::high:
-        return "high";
-    }
-    std::unreachable();
-}
-
 std::string_view tunnel_link_name(TunnelLink link) {
     return link == TunnelLink::halow ? "halow" : "wifi";
 }
@@ -661,7 +623,7 @@ void write_json(ArduinoJson::JsonVariant out, const Config &config) {
     out["role"] = role_name(config.role);
     out["net"]["ip"] = format_ipv4(config.net.ip);
     out["net"]["mask"] = format_ipv4(config.net.mask);
-    out["halow"]["sub_band"] = sub_band_name(config.halow.sub_band);
+    out["halow"]["sub_band"] = static_cast<int>(config.halow.sub_band);
     out["halow"]["bw_mhz"] = config.halow.bw_mhz;
     out["halow"]["tx_power_dbm"] = config.halow.tx_power_dbm;
     for (const auto &[section, wifi] :
@@ -674,7 +636,7 @@ void write_json(ArduinoJson::JsonVariant out, const Config &config) {
     const auto rules = out["port_rules"].to<ArduinoJson::JsonArray>();
     for (const PortRule &rule : config.port_rules) {
         const auto entry = rules.add<ArduinoJson::JsonObject>();
-        entry["priority"] = priority_name(rule.priority);
+        entry["priority"] = static_cast<int>(rule.priority);
         entry["link"] = tunnel_link_name(rule.link);
         entry["port_begin"] = rule.port_begin;
         entry["port_end"] = rule.port_end;
