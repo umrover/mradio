@@ -2,7 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include "tunnel_links.hpp"
+#include "TunnelLinks.hpp"
 
 namespace mrover {
 

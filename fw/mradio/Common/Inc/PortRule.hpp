@@ -2,7 +2,7 @@
 #include <atomic>
 #include <array>
 
-#include "tunnel_links.hpp"
+#include "TunnelLinks.hpp"
 #include "PacketInfo.hpp"
 
 namespace mrover {

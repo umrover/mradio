@@ -33,9 +33,6 @@ struct Wifi {
     std::int32_t tx_power_dbm = 0;
 };
 
-// a full list must fit one POST body
-constexpr std::size_t MAX_PORT_RULES = 16;
-
 struct Config {
     Role role = Role::base;
     Net net;
