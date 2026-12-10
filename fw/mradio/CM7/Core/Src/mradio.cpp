@@ -111,29 +111,12 @@ WifiTuning wifi_tuning(const config::Config &config) {
             .tx_power_dbm = static_cast<uint8_t>(settings.tx_power_dbm)};
 }
 
-PacketPriority to_packet_priority(config::Priority priority) {
-    switch (priority) {
-    case config::Priority::high:
-        return PacketPriority::HIGH;
-    case config::Priority::medium:
-        return PacketPriority::MEDIUM;
-    case config::Priority::low:
-        return PacketPriority::LOW;
-    }
-    return PacketPriority::LOW;
-}
-
-void sync_port_rules(const std::vector<config::PortRule> &rules) {
+void sync_port_rules(const std::vector<PortRule> &rules) {
     static_assert(config::MAX_PORT_RULES == MAX_PORT_RULES);
     std::array<PortRule, MAX_PORT_RULES> shared_rules{};
     const std::size_t count = std::min(rules.size(), shared_rules.size());
     for (std::size_t i = 0; i < count; ++i) {
-        shared_rules[i] = {
-            .priority = to_packet_priority(rules[i].priority),
-            .link = rules[i].link,
-            .port_begin = rules[i].port_begin,
-            .port_end = rules[i].port_end,
-        };
+        shared_rules[i] = rules[i];
     }
     set_port_rules(shared_rules.data(), count);
 }

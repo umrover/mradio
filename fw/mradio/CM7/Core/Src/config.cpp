@@ -181,24 +181,24 @@ ApiResult<WifiBand> read_wifi_band(JsonVariantConst value, std::string_view path
 }
 
 std::string_view
-priority_name(Priority priority) { // TDOO: this seems redundant with the previous sub_band_name
+priority_name(PacketPriority priority) { // TDOO: this seems redundant with the previous sub_band_name
                                    // stuff - just store ints on disk and convert to enums
     switch (priority) {
-    case Priority::low:
+    case PacketPriority::LOW:
         return "low";
-    case Priority::medium:
+    case PacketPriority::MEDIUM:
         return "medium";
-    case Priority::high:
+    case PacketPriority::HIGH:
         return "high";
     }
     std::unreachable();
 }
 
-ApiResult<Priority> read_priority(JsonVariantConst parent, std::string_view parent_path,
+ApiResult<PacketPriority> read_priority(JsonVariantConst parent, std::string_view parent_path,
                                   std::string_view name) {
     const std::string path = field_path(parent_path, name);
     TRY_READ(text, read_string(parent[name], path));
-    for (const Priority priority : {Priority::low, Priority::medium, Priority::high}) {
+    for (const PacketPriority priority : {PacketPriority::LOW, PacketPriority::MEDIUM, PacketPriority::HIGH}) {
         if (text == priority_name(priority)) {
             return priority;
         }

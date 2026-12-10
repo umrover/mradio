@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "ArduinoJson.hpp"
+#include "PortRule.hpp"
 #include "links.hpp"
 
 namespace mrover::config {
@@ -30,15 +31,6 @@ struct Wifi {
     std::int32_t channel = 0;
     std::int32_t bw_mhz = 0;
     std::int32_t tx_power_dbm = 0;
-};
-
-enum class Priority : std::uint8_t { low, medium, high };
-
-struct PortRule {
-    Priority priority = Priority::low;
-    TunnelLink link = TunnelLink::halow;
-    std::uint16_t port_begin = 0;
-    std::uint16_t port_end = 0;
 };
 
 // a full list must fit one POST body
