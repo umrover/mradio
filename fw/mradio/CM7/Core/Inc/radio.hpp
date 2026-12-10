@@ -6,6 +6,7 @@
 
 namespace mrover {
 
+// access point or station
 enum class RadioRole : uint8_t { ap, sta };
 
 struct RadioConfig {

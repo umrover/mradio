@@ -15,6 +15,7 @@
 
 namespace mrover {
 
+// Halow config
 struct HalowTuning {
     SubBand sub_band = SubBand::mid;
     halow::Bandwidth bandwidth = halow::Bandwidth::mhz8;
@@ -30,9 +31,11 @@ public:
     HalowRadio &operator=(const HalowRadio &) = delete;
 
     bool init(const RadioConfig &config, const HalowTuning &tuning);
-    bool retune(const HalowTuning &tuning);
+    bool retune(const HalowTuning &tuning); // Call to change config
     bool rejoin(); // for the station to explicitly drop and reconnect
-    HalowTuning tuning() const;
+    HalowTuning tuning() const; // Get current config
+    
+    // Health and stats for this Halow module
     bool is_on() const { return m_on; }
     bool is_peer_up() const { return m_peer_up; }
     RadioSignal signal() const;
@@ -40,10 +43,10 @@ public:
 
 private:
     bool is_ap() const { return m_role == RadioRole::ap; }
-    bool write_tuning(const HalowTuning &tuning); // call with link disabled
+    bool write_tuning(const HalowTuning &tuning); // Write new config to flash, must call with link disabled
     bool start(const HalowTuning &tuning);
-    static void ap_link_status_callback(const mmwlan_ap_sta_status *status, void *arg);
-    static void sta_link_status_callback(const mmipal_link_status *status, void *arg);
+    static void ap_link_status_callback(const mmwlan_ap_sta_status *status, void *arg); // Callback for getting link status for AP
+    static void sta_link_status_callback(const mmipal_link_status *status, void *arg); // Callback for getting link status for station
 
     osMutexId_t m_mutex = nullptr;
     osMutexId_t m_tuning_mutex = nullptr; // acquire AFTER m_mutex

@@ -7,7 +7,6 @@
 
 #include "PacketInfo.hpp"
 #include "PortRule.hpp"
-#include "TunnelLinks.hpp"
 #include "stm32h7xx_hal.h"
 
 namespace mrover {
@@ -42,9 +41,6 @@ namespace mrover {
     };
 
     extern Shared shared;
-
-    // publishes updated port priority rules from CM7 into shared memory
-    void set_port_rules(const PortRule *rules, std::size_t count);
 
     // invalidates CM7 cache data when CM4 writes to shared memory
     void refresh(const void *address, std::size_t bytes);

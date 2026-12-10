@@ -29,7 +29,7 @@
 #include "lwip/pbuf.h"
 #include "lwip/tcpip.h"
 #include "lwip/timeouts.h"
-#include "mcu_temp.hpp"
+#include "mcu_stats.hpp"
 #include "mradio.hpp"
 #include "portable.h"
 #include "stm32h7xx_hal.h"
@@ -72,11 +72,11 @@ std::string_view reset_reason = "unknown";
 
 constexpr uint32_t LOAD_SAMPLE_MS = 1000;
 // sampled on a timer so every client sees the same window, null until the first one ends
-uptime::LoadMark load_mark{};
+mcu_stats::CpuSample last_cpu_sample{};
 std::optional<uint32_t> cm7_load_pct;
 
 void sample_load(void * /*arg*/) {
-    cm7_load_pct = uptime::load_pct_since(load_mark);
+    cm7_load_pct = mcu_stats::get_cpu_util_pct_since(last_cpu_sample);
     sys_timeout(LOAD_SAMPLE_MS, sample_load, nullptr);
 }
 
@@ -127,7 +127,7 @@ std::unique_ptr<char[]> make_response(int status, BodyWriter &&write_body) {
     if (json.overflowed()) {
         status = 500;
         json.clear();
-        write_error(json, config::make_error(500, "internal", "", "out of memory").error());
+        write_error(json, config::make_error(500, "internal", "", "out of memory"));
     }
     const std::size_t body_size = measureJson(json);
 
@@ -158,19 +158,18 @@ template <typename Value> void write_optional(JsonObject json, const char *key, 
     }
 }
 
-void write_link_state(JsonObject link_json, const link_status::Snapshot &link,
-                      std::uint32_t now_ms) {
-    link_json["state"] = link_status::state_name(link);
+void write_link_state(JsonObject link_json, const link_status::Status &link, std::uint32_t now_ms) {
+    link_json["state"] = config::enum_to_name(link.state);
     link_json["state_s"] = (now_ms - link.changed_ms) / 1000;
 }
 
-void write_heartbeats(JsonObject link_json, const link_status::Snapshot &link) {
+void write_heartbeats(JsonObject link_json, const link_status::Status &link) {
     write_optional(link_json, "rtt_ms", link.rtt_ms);
     link_json["heartbeats_sent"] = link.heartbeats_sent;
     link_json["heartbeats_acked"] = link.heartbeats_acked;
 }
 
-void write_local_link(JsonObject link_json, const link_status::Snapshot &link) {
+void write_local_link(JsonObject link_json, const link_status::Status &link) {
     write_optional(link_json, "rssi_dbm", link.rssi_dbm);
     write_optional(link_json, "noise_dbm", link.noise_dbm);
     std::optional<std::int32_t> snr_db;
@@ -195,18 +194,18 @@ void write_local_link(JsonObject link_json, const link_status::Snapshot &link) {
 void write_status(JsonDocument &json) {
     const config::Config running = running_config();
     const std::uint32_t now_ms = HAL_GetTick();
-    const link_status::Snapshot halow_link = link_status::snapshot(Link::halow);
+    const link_status::Status halow_link = link_status::get_snapshot(Link::halow);
 
     const JsonObject halow = json["links"]["halow"].to<JsonObject>();
     write_link_state(halow, halow_link, now_ms);
-    halow["sub_band"] = config::sub_band_name(running.halow.sub_band);
+    halow["sub_band"] = config::enum_to_name(running.halow.sub_band);
     halow["bw_mhz"] = running.halow.bw_mhz;
     write_heartbeats(halow, halow_link);
 
     const auto wifi_links = {std::tuple{"wifi_2_4", Link::wifi_2_4, running.wifi_2_4},
                              std::tuple{"wifi_5", Link::wifi_5, running.wifi_5}};
     for (const auto &[name, link, settings] : wifi_links) {
-        const link_status::Snapshot wifi_link = link_status::snapshot(link);
+        const link_status::Status wifi_link = link_status::get_snapshot(link);
         const JsonObject wifi = json["links"][name].to<JsonObject>();
         write_link_state(wifi, wifi_link, now_ms);
         wifi["channel"] = settings.channel;
@@ -215,19 +214,19 @@ void write_status(JsonDocument &json) {
     }
 
     const JsonObject local = json["local"].to<JsonObject>();
-    local["role"] = config::role_name(config::boot_role());
+    local["role"] = config::enum_to_name(config::boot_role());
     local["ip"] =
         config::format_ipv4(lwip_ntohl(ip4_addr_get_u32(netif_ip4_addr(&eth::interface()))));
     local["uptime_ms"] = uptime::ms();
     local["fw"] = MRADIO_FW_VERSION;
     write_local_link(local["links"]["halow"].to<JsonObject>(), halow_link);
     write_local_link(local["links"]["wifi_2_4"].to<JsonObject>(),
-                     link_status::snapshot(Link::wifi_2_4));
+                     link_status::get_snapshot(Link::wifi_2_4));
     write_local_link(local["links"]["wifi_5"].to<JsonObject>(),
-                     link_status::snapshot(Link::wifi_5));
+                     link_status::get_snapshot(Link::wifi_5));
 
     const JsonObject system = local["system"].to<JsonObject>();
-    write_optional(system, "mcu_temp_c", mcu_temp::read_c());
+    write_optional(system, "mcu_temp_c", mcu_stats::temp_c());
     // the mmosal alloc shim routes malloc and new to this heap too
     system["heap_free"] = xPortGetFreeHeapSize();
     system["heap_min"] = xPortGetMinimumEverFreeHeapSize();
@@ -319,7 +318,7 @@ void start_post(std::vector<PostSlot>::iterator slot) {
         return;
     }
     if (!control::submit_patch(slot->body, slot->tag, on_patch_done)) {
-        respond(slot, error_response(config::make_error(503, "busy", "", "a change is in progress").error()));
+        respond(slot, error_response(config::make_error(503, "busy", "", "a change is in progress")));
     }
 }
 
@@ -398,7 +397,7 @@ int fs_open_custom(struct fs_file *file, const char *name) {
     }
     if (path == "/404.html") {
         return open_response(
-            file, error_response(mrover::config::make_error(404, "not_found", "", "no such path").error()));
+            file, error_response(mrover::config::make_error(404, "not_found", "", "no such path")));
     }
     return 0;
 }
@@ -416,7 +415,7 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
     const std::string_view path{uri};
     const bool reboot = path == "/api/reboot";
     if (!reboot && path != "/api/config") {
-        return reject_post(mrover::config::make_error(404, "not_found", "", "no such path").error(),
+        return reject_post(mrover::config::make_error(404, "not_found", "", "no such path"),
                            response_uri, response_uri_len);
     }
     // a cross-site form can only send text/plain or form types, and a JSON fetch from another
@@ -424,19 +423,19 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
     if (lwip_strnistr(http_request, "content-type: application/json", http_request_len) ==
         nullptr) {
         return reject_post(mrover::config::make_error(415, "unsupported_media_type", "",
-                                                      "expected Content-Type: application/json").error(),
+                                                      "expected Content-Type: application/json"),
                            response_uri, response_uri_len);
     }
     if (content_len < 0 || static_cast<std::size_t>(content_len) > MAX_POST_BODY_BYTES) {
         return reject_post(mrover::config::make_error(413, "too_large", "",
                                                       "body larger than " +
                                                           std::to_string(MAX_POST_BODY_BYTES) +
-                                                          " bytes").error(),
+                                                          " bytes"),
                            response_uri, response_uri_len);
     }
     if (post_slots.size() >= MAX_POSTS_IN_FLIGHT) {
         return reject_post(
-            mrover::config::make_error(503, "busy", "", "too many requests in flight").error(),
+            mrover::config::make_error(503, "busy", "", "too many requests in flight"),
             response_uri, response_uri_len);
     }
     post_slots.push_back(PostSlot{.connection = connection,

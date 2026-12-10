@@ -18,7 +18,7 @@ From `arm-none-eabi-size -A` built with Release
 | AXI SRAM        | `0x24068000` | 96 KB  | The third heap region, then the main stack                      | D-cache                         |
 | SRAM1 and SRAM2 | `0x10000000` | 256 KB | CM4 data, heaps and stacks                                      | CM4 has no cache                |
 | SRAM3           | `0x30040000` | 32 KB  | CM4 Ethernet DMA descriptors and receive buffers, `CM4/eth.ld`  | CM4 has no cache                |
-| SRAM4           | `0x38000000` | 64 KB  | The debug knobs, `Common/sram4.ld`                              | Uncached on CM7 by MPU region 1 |
+| SRAM4           | `0x38000000` | 64 KB  | Unused                                                          | Uncached on CM7 by MPU region 1 |
 | Backup SRAM     | `0x38800000` | 4 KB   | Unused                                                          |                                 |
 
 ## Ethernet across the cores
@@ -63,17 +63,3 @@ From `arm-none-eabi-size -A` built with Release
 - DMA1 and SDMMC1 cannot reach DTCM, so the radio drivers never DMA from a caller's buffer there.
   - The HaLow SPI driver copies every transfer through its own buffer in AXI SRAM.
   - The SDIO driver copies any buffer outside AXI SRAM through its own buffer.
-
-## Debug knobs
-
-- `debug_knobs.cpp` keeps an 8-byte block in the last 8 bytes of SRAM4, at `0x3800FFF8`, which a debugger can write while the firmware runs.
-  - MPU region 1 leaves SRAM4 uncached on CM7, so the CPU sees a write at once.
-  - The block is never zeroed, so a value survives a reset, and a magic word guards against power-on garbage.
-- morselib asks the block before it sends with traveling pilots.
-  - The first word must be `0x4B4E4F42`.
-  - The next three bytes are reserved, and the last byte turns HaLow traveling pilots off when it is 0.
-  - Writing `0xFFFFFFFF` as the second word, or a power cycle, sends with them again when the peer supports them.
-
-```sh
-STM32_Programmer_CLI -c port=SWD sn=<serial> mode=HOTPLUG -w32 0x3800FFF8 0x4B4E4F42 0x00FFFFFF
-```

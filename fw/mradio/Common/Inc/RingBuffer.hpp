@@ -14,7 +14,7 @@
 namespace mrover {
     // struct for each slot in ring buffer
     struct alignas(32) BufferSlot {
-        std::array<uint8_t, MTU> packet{}; // raw packet
+        std::array<uint8_t, MAX_FRAME_BYTES> packet{}; // raw packet
         uint16_t len = 0; // length of the packet
         SlotType slot_type = SlotType::SINGLE_FRAME; // single frame or grouped frames
     };
@@ -77,7 +77,7 @@ namespace mrover {
         // pushes a packet into the end of the buffer by writing directly into the slot, returns false on failure
         template <typename Fill>
         bool push(uint16_t len, SlotType slot_type, Fill&& fill) {
-            if (len > MTU) {
+            if (len > MAX_FRAME_BYTES) {
                 countDrop();
                 return false;
             }

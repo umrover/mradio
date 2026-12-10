@@ -10,7 +10,7 @@
 namespace mrover {
     // struct for a slot in the grouping buffer
     struct GroupSlot {
-        alignas(32) uint8_t payload[MTU] = {};
+        alignas(32) uint8_t payload[MAX_FRAME_BYTES] = {};
         uint32_t initial_time = 0;
         uint16_t len = 0;
     };

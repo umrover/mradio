@@ -223,7 +223,7 @@ bool WifiRadio::init(const RadioConfig &config, const WifiTuning &tuning) {
         if (!start_join()) {
             return false;
         }
-        const std::string_view band = config::wifi_band_name(m_tuning.band);
+        const std::string_view band = config::enum_to_name(m_tuning.band);
         std::printf("wifi: sta %.*s joining on %.*s GHz\n", static_cast<int>(m_local_ip.size()),
                     m_local_ip.data(), static_cast<int>(band.size()), band.data());
     }
@@ -286,7 +286,7 @@ bool WifiRadio::start_ap(const WifiTuning &tuning) {
             return false;
         }
     }
-    const std::string_view band = config::wifi_band_name(tuning.band);
+    const std::string_view band = config::enum_to_name(tuning.band);
     std::printf("wifi: ap %.*s on %.*s GHz channel %u at %u MHz\n",
                 static_cast<int>(m_local_ip.size()), m_local_ip.data(),
                 static_cast<int>(band.size()), band.data(), static_cast<unsigned>(tuning.channel),

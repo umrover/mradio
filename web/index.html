@@ -196,7 +196,14 @@
             </select>
           </p>
           <p>
-            tx_power_dbm <input name="tx_power_dbm" type="number" required />
+            tx_power_dbm
+            <input
+              name="tx_power_dbm"
+              type="number"
+              min="0"
+              max="30"
+              required
+            />
           </p>
           <button>Apply</button><output></output>
         </form>
@@ -206,10 +213,26 @@
         <form data-section="wifi_5">
           <p>
             channel
-            <select
-              name="channel"
-              data-options="36 40 44 48 52 56 60 64 100 104 108 112 116 120 124 128 132 136 140 144 149 153 157 161 165"
-            ></select>
+            <select name="channel">
+              <optgroup
+                label="80 MHz, 24 dBm max"
+                data-max-bw="80"
+                data-max-power="24"
+                data-options="36 40 44 48 52 56 60 64 100 104 108 112 116 120 124 128 132 136 140 144"
+              ></optgroup>
+              <optgroup
+                label="80 MHz, 30 dBm max"
+                data-max-bw="80"
+                data-max-power="30"
+                data-options="149 153 157 161"
+              ></optgroup>
+              <optgroup
+                label="20 MHz, 30 dBm max"
+                data-max-bw="20"
+                data-max-power="30"
+                data-options="165"
+              ></optgroup>
+            </select>
           </p>
           <p>
             bw_mhz
@@ -220,7 +243,8 @@
             </select>
           </p>
           <p>
-            tx_power_dbm <input name="tx_power_dbm" type="number" required />
+            tx_power_dbm
+            <input name="tx_power_dbm" type="number" min="0" required />
           </p>
           <button>Apply</button><output></output>
         </form>
@@ -261,9 +285,24 @@
 
     <script>
       const configForms = document.querySelectorAll("form[data-section]");
-      for (const select of document.querySelectorAll("select[data-options]"))
-        for (const value of select.dataset.options.split(" "))
-          select.add(new Option(value));
+      for (const list of document.querySelectorAll("[data-options]"))
+        for (const value of list.dataset.options.split(" "))
+          list.append(new Option(value));
+      const wifi5 = document.querySelector(
+        'form[data-section="wifi_5"]',
+      ).elements;
+      function limitWifi5() {
+        const { maxBw, maxPower } =
+          wifi5.channel.selectedOptions[0].parentElement.dataset;
+        for (const option of wifi5.bw_mhz.options)
+          option.disabled = Number(option.value) > Number(maxBw);
+        if (Number(wifi5.bw_mhz.value) > Number(maxBw))
+          wifi5.bw_mhz.value = maxBw;
+        wifi5.tx_power_dbm.max = maxPower;
+        if (Number(wifi5.tx_power_dbm.value) > Number(maxPower))
+          wifi5.tx_power_dbm.value = maxPower;
+      }
+      wifi5.channel.addEventListener("change", limitWifi5);
       const statusSection = document.getElementById("status");
       const statusOutputs = statusSection.querySelectorAll("h2 output");
       const linkNames = ["halow", "wifi_2_4", "wifi_5"];
@@ -360,10 +399,10 @@
             ? config[form.dataset.section]
             : config;
           for (const field of form.elements) {
-            if (field.name in values)
-              field.value = values[field.name];
+            if (field.name in values) field.value = values[field.name];
           }
         }
+        limitWifi5();
       }
 
       function readForm(form) {
@@ -479,8 +518,7 @@
           priority.add(new Option(name));
         priority.value = rule.priority;
         const link = document.createElement("select");
-        for (const name of ["halow", "wifi"])
-          link.add(new Option(name));
+        for (const name of ["halow", "wifi"]) link.add(new Option(name));
         link.value = rule.link;
         const remove = document.createElement("button");
         remove.type = "button";

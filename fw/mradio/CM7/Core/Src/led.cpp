@@ -36,7 +36,6 @@ const std::array<Led, LINK_COUNT> LINK_LEDS = {{
 }};
 
 std::atomic<bool> system_ready{false};
-std::array<std::atomic<bool>, LINK_COUNT> link_initialized{};
 
 void set_led(const Led &led, bool on) {
     if (on) {
@@ -54,15 +53,14 @@ void led_task(void *) {
         const std::uint32_t now = HAL_GetTick();
         set_led(SYSTEM_LED, system_ready);
         for (std::size_t index = 0; index < LINK_LEDS.size(); ++index) {
-            const std::uint32_t acked =
-                link_status::snapshot(static_cast<Link>(index)).heartbeats_acked;
-            if (acked != acked_seen[index]) {
-                acked_seen[index] = acked;
+            const link_status::Status status = link_status::get_snapshot(static_cast<Link>(index));
+            if (status.heartbeats_acked != acked_seen[index]) {
+                acked_seen[index] = status.heartbeats_acked;
                 last_ack_ms[index] = now;
             }
             const bool blinking =
                 last_ack_ms[index].has_value() && now - *last_ack_ms[index] < ACTIVITY_BLINK_MS;
-            set_led(LINK_LEDS[index], link_initialized[index] && !blinking);
+            set_led(LINK_LEDS[index], status.state != link_status::State::down && !blinking);
         }
         osDelay(POLL_MS);
     }
@@ -71,10 +69,6 @@ void led_task(void *) {
 } // namespace
 
 bool init() { return osThreadNew(led_task, nullptr, &TASK_ATTRIBUTES) != nullptr; }
-
-void set_initialized(Link link, bool initialized) {
-    link_initialized[static_cast<std::size_t>(link)] = initialized;
-}
 
 void mark_system_ready() { system_ready = true; }
 

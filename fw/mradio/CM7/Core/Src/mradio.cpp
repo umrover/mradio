@@ -12,13 +12,12 @@
 #include "EthBridge.hpp"
 #include "cmsis_os2.h"
 #include "control.hpp"
-#include "eth.hpp"
 #include "halow_bands.hpp"
 #include "halow_radio.hpp"
 #include "led.hpp"
 #include "link_status.hpp"
 #include "main.h"
-#include "mcu_temp.hpp"
+#include "mcu_stats.hpp"
 #include "mmhal_os.h"
 #include "mmlog.h"
 #include "mmosal.h"
@@ -137,7 +136,7 @@ void halow_monitor_task(void *) {
         const uint32_t now_ms = HAL_GetTick();
         if (now_ms - last_sample_ms >= PING_INTERVAL_MS) {
             last_sample_ms = now_ms;
-            link_status::count_traffic(Link::halow, halow_local_ip());
+            link_status::tap_netif(Link::halow, halow_local_ip());
             link_status::set_tx_stats(Link::halow, radio.sample_tx_stats());
         }
         mmping_stats(&stats);
@@ -195,7 +194,7 @@ void wifi_monitor_task(void *) {
             static_cast<void>(rejoin_if_quiet(wifi, "wifi", quiet_since_ms, last_reply_ms));
         }
         wifi.poll_peer();
-        link_status::count_traffic(link, wifi_local_ip());
+        link_status::tap_netif(link, wifi_local_ip());
         link_status::set_tx_stats(link, wifi.sample_tx_stats());
         link_status::set_up(link, wifi.is_peer_up() && heard_recently(last_reply_ms));
         if (!wifi.is_peer_up()) {
@@ -254,7 +253,6 @@ bool init_halow() {
         return false;
     }
     link_status::set_active(Link::halow, true);
-    led::set_initialized(Link::halow, true);
     if (!start_halow_ping()) {
         return false;
     }
@@ -279,7 +277,6 @@ bool init_wifi() {
         return false;
     }
     link_status::set_active(active_wifi_link, true);
-    led::set_initialized(active_wifi_link, true);
     return true;
 }
 
@@ -287,11 +284,9 @@ void switch_wifi_link(WifiBand band) {
     const Link old_link = active_wifi_link;
     const Link new_link = wifi_link(band);
     link_status::set_active(old_link, false);
-    led::set_initialized(old_link, false);
     active_wifi_link = new_link;
     link_status::set_active(new_link, true);
-    led::set_initialized(new_link, true);
-    std::printf("wifi: moving to %s GHz\n", config::wifi_band_name(band).data());
+    std::printf("wifi: moving to %s GHz\n", config::enum_to_name(band).data());
 }
 
 } // namespace
@@ -347,7 +342,7 @@ void init() {
     if (!led::init()) {
         std::printf("led: task create failed\n");
     }
-    if (!mcu_temp::init()) {
+    if (!mcu_stats::init()) {
         std::printf("temp: not initialized\n");
     }
 

@@ -61,8 +61,7 @@ bool enqueue(std::unique_ptr<Job> job) {
     return true;
 }
 
-bool send_message(const ArduinoJson::JsonDocument &message, const ip_addr_t &address,
-                  u16_t port) {
+bool send_message(const ArduinoJson::JsonDocument &message, const ip_addr_t &address, u16_t port) {
     std::string text;
     serializeJson(message, text);
     const TcpipCoreLock lock;
@@ -128,7 +127,8 @@ bool send_to_peer(const ArduinoJson::JsonDocument &message) {
     for (const Link link : {Link::halow, Link::wifi_2_4, Link::wifi_5}) {
         ip_addr_t address{};
         const std::string peer{peer_ip(link)};
-        if (link_status::snapshot(link).up && ipaddr_aton(peer.c_str(), &address) != 0) {
+        if (link_status::get_snapshot(link).state == link_status::State::up &&
+            ipaddr_aton(peer.c_str(), &address) != 0) {
             any_link_up = true;
             static_cast<void>(send_message(message, address, CONTROL_PORT));
         }
@@ -144,13 +144,7 @@ std::uint32_t make_request(ArduinoJson::JsonDocument &request, std::string patch
 }
 
 std::optional<config::ApiError> sync_peer(const config::Change &change) {
-    std::string field = "tunnel_link";
-    if (change.retuned_link) {
-        field = change.retuned_field;
-    }
-    else if (change.wifi_band_changed) {
-        field = "wifi_band";
-    }
+    std::string field = change.retuned_link ? change.retuned_field : "wifi_band";
     ArduinoJson::JsonDocument request;
     const std::uint32_t id = make_request(request, config::peer_patch(change));
 
@@ -163,7 +157,7 @@ std::optional<config::ApiError> sync_peer(const config::Change &change) {
         if (osSemaphoreAcquire(ack_ready, PEER_RETRY_MS) == osOK) {
             if (ack_rejection) {
                 return config::make_error(502, "peer_unreachable", field,
-                                          "peer rejected the change: " + *ack_rejection).error();
+                                          "peer rejected the change: " + *ack_rejection);
             }
             return std::nullopt;
         }
@@ -172,12 +166,12 @@ std::optional<config::ApiError> sync_peer(const config::Change &change) {
         !ack_rejection) {
         return std::nullopt;
     }
-    return config::make_error(502, "peer_unreachable", field, "no reply from the peer").error();
+    return config::make_error(502, "peer_unreachable", field, "no reply from the peer");
 }
 
 std::optional<config::ApiError> save(config::Change change) {
     if (!config::commit(std::move(change))) {
-        return config::make_error(500, "internal", "", "config not saved to flash").error();
+        return config::make_error(500, "internal", "", "config not saved to flash");
     }
     return std::nullopt;
 }

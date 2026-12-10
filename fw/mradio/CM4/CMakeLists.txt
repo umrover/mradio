@@ -71,11 +71,12 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${USER_SOURCES}
     ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/EthBridge.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/PortRule.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/RingBuffer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Common/Src/PacketHandler.cpp
 )
 
-foreach(script ${CMAKE_CURRENT_SOURCE_DIR}/flash_limit.ld ${CMAKE_CURRENT_SOURCE_DIR}/eth.ld ${CMAKE_CURRENT_SOURCE_DIR}/../Common/sram4.ld ${CMAKE_CURRENT_SOURCE_DIR}/../Common/eth_bridge.ld)
+foreach(script ${CMAKE_CURRENT_SOURCE_DIR}/flash_limit.ld ${CMAKE_CURRENT_SOURCE_DIR}/eth.ld ${CMAKE_CURRENT_SOURCE_DIR}/../Common/eth_bridge.ld)
     target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "-T${script}")
     set_property(TARGET ${CMAKE_PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "${script}")
 endforeach()
