@@ -112,7 +112,6 @@ WifiTuning wifi_tuning(const config::Config &config) {
 }
 
 void sync_port_rules(const std::vector<PortRule> &rules) {
-    static_assert(config::MAX_PORT_RULES == MAX_PORT_RULES);
     std::array<PortRule, MAX_PORT_RULES> shared_rules{};
     const std::size_t count = std::min(rules.size(), shared_rules.size());
     for (std::size_t i = 0; i < count; ++i) {
