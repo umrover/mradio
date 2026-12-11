@@ -62,8 +62,11 @@ struct Change {
     }
 };
 
-std::unexpected<ApiError> make_error(int status, std::string_view code,
-                                     std::string_view field, std::string_view reason);
+ApiError make_error(int status, std::string_view code, std::string_view field,
+                    std::string_view reason);
+
+std::unexpected<ApiError> fail(int status, std::string_view code, std::string_view field,
+                               std::string_view reason);
 
 // names used in json for enum types
 template<typename Enum>
