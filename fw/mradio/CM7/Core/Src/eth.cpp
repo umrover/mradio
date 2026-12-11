@@ -584,7 +584,7 @@ bool init(const ip4_addr_t &ip, const ip4_addr_t &mask) {
     return true;
 }
 
-netif &interface() { return eth_netif; }
+const netif &interface() { return eth_netif; }
 
 std::string_view link_state() {
     switch (port_state()) {

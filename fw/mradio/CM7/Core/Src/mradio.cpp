@@ -12,7 +12,6 @@
 #include "EthBridge.hpp"
 #include "cmsis_os2.h"
 #include "control.hpp"
-#include "eth.hpp"
 #include "halow_bands.hpp"
 #include "halow_radio.hpp"
 #include "led.hpp"
