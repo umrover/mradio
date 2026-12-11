@@ -6,10 +6,9 @@
 
 namespace mrover::storage {
 
-// load config from flash storage
 [[nodiscard]] std::optional<std::string> load();
 
-// erasing stalls CM4, which runs from the same flash bank
+// erasing stalls CM4 because it also runs on bank 1
 [[nodiscard]] bool save(std::string_view json);
 
 } // namespace mrover::storage

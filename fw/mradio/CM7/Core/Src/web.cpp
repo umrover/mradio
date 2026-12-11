@@ -29,7 +29,7 @@
 #include "lwip/pbuf.h"
 #include "lwip/tcpip.h"
 #include "lwip/timeouts.h"
-#include "mcu_temp.hpp"
+#include "mcu_stats.hpp"
 #include "mradio.hpp"
 #include "portable.h"
 #include "stm32h7xx_hal.h"
@@ -72,11 +72,11 @@ std::string_view reset_reason = "unknown";
 
 constexpr uint32_t LOAD_SAMPLE_MS = 1000;
 // sampled on a timer so every client sees the same window, null until the first one ends
-uptime::LoadMark load_mark{};
+mcu_stats::CpuSample last_cpu_sample{};
 std::optional<uint32_t> cm7_load_pct;
 
 void sample_load(void * /*arg*/) {
-    cm7_load_pct = uptime::load_pct_since(load_mark);
+    cm7_load_pct = mcu_stats::get_cpu_util_pct_since(last_cpu_sample);
     sys_timeout(LOAD_SAMPLE_MS, sample_load, nullptr);
 }
 
@@ -226,7 +226,7 @@ void write_status(JsonDocument &json) {
                      link_status::get_snapshot(Link::wifi_5));
 
     const JsonObject system = local["system"].to<JsonObject>();
-    write_optional(system, "mcu_temp_c", mcu_temp::read_c());
+    write_optional(system, "mcu_temp_c", mcu_stats::temp_c());
     // the mmosal alloc shim routes malloc and new to this heap too
     system["heap_free"] = xPortGetFreeHeapSize();
     system["heap_min"] = xPortGetMinimumEverFreeHeapSize();

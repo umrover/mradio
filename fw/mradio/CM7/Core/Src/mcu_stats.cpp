@@ -1,13 +1,15 @@
-#include "mcu_temp.hpp"
+#include "mcu_stats.hpp"
 
 #include <cstdio>
 
+#include "FreeRTOS.h"
 #include "cmsis_os2.h"
 #include "stm32h7xx_hal.h"
 #include "stm32h7xx_ll_adc.h"
 #include "stm32h7xx_ll_rcc.h"
+#include "task.h"
 
-namespace mrover::mcu_temp {
+namespace mrover::mcu_stats {
 namespace {
 
 constexpr uint32_t ADC_TIMEOUT_MS = 10;
@@ -75,7 +77,7 @@ bool init() {
     return true;
 }
 
-std::optional<int32_t> read_c() {
+std::optional<int32_t> temp_c() {
     if (!initialized) {
         return std::nullopt;
     }
@@ -89,4 +91,16 @@ std::optional<int32_t> read_c() {
     return __LL_ADC_CALC_TEMPERATURE(vref_mv, *sensor, LL_ADC_RESOLUTION_16B);
 }
 
-} // namespace mrover::mcu_temp
+std::uint32_t get_cpu_util_pct_since(CpuSample &last) {
+    const std::uint64_t idle_us = ulTaskGetIdleRunTimeCounter();
+    const std::uint64_t now_us = mradio_uptime_us();
+    const std::uint64_t elapsed_us = now_us - last.at_us;
+    const std::uint64_t idle_delta_us = idle_us - last.idle_us;
+    last = {.idle_us = idle_us, .at_us = now_us};
+    if (elapsed_us == 0 || idle_delta_us >= elapsed_us) {
+        return 0;
+    }
+    return static_cast<std::uint32_t>(100 - idle_delta_us * 100 / elapsed_us);
+}
+
+} // namespace mrover::mcu_stats

@@ -17,7 +17,7 @@
 #include "led.hpp"
 #include "link_status.hpp"
 #include "main.h"
-#include "mcu_temp.hpp"
+#include "mcu_stats.hpp"
 #include "mmhal_os.h"
 #include "mmlog.h"
 #include "mmosal.h"
@@ -342,7 +342,7 @@ void init() {
     if (!led::init()) {
         std::printf("led: task create failed\n");
     }
-    if (!mcu_temp::init()) {
+    if (!mcu_stats::init()) {
         std::printf("temp: not initialized\n");
     }
 
