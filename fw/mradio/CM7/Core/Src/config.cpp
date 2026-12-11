@@ -160,8 +160,8 @@ ApiResult<Enum> read_enum(JsonVariantConst value, std::string_view path) {
     // apparently we can't use + with string views
     std::string expected = "expected \"";
     expected = expected.append(names[0]).append("\"");
-    for (const auto& name : names) {
-        expected = expected.append("or \"").append(name).append("\"");
+    for (size_t i = 1; i < names.size(); ++i) {
+        expected = expected.append(" or \"").append(names[i]).append("\"");
     }
     return make_error(400, "out_of_range", path, expected);
 }
