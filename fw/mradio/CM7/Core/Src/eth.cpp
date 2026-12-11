@@ -23,7 +23,7 @@
 #include "tcpip_lock.hpp"
 #include "wifi_radio.hpp"
 
-// from mmhal_wlan.h, whose inline SDIO helpers mix enums in a way C++20 warns about
+// from mmhal_wlan.h
 extern "C" enum mmwlan_tx_flow_control_state mmhal_wlan_pktmem_tx_flow_control_state(void);
 
 namespace mrover::eth {
@@ -263,8 +263,7 @@ SendResult send_via(const Hop &hop, pbuf *packet) {
     return result == ERR_OK ? SendResult::sent : SendResult::failed;
 }
 
-// caller holds the core lock and keeps its reference to body, which is chained rather than copied
-// since both radio drivers copy before linkoutput returns
+// caller holds the core lock
 SendResult send_to_peer(const std::optional<Peer> &peer, SlotType slot_type, pbuf *body) {
     const Route route = route_to_peer(peer);
     if (!route.hop) {
