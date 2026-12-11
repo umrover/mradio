@@ -290,7 +290,7 @@ void switch_wifi_link(WifiBand band) {
     active_wifi_link = new_link;
     link_status::set_active(new_link, true);
     led::set_initialized(new_link, true);
-    std::printf("wifi: moving to %s GHz\n", config::wifi_band_name(band).data());
+    std::printf("wifi: moving to %s GHz\n", config::enum_to_name(band).data());
 }
 
 } // namespace

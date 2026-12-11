@@ -199,7 +199,7 @@ void write_status(JsonDocument &json) {
 
     const JsonObject halow = json["links"]["halow"].to<JsonObject>();
     write_link_state(halow, halow_link, now_ms);
-    halow["sub_band"] = static_cast<int>(running.halow.sub_band);
+    halow["sub_band"] = config::enum_to_name(running.halow.sub_band);
     halow["bw_mhz"] = running.halow.bw_mhz;
     write_heartbeats(halow, halow_link);
 
@@ -215,7 +215,7 @@ void write_status(JsonDocument &json) {
     }
 
     const JsonObject local = json["local"].to<JsonObject>();
-    local["role"] = config::role_name(config::boot_role());
+    local["role"] = config::enum_to_name(config::boot_role());
     local["ip"] =
         config::format_ipv4(lwip_ntohl(ip4_addr_get_u32(netif_ip4_addr(&eth::interface()))));
     local["uptime_ms"] = uptime::ms();

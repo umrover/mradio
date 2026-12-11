@@ -147,41 +147,23 @@ ApiResult<T> read_member(JsonObjectConst object, std::string_view parent_path,
     return read(value, field_path(parent_path, name));
 }
 
-// the enums index channel tables and ring arrays, so the range check guards an array access
 template <typename Enum>
-ApiResult<Enum> read_enum_index(JsonVariantConst value, std::string_view path, Enum last) {
-    TRY_READ(index, read_int(value, path));
-    const auto max_index = static_cast<std::int32_t>(last);
-    if (*index < 0 || *index > max_index) {
-        return make_error(400, "out_of_range", path, "expected 0 to " + std::to_string(max_index));
-    }
-    return static_cast<Enum>(*index);
-}
-
-ApiResult<SubBand> read_sub_band(JsonVariantConst value, std::string_view path) {
-    return read_enum_index(value, path, SubBand::high);
-}
-
-ApiResult<TunnelLink> read_tunnel_link(JsonVariantConst parent, std::string_view parent_path,
-                                       std::string_view name) {
-    const std::string path = field_path(parent_path, name);
-    TRY_READ(text, read_string(parent[name], path));
-    for (const TunnelLink link : {TunnelLink::halow, TunnelLink::wifi}) {
-        if (*text == tunnel_link_name(link)) {
-            return link;
-        }
-    }
-    return make_error(400, "out_of_range", path, "expected \"halow\" or \"wifi\"");
-}
-
-ApiResult<WifiBand> read_wifi_band(JsonVariantConst value, std::string_view path) {
+ApiResult<Enum> read_enum(JsonVariantConst value, std::string_view path) {
+    constexpr auto& names = enum_names<Enum>;
+    static_assert(names.size() != 0);
     TRY_READ(text, read_string(value, path));
-    for (const WifiBand band : {WifiBand::ghz2_4, WifiBand::ghz5}) {
-        if (text == wifi_band_name(band)) {
-            return band;
+    for (size_t i = 0; i < names.size(); ++i) {
+        if (*text == names[i]) {
+            return static_cast<Enum>(i);
         }
     }
-    return make_error(400, "out_of_range", path, "expected \"2.4\" or \"5\"");
+    // apparently we can't use + with string views
+    std::string expected = "expected \"";
+    expected = expected.append(names[0]).append("\"");
+    for (const auto& name : names) {
+        expected = expected.append("or \"").append(name).append("\"");
+    }
+    return make_error(400, "out_of_range", path, expected);
 }
 
 ApiResult<std::uint16_t> read_port(JsonVariantConst parent, std::string_view parent_path,
@@ -211,9 +193,8 @@ ApiResult<PortRule> read_port_rule(JsonVariantConst value, std::string_view path
         return make_error(400, "missing_field", field_path(path, "port_end"), "");
     }
 
-    TRY_READ(priority, read_enum_index(value["priority"], field_path(path, "priority"),
-                                       PacketPriority::HIGH));
-    TRY_READ(tunnel_link, read_tunnel_link(value, path, "link"));
+    TRY_READ(priority, read_enum<PacketPriority>(value["priority"], field_path(path, "priority")));
+    TRY_READ(tunnel_link, read_enum<TunnelLink>(value["link"], field_path(path, "link")));
     TRY_READ(port_begin, read_port(value, path, "port_begin"));
     TRY_READ(port_end, read_port(value, path, "port_end"));
 
@@ -264,7 +245,7 @@ ApiResult<Halow> read_halow(JsonVariantConst value, std::string_view path, const
     }
     constexpr std::array<std::string_view, 3> fields{"sub_band", "bw_mhz", "tx_power_dbm"};
     TRY_READ(object, read_object(value, path, fields));
-    TRY_READ(sub_band, read_member(*object, path, "sub_band", previous.sub_band, read_sub_band));
+    TRY_READ(sub_band, read_member(*object, path, "sub_band", previous.sub_band, read_enum<SubBand>));
     TRY_READ(bw, read_member(*object, path, "bw_mhz", previous.bw_mhz, read_int));
     TRY_READ(pwr, read_member(*object, path, "tx_power_dbm", previous.tx_power_dbm, read_int));
     return Halow{.sub_band = *sub_band, .bw_mhz = *bw, .tx_power_dbm = *pwr};
@@ -288,7 +269,7 @@ ApiResult<Config> read_patch(JsonVariantConst root, const Config &previous) {
         "role", "net", "halow", "wifi_2_4", "wifi_5", "wifi_band", "port_rules",
     };
     TRY_READ(object, read_object(root, "", fields));
-    TRY_READ(role_text, read_member(*object, "", "role", role_name(previous.role), read_string));
+    TRY_READ(role_text, read_member(*object, "", "role", enum_to_name(previous.role), read_string));
     Role role;
     if (role_text == "base") {
         role = Role::base;
@@ -304,7 +285,7 @@ ApiResult<Config> read_patch(JsonVariantConst root, const Config &previous) {
     TRY_READ(halow, read_halow((*object)["halow"], "halow", previous.halow));
     TRY_READ(wifi_2_4, read_wifi((*object)["wifi_2_4"], "wifi_2_4", previous.wifi_2_4));
     TRY_READ(wifi_5, read_wifi((*object)["wifi_5"], "wifi_5", previous.wifi_5));
-    TRY_READ(wifi_band, read_member(*object, "", "wifi_band", previous.wifi_band, read_wifi_band));
+    TRY_READ(wifi_band, read_member(*object, "", "wifi_band", previous.wifi_band, read_enum<WifiBand>));
     TRY_READ(port_rules,
              read_member(*object, "", "port_rules", previous.port_rules, read_port_rules));
 
@@ -450,7 +431,7 @@ void find_shared_changes(Change &change, const Config &previous) {
 void write_tuning(ArduinoJson::JsonDocument &document, const Config &config, Link link) {
     switch (link) {
     case Link::halow:
-        document["halow"]["sub_band"] = static_cast<int>(config.halow.sub_band);
+        document["halow"]["sub_band"] = enum_to_name(config.halow.sub_band);
         document["halow"]["bw_mhz"] = config.halow.bw_mhz;
         break;
     case Link::wifi_2_4:
@@ -546,7 +527,7 @@ std::string peer_patch(const Change &change) {
         write_tuning(document, change.config, *change.retuned_link);
     }
     if (change.wifi_band_changed) {
-        document["wifi_band"] = wifi_band_name(change.config.wifi_band);
+        document["wifi_band"] = enum_to_name(change.config.wifi_band);
     }
     std::string json;
     serializeJson(document, json);
@@ -559,7 +540,7 @@ std::string shared_patch() {
     for (const Link link : {Link::halow, Link::wifi_2_4, Link::wifi_5}) {
         write_tuning(document, config, link);
     }
-    document["wifi_band"] = wifi_band_name(config.wifi_band);
+    document["wifi_band"] = enum_to_name(config.wifi_band);
     std::string json;
     serializeJson(document, json);
     return json;
@@ -611,19 +592,11 @@ std::string format_ipv4(std::uint32_t address) {
     return text;
 }
 
-std::string_view role_name(Role role) { return role == Role::base ? "base" : "rover"; }
-
-std::string_view tunnel_link_name(TunnelLink link) {
-    return link == TunnelLink::halow ? "halow" : "wifi";
-}
-
-std::string_view wifi_band_name(WifiBand band) { return band == WifiBand::ghz2_4 ? "2.4" : "5"; }
-
 void write_json(ArduinoJson::JsonVariant out, const Config &config) {
-    out["role"] = role_name(config.role);
+    out["role"] = enum_to_name(config.role);
     out["net"]["ip"] = format_ipv4(config.net.ip);
     out["net"]["mask"] = format_ipv4(config.net.mask);
-    out["halow"]["sub_band"] = static_cast<int>(config.halow.sub_band);
+    out["halow"]["sub_band"] = enum_to_name(config.halow.sub_band);
     out["halow"]["bw_mhz"] = config.halow.bw_mhz;
     out["halow"]["tx_power_dbm"] = config.halow.tx_power_dbm;
     for (const auto &[section, wifi] :
@@ -632,12 +605,12 @@ void write_json(ArduinoJson::JsonVariant out, const Config &config) {
         out[section]["bw_mhz"] = wifi.bw_mhz;
         out[section]["tx_power_dbm"] = wifi.tx_power_dbm;
     }
-    out["wifi_band"] = wifi_band_name(config.wifi_band);
+    out["wifi_band"] = enum_to_name(config.wifi_band);
     const auto rules = out["port_rules"].to<ArduinoJson::JsonArray>();
     for (const PortRule &rule : config.port_rules) {
         const auto entry = rules.add<ArduinoJson::JsonObject>();
-        entry["priority"] = static_cast<int>(rule.priority);
-        entry["link"] = tunnel_link_name(rule.link);
+        entry["priority"] = enum_to_name(rule.priority);
+        entry["link"] = enum_to_name(rule.link);
         entry["port_begin"] = rule.port_begin;
         entry["port_end"] = rule.port_end;
     }

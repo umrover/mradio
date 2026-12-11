@@ -65,6 +65,28 @@ struct Change {
 std::unexpected<ApiError> make_error(int status, std::string_view code,
                                      std::string_view field, std::string_view reason);
 
+// names used in json for enum types
+template<typename Enum>
+inline constexpr std::array<std::string_view, 0> enum_names{};
+
+template<>
+inline constexpr std::array<std::string_view, 2> enum_names<WifiBand>{ "2.4", "5" };
+
+template<>
+inline constexpr std::array<std::string_view, 2> enum_names<Role>{ "base", "rover" };
+
+template<>
+inline constexpr std::array<std::string_view, 2> enum_names<TunnelLink>{ "halow", "wifi" };
+
+template<>
+inline constexpr std::array<std::string_view, 3> enum_names<SubBand>{ "low", "mid", "high" };
+
+template<>
+inline constexpr std::array<std::string_view, 3> enum_names<PacketPriority>{ "low", "medium", "high" };
+
+template <typename Enum>
+std::string_view enum_to_name(Enum val) { return enum_names<Enum>[static_cast<size_t>(val)]; }
+
 // call before the radios start
 void init();
 // copies, since the control task commits while other tasks read
@@ -83,8 +105,5 @@ std::string shared_patch();
 void write_json(ArduinoJson::JsonVariant out, const Config &config);
 std::optional<std::uint32_t> parse_ipv4(std::string_view text);
 std::string format_ipv4(std::uint32_t address);
-std::string_view role_name(Role role);
-std::string_view tunnel_link_name(TunnelLink link);
-std::string_view wifi_band_name(WifiBand band);
 
 } // namespace mrover::config
