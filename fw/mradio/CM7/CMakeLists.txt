@@ -75,7 +75,7 @@ include("wifi.cmake")
 
 # mradio_CM7.ld INCLUDEs these by name
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "-L${CMAKE_CURRENT_SOURCE_DIR}" "-L${CMAKE_CURRENT_SOURCE_DIR}/../Common")
-foreach(script mradio_CM7.ld wifi.ld ../Common/sram4.ld ../Common/eth_bridge.ld stm32h745xx_flash_CM7.ld)
+foreach(script mradio_CM7.ld wifi.ld ../Common/eth_bridge.ld stm32h745xx_flash_CM7.ld)
     set_property(TARGET ${CMAKE_PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${script}")
 endforeach()
 

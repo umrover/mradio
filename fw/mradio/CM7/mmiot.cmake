@@ -22,8 +22,6 @@ set(MORSELIB_PATCHES
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-link-stats.patch
     # TX aggregation took its window from the reverse BA session, so a one-way flood got 0 and sent single frames
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-ba-tx-window.patch
-    # traveling pilots behind a bench switch in debug_knobs.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-traveling-pilots-knob.patch
     # HaLow's linkoutput waited up to 1 s for flow control under the lwIP core lock, stalling Wi-Fi and the tunnel
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-netif-no-wait.patch
     # rc stats count every attempt, so HaLow loss counts each unicast data frame's final status

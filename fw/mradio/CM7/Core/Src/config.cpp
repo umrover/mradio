@@ -149,7 +149,7 @@ ApiResult<T> read_member(JsonObjectConst object, std::string_view parent_path,
 
 template <typename Enum>
 ApiResult<Enum> read_enum(JsonVariantConst value, std::string_view path) {
-    constexpr auto& names = enum_names<Enum>;
+    constexpr auto &names = enum_names<Enum>;
     static_assert(names.size() != 0);
     TRY_READ(text, read_string(value, path));
     for (size_t i = 0; i < names.size(); ++i) {
@@ -245,7 +245,8 @@ ApiResult<Halow> read_halow(JsonVariantConst value, std::string_view path, const
     }
     constexpr std::array<std::string_view, 3> fields{"sub_band", "bw_mhz", "tx_power_dbm"};
     TRY_READ(object, read_object(value, path, fields));
-    TRY_READ(sub_band, read_member(*object, path, "sub_band", previous.sub_band, read_enum<SubBand>));
+    TRY_READ(sub_band,
+             read_member(*object, path, "sub_band", previous.sub_band, read_enum<SubBand>));
     TRY_READ(bw, read_member(*object, path, "bw_mhz", previous.bw_mhz, read_int));
     TRY_READ(pwr, read_member(*object, path, "tx_power_dbm", previous.tx_power_dbm, read_int));
     return Halow{.sub_band = *sub_band, .bw_mhz = *bw, .tx_power_dbm = *pwr};
@@ -275,7 +276,8 @@ ApiResult<Config> read_patch(JsonVariantConst root, const Config &previous) {
     TRY_READ(halow, read_halow((*object)["halow"], "halow", previous.halow));
     TRY_READ(wifi_2_4, read_wifi((*object)["wifi_2_4"], "wifi_2_4", previous.wifi_2_4));
     TRY_READ(wifi_5, read_wifi((*object)["wifi_5"], "wifi_5", previous.wifi_5));
-    TRY_READ(wifi_band, read_member(*object, "", "wifi_band", previous.wifi_band, read_enum<WifiBand>));
+    TRY_READ(wifi_band,
+             read_member(*object, "", "wifi_band", previous.wifi_band, read_enum<WifiBand>));
     TRY_READ(port_rules,
              read_member(*object, "", "port_rules", previous.port_rules, read_port_rules));
 
@@ -318,7 +320,6 @@ std::optional<ApiError> validate_halow(const Halow &halow) {
     return std::nullopt;
 }
 
-// TODO: Can template, also why not just make an operator== and check that prev != new
 bool retuned(const Halow &halow, const Halow &previous) {
     return halow.sub_band != previous.sub_band || halow.bw_mhz != previous.bw_mhz;
 }

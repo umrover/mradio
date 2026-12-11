@@ -159,7 +159,7 @@ int main(void)
 #if defined(DUAL_CORE_BOOT_SYNC_SEQUENCE)
     /* When system initialization is finished, Cortex-M7 will release Cortex-M4 by means of
     HSEM notification */
-    /* SRAM4 keeps its contents across a reset, so clear the bridge before CM4 is released */
+    /* SRAM keeps its contents across a reset, so clear the bridge before CM4 is released */
     eth_bridge_reset();
     /*HW semaphore Clock enable*/
     __HAL_RCC_HSEM_CLK_ENABLE();

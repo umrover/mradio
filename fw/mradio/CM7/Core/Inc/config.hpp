@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -57,9 +58,7 @@ struct Change {
     std::string retuned_field;
     bool wifi_band_changed = false;
 
-    bool shared() const {
-        return retuned_link.has_value() || wifi_band_changed;
-    }
+    bool shared() const { return retuned_link.has_value() || wifi_band_changed; }
 };
 
 ApiError make_error(int status, std::string_view code, std::string_view field,
@@ -69,26 +68,29 @@ std::unexpected<ApiError> fail(int status, std::string_view code, std::string_vi
                                std::string_view reason);
 
 // names used in json for enum types
-template<typename Enum>
+template <typename Enum>
 inline constexpr std::array<std::string_view, 0> enum_names{};
 
-template<>
-inline constexpr std::array<std::string_view, 2> enum_names<WifiBand>{ "2.4", "5" };
+template <>
+inline constexpr std::array<std::string_view, 2> enum_names<WifiBand>{"2.4", "5"};
 
-template<>
-inline constexpr std::array<std::string_view, 2> enum_names<Role>{ "base", "rover" };
+template <>
+inline constexpr std::array<std::string_view, 2> enum_names<Role>{"base", "rover"};
 
-template<>
-inline constexpr std::array<std::string_view, 2> enum_names<TunnelLink>{ "halow", "wifi" };
+template <>
+inline constexpr std::array<std::string_view, 2> enum_names<TunnelLink>{"halow", "wifi"};
 
-template<>
-inline constexpr std::array<std::string_view, 3> enum_names<SubBand>{ "low", "mid", "high" };
+template <>
+inline constexpr std::array<std::string_view, 3> enum_names<SubBand>{"low", "mid", "high"};
 
-template<>
-inline constexpr std::array<std::string_view, 3> enum_names<PacketPriority>{ "low", "medium", "high" };
+template <>
+inline constexpr std::array<std::string_view, 3> enum_names<PacketPriority>{"low", "medium",
+                                                                            "high"};
 
 template <typename Enum>
-std::string_view enum_to_name(Enum val) { return enum_names<Enum>[static_cast<size_t>(val)]; }
+std::string_view enum_to_name(Enum val) {
+    return enum_names<Enum>[static_cast<size_t>(val)];
+}
 
 // call before the radios start
 void init();

@@ -61,8 +61,7 @@ bool enqueue(std::unique_ptr<Job> job) {
     return true;
 }
 
-bool send_message(const ArduinoJson::JsonDocument &message, const ip_addr_t &address,
-                  u16_t port) {
+bool send_message(const ArduinoJson::JsonDocument &message, const ip_addr_t &address, u16_t port) {
     std::string text;
     serializeJson(message, text);
     const TcpipCoreLock lock;
