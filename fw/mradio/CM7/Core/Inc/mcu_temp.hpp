@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <optional>
 
-// the H745 die sensor on ADC3, read on demand from one task at a time
+// the H745 die sensor on ADC3
 namespace mrover::mcu_temp {
 
 [[nodiscard]] bool init();

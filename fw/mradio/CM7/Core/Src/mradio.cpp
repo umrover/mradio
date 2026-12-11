@@ -253,7 +253,6 @@ bool init_halow() {
         return false;
     }
     link_status::set_active(Link::halow, true);
-    led::set_initialized(Link::halow, true);
     if (!start_halow_ping()) {
         return false;
     }
@@ -278,7 +277,6 @@ bool init_wifi() {
         return false;
     }
     link_status::set_active(active_wifi_link, true);
-    led::set_initialized(active_wifi_link, true);
     return true;
 }
 
@@ -286,10 +284,8 @@ void switch_wifi_link(WifiBand band) {
     const Link old_link = active_wifi_link;
     const Link new_link = wifi_link(band);
     link_status::set_active(old_link, false);
-    led::set_initialized(old_link, false);
     active_wifi_link = new_link;
     link_status::set_active(new_link, true);
-    led::set_initialized(new_link, true);
     std::printf("wifi: moving to %s GHz\n", config::enum_to_name(band).data());
 }
 
