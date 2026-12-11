@@ -14,7 +14,7 @@ struct TxStats {
     std::optional<std::uint64_t> failed;
 };
 
-// turns a driver counter that restarts at zero into a total since boot
+// total stats of a link since boot
 class RunningTotal {
 public:
     std::uint64_t add(std::uint32_t count) {
@@ -28,14 +28,11 @@ private:
     std::uint64_t m_total = 0;
 };
 
-struct Snapshot {
-    bool active = false; // the radio runs and is trying to link
-    bool up =
-        false; // TODO: why separate from active A: this var and active make up the three states of
-               // a link: down, associating (which is active = true, up = false) and up -kevin
-    std::uint32_t changed_ms = 0; // TODO: We probably don't need this lowk A: nice to have though?
-                                  // since if you want to know when a link went down, how long ago
-                                  // it was. i think it was useful at last testing session -kevin
+enum class State { down, associating, up };
+
+struct Status {
+    State state = State::down;
+    std::uint32_t changed_ms = 0;
     std::optional<std::uint32_t> rtt_ms;
     std::uint32_t heartbeats_sent = 0;
     std::uint32_t heartbeats_acked = 0;
@@ -53,10 +50,9 @@ void record_heartbeats(Link link, std::uint32_t sent, std::uint32_t acked,
 void set_signal(Link link, std::optional<std::int32_t> rssi_dbm,
                 std::optional<std::int32_t> noise_dbm);
 void set_tx_stats(Link link, const TxStats &tx);
-Snapshot snapshot(Link link);
-std::string_view state_name(const Snapshot &link);
+Status get_snapshot(Link link);
 
-// call again whenever the driver may have recreated the netif
-void count_traffic(Link link, std::string_view local_ip);
+// points netif to our callback functions so we get stats
+void tap_netif(Link link, std::string_view local_ip);
 
 } // namespace mrover::link_status

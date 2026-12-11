@@ -136,7 +136,7 @@ void halow_monitor_task(void *) {
         const uint32_t now_ms = HAL_GetTick();
         if (now_ms - last_sample_ms >= PING_INTERVAL_MS) {
             last_sample_ms = now_ms;
-            link_status::count_traffic(Link::halow, halow_local_ip());
+            link_status::tap_netif(Link::halow, halow_local_ip());
             link_status::set_tx_stats(Link::halow, radio.sample_tx_stats());
         }
         mmping_stats(&stats);
@@ -194,7 +194,7 @@ void wifi_monitor_task(void *) {
             static_cast<void>(rejoin_if_quiet(wifi, "wifi", quiet_since_ms, last_reply_ms));
         }
         wifi.poll_peer();
-        link_status::count_traffic(link, wifi_local_ip());
+        link_status::tap_netif(link, wifi_local_ip());
         link_status::set_tx_stats(link, wifi.sample_tx_stats());
         link_status::set_up(link, wifi.is_peer_up() && heard_recently(last_reply_ms));
         if (!wifi.is_peer_up()) {

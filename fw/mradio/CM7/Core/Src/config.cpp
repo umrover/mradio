@@ -332,7 +332,8 @@ std::optional<ApiError> validate_wifi(std::string_view section, const Wifi &wifi
 bool other_link_up(Link retuned_link) {
     const auto links = {Link::halow, Link::wifi_2_4, Link::wifi_5};
     return std::any_of(links.begin(), links.end(), [retuned_link](Link link) {
-        return link != retuned_link && link_status::snapshot(link).up;
+        return link != retuned_link &&
+               link_status::get_snapshot(link).state == link_status::State::up;
     });
 }
 

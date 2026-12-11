@@ -158,19 +158,18 @@ template <typename Value> void write_optional(JsonObject json, const char *key, 
     }
 }
 
-void write_link_state(JsonObject link_json, const link_status::Snapshot &link,
-                      std::uint32_t now_ms) {
-    link_json["state"] = link_status::state_name(link);
+void write_link_state(JsonObject link_json, const link_status::Status &link, std::uint32_t now_ms) {
+    link_json["state"] = config::enum_to_name(link.state);
     link_json["state_s"] = (now_ms - link.changed_ms) / 1000;
 }
 
-void write_heartbeats(JsonObject link_json, const link_status::Snapshot &link) {
+void write_heartbeats(JsonObject link_json, const link_status::Status &link) {
     write_optional(link_json, "rtt_ms", link.rtt_ms);
     link_json["heartbeats_sent"] = link.heartbeats_sent;
     link_json["heartbeats_acked"] = link.heartbeats_acked;
 }
 
-void write_local_link(JsonObject link_json, const link_status::Snapshot &link) {
+void write_local_link(JsonObject link_json, const link_status::Status &link) {
     write_optional(link_json, "rssi_dbm", link.rssi_dbm);
     write_optional(link_json, "noise_dbm", link.noise_dbm);
     std::optional<std::int32_t> snr_db;
@@ -195,7 +194,7 @@ void write_local_link(JsonObject link_json, const link_status::Snapshot &link) {
 void write_status(JsonDocument &json) {
     const config::Config running = running_config();
     const std::uint32_t now_ms = HAL_GetTick();
-    const link_status::Snapshot halow_link = link_status::snapshot(Link::halow);
+    const link_status::Status halow_link = link_status::get_snapshot(Link::halow);
 
     const JsonObject halow = json["links"]["halow"].to<JsonObject>();
     write_link_state(halow, halow_link, now_ms);
@@ -206,7 +205,7 @@ void write_status(JsonDocument &json) {
     const auto wifi_links = {std::tuple{"wifi_2_4", Link::wifi_2_4, running.wifi_2_4},
                              std::tuple{"wifi_5", Link::wifi_5, running.wifi_5}};
     for (const auto &[name, link, settings] : wifi_links) {
-        const link_status::Snapshot wifi_link = link_status::snapshot(link);
+        const link_status::Status wifi_link = link_status::get_snapshot(link);
         const JsonObject wifi = json["links"][name].to<JsonObject>();
         write_link_state(wifi, wifi_link, now_ms);
         wifi["channel"] = settings.channel;
@@ -222,9 +221,9 @@ void write_status(JsonDocument &json) {
     local["fw"] = MRADIO_FW_VERSION;
     write_local_link(local["links"]["halow"].to<JsonObject>(), halow_link);
     write_local_link(local["links"]["wifi_2_4"].to<JsonObject>(),
-                     link_status::snapshot(Link::wifi_2_4));
+                     link_status::get_snapshot(Link::wifi_2_4));
     write_local_link(local["links"]["wifi_5"].to<JsonObject>(),
-                     link_status::snapshot(Link::wifi_5));
+                     link_status::get_snapshot(Link::wifi_5));
 
     const JsonObject system = local["system"].to<JsonObject>();
     write_optional(system, "mcu_temp_c", mcu_temp::read_c());

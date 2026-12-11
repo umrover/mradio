@@ -129,7 +129,7 @@ std::optional<ip_addr_t> parse_peer(Link link) {
     return address;
 }
 
-bool link_up(Link link) { return link_status::snapshot(link).up; }
+bool link_up(Link link) { return link_status::get_snapshot(link).state == link_status::State::up; }
 
 // the peer across link, returns nullopt when not available
 std::optional<Peer> peer_on(TunnelLink link) {

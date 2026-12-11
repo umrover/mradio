@@ -55,7 +55,7 @@ void led_task(void *) {
         set_led(SYSTEM_LED, system_ready);
         for (std::size_t index = 0; index < LINK_LEDS.size(); ++index) {
             const std::uint32_t acked =
-                link_status::snapshot(static_cast<Link>(index)).heartbeats_acked;
+                link_status::get_snapshot(static_cast<Link>(index)).heartbeats_acked;
             if (acked != acked_seen[index]) {
                 acked_seen[index] = acked;
                 last_ack_ms[index] = now;

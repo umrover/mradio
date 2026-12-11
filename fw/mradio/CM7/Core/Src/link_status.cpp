@@ -15,18 +15,19 @@ namespace mrover::link_status {
 
 namespace {
 
-// the monitor tasks, the drivers and the tcpip thread all touch these
-std::array<Snapshot, LINK_COUNT> links;
+std::array<Status, LINK_COUNT> statuses;
 
-Snapshot &entry(Link link) { return links[static_cast<std::size_t>(link)]; }
+Status &get_status(Link link) { return statuses[static_cast<std::size_t>(link)]; }
 
 struct Tap {
     netif *interface = nullptr;
-    netif_input_fn input = nullptr;
-    netif_linkoutput_fn linkoutput = nullptr;
+    netif_input_fn driver_input = nullptr;
+    netif_linkoutput_fn driver_linkoutput = nullptr;
 };
 
 std::array<Tap, LINK_COUNT> taps;
+
+Tap &get_tap(Link link) { return taps[static_cast<std::size_t>(link)]; }
 
 std::optional<Link> tapped_link(const netif *interface) {
     for (std::size_t index = 0; index < taps.size(); ++index) {
@@ -37,38 +38,39 @@ std::optional<Link> tapped_link(const netif *interface) {
     return std::nullopt;
 }
 
+// tap_netif installs this as the netif's input
 err_t counted_input(pbuf *packet, netif *interface) {
     const std::optional<Link> link = tapped_link(interface);
     if (!link) {
         return ERR_IF;
     }
     const std::uint16_t length = packet->tot_len;
-    const err_t result = taps[static_cast<std::size_t>(*link)].input(packet, interface);
+    const err_t result = get_tap(*link).driver_input(packet, interface);
     if (result == ERR_OK) {
         const CriticalSection lock;
-        entry(*link).rx_bytes += length;
+        get_status(*link).rx_bytes += length;
     }
     return result;
 }
 
+// tap_netif installs this as the netif's linkoutput
 err_t counted_linkoutput(netif *interface, pbuf *packet) {
     const std::optional<Link> link = tapped_link(interface);
     if (!link) {
         return ERR_IF;
     }
-    const err_t result = taps[static_cast<std::size_t>(*link)].linkoutput(interface, packet);
+    const err_t result = get_tap(*link).driver_linkoutput(interface, packet);
     if (result == ERR_OK) {
         const CriticalSection lock;
-        entry(*link).tx_bytes += packet->tot_len;
+        get_status(*link).tx_bytes += packet->tot_len;
     }
     return result;
 }
 
-void set_state(Snapshot &state, bool active, bool up) {
-    if (state.active != active || state.up != up) {
-        state.active = active;
-        state.up = up;
-        state.changed_ms = HAL_GetTick();
+void set_state(Status &status, State state) {
+    if (status.state != state) {
+        status.state = state;
+        status.changed_ms = HAL_GetTick();
     }
 }
 
@@ -76,55 +78,56 @@ void set_state(Snapshot &state, bool active, bool up) {
 
 void set_active(Link link, bool active) {
     const CriticalSection lock;
-    Snapshot &state = entry(link);
-    set_state(state, active, active && state.up);
+    Status &status = get_status(link);
+    if (!active) {
+        set_state(status, State::down);
+    }
+    else if (status.state == State::down) {
+        set_state(status, State::associating);
+    }
 }
 
 void set_up(Link link, bool up) {
     const CriticalSection lock;
-    Snapshot &state = entry(link);
-    set_state(state, state.active, state.active && up);
+    Status &status = get_status(link);
+    if (status.state != State::down) {
+        set_state(status, up ? State::up : State::associating);
+    }
 }
 
 void record_heartbeats(Link link, std::uint32_t sent, std::uint32_t acked,
                        std::optional<std::uint32_t> rtt_ms) {
     const CriticalSection lock;
-    Snapshot &state = entry(link);
-    state.heartbeats_sent = sent;
-    state.heartbeats_acked = acked;
-    state.rtt_ms = rtt_ms;
+    Status &status = get_status(link);
+    status.heartbeats_sent = sent;
+    status.heartbeats_acked = acked;
+    status.rtt_ms = rtt_ms;
 }
 
 void set_signal(Link link, std::optional<std::int32_t> rssi_dbm,
                 std::optional<std::int32_t> noise_dbm) {
     const CriticalSection lock;
-    entry(link).rssi_dbm = rssi_dbm;
-    entry(link).noise_dbm = noise_dbm;
+    Status &status = get_status(link);
+    status.rssi_dbm = rssi_dbm;
+    status.noise_dbm = noise_dbm;
 }
 
 void set_tx_stats(Link link, const TxStats &tx) {
     const CriticalSection lock;
-    entry(link).tx = tx;
+    get_status(link).tx = tx;
 }
 
-Snapshot snapshot(Link link) {
+Status get_snapshot(Link link) {
     const CriticalSection lock;
-    return entry(link);
+    return get_status(link);
 }
 
-std::string_view state_name(const Snapshot &link) {
-    if (link.up) {
-        return "up";
-    }
-    return link.active ? "associating" : "down";
-}
-
-void count_traffic(Link link, std::string_view local_ip) {
+void tap_netif(Link link, std::string_view local_ip) {
     const std::optional<std::uint32_t> address = config::parse_ipv4(local_ip);
     if (!address) {
         return;
     }
-    Tap &tap = taps[static_cast<std::size_t>(link)];
+    Tap &link_tap = get_tap(link);
     const TcpipCoreLock lock;
     netif *interface = nullptr;
     NETIF_FOREACH(interface) {
@@ -135,19 +138,21 @@ void count_traffic(Link link, std::string_view local_ip) {
     if (interface == nullptr) {
         return;
     }
-    const std::optional<Link> tapped = tapped_link(interface);
+    const std::optional<Link> previous_link = tapped_link(interface);
     if (interface->linkoutput == counted_linkoutput) {
-        if (tapped && *tapped != link) {
-            tap = taps[static_cast<std::size_t>(*tapped)];
-            taps[static_cast<std::size_t>(*tapped)] = {};
+        if (previous_link && *previous_link != link) {
+            link_tap = get_tap(*previous_link);
+            get_tap(*previous_link) = {};
         }
         return;
     }
-    if (tapped) {
-        taps[static_cast<std::size_t>(*tapped)] = {};
+    if (previous_link) {
+        get_tap(*previous_link) = {};
     }
-    tap = {.interface = interface, .input = interface->input, .linkoutput = interface->linkoutput};
-    // the drivers call input outside the core lock, so the tap has to land first
+    link_tap = {.interface = interface,
+                .driver_input = interface->input,
+                .driver_linkoutput = interface->linkoutput};
+    // fence to make sure tap lands first, not strictly needed
     std::atomic_signal_fence(std::memory_order_seq_cst);
     interface->input = counted_input;
     interface->linkoutput = counted_linkoutput;

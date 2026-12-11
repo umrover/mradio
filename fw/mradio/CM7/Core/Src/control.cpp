@@ -127,7 +127,8 @@ bool send_to_peer(const ArduinoJson::JsonDocument &message) {
     for (const Link link : {Link::halow, Link::wifi_2_4, Link::wifi_5}) {
         ip_addr_t address{};
         const std::string peer{peer_ip(link)};
-        if (link_status::snapshot(link).up && ipaddr_aton(peer.c_str(), &address) != 0) {
+        if (link_status::get_snapshot(link).state == link_status::State::up &&
+            ipaddr_aton(peer.c_str(), &address) != 0) {
             any_link_up = true;
             static_cast<void>(send_message(message, address, CONTROL_PORT));
         }

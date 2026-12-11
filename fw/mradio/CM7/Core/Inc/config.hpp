@@ -11,6 +11,7 @@
 
 #include "ArduinoJson.hpp"
 #include "PortRule.hpp"
+#include "link_status.hpp"
 #include "links.hpp"
 
 namespace mrover::config {
@@ -86,6 +87,10 @@ inline constexpr std::array<std::string_view, 3> enum_names<SubBand>{"low", "mid
 template <>
 inline constexpr std::array<std::string_view, 3> enum_names<PacketPriority>{"low", "medium",
                                                                             "high"};
+
+template <>
+inline constexpr std::array<std::string_view, 3> enum_names<link_status::State>{
+    "down", "associating", "up"};
 
 template <typename Enum>
 std::string_view enum_to_name(Enum val) {
