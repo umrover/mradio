@@ -13,8 +13,6 @@ namespace mrover::eth {
 
 netif &interface();
 
-void set_tunnel_link(TunnelLink link);
-
 // "down", or speed and duplex such as "100F"
 std::string_view link_state();
 
