@@ -514,8 +514,8 @@
       function addRuleRow(rule) {
         const row = rulesBody.insertRow();
         const priority = document.createElement("select");
-        for (const [index, name] of ["low", "medium", "high"].entries())
-          priority.add(new Option(`${index} (${name})`, index));
+        for (const name of ["low", "medium", "high"])
+          priority.add(new Option(name));
         priority.value = rule.priority;
         const link = document.createElement("select");
         for (const name of ["halow", "wifi"]) link.add(new Option(name));
@@ -551,7 +551,7 @@
           const [priority, link, portBegin, portEnd] =
             row.querySelectorAll("select, input");
           rules.push({
-            priority: Number(priority.value),
+            priority: priority.value,
             link: link.value,
             port_begin: Number(portBegin.value),
             port_end: Number(portEnd.value),
@@ -560,7 +560,7 @@
         return { port_rules: rules };
       }
 
-      addRuleButton.onclick = () => addRuleRow({ priority: 0 });
+      addRuleButton.onclick = () => addRuleRow({ priority: "low" });
       rulesForm.onsubmit = async (event) => {
         event.preventDefault();
         fillRules(
