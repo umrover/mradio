@@ -10,6 +10,7 @@
 
 #include "EthBridge.hpp"
 #include "PacketHandler.hpp"
+#include "PortRule.hpp"
 #include "RingBuffer.hpp"
 #include "cmsis_os2.h"
 #include "cy_network_buffer.h"
