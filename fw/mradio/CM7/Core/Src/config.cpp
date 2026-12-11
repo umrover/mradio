@@ -193,7 +193,10 @@ ApiResult<PortRule> read_port_rule(JsonVariantConst value, std::string_view path
         return fail(400, "missing_field", field_path(path, "port_end"), "");
     }
 
-    TRY_READ(priority, read_enum<PacketPriority>(value["priority"], field_path(path, "priority")));
+    TRY_READ(priority, read_int(value["priority"], field_path(path, "priority")));
+    if (*priority < 0 || *priority >= static_cast<std::int32_t>(NUM_PACKET_PRIORITIES)) {
+        return fail(400, "out_of_range", field_path(path, "priority"), "expected 0, 1 or 2");
+    }
     TRY_READ(tunnel_link, read_enum<TunnelLink>(value["link"], field_path(path, "link")));
     TRY_READ(port_begin, read_port(value, path, "port_begin"));
     TRY_READ(port_end, read_port(value, path, "port_end"));
@@ -203,7 +206,7 @@ ApiResult<PortRule> read_port_rule(JsonVariantConst value, std::string_view path
     }
 
     return PortRule{
-        .priority = *priority,
+        .priority = static_cast<PacketPriority>(*priority),
         .link = *tunnel_link,
         .port_begin = *port_begin,
         .port_end = *port_end,
@@ -596,7 +599,7 @@ void write_json(ArduinoJson::JsonVariant out, const Config &config) {
     const auto rules = out["port_rules"].to<ArduinoJson::JsonArray>();
     for (const PortRule &rule : config.port_rules) {
         const auto entry = rules.add<ArduinoJson::JsonObject>();
-        entry["priority"] = enum_to_name(rule.priority);
+        entry["priority"] = static_cast<int>(rule.priority);
         entry["link"] = enum_to_name(rule.link);
         entry["port_begin"] = rule.port_begin;
         entry["port_end"] = rule.port_end;

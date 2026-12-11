@@ -84,9 +84,6 @@ inline constexpr std::array<std::string_view, 2> enum_names<TunnelLink>{ "halow"
 template<>
 inline constexpr std::array<std::string_view, 3> enum_names<SubBand>{ "low", "mid", "high" };
 
-template<>
-inline constexpr std::array<std::string_view, 3> enum_names<PacketPriority>{ "low", "medium", "high" };
-
 template <typename Enum>
 std::string_view enum_to_name(Enum val) { return enum_names<Enum>[static_cast<size_t>(val)]; }
 

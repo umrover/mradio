@@ -74,7 +74,7 @@ Base URL `http://<radio-ip>/api`
 | `wifi_band`                 | string      | `5`, `2.4`              |
 | `tunnel_link`               | string      | `wifi`, `halow`         |
 | `port_rules`                | array       | up to 16 rules          |
-| `port_rules.<n>.priority`   | int         | `low`, `medium`, `high` |
+| `port_rules.<n>.priority`   | int         | 0 low, 1 medium, 2 high |
 | `port_rules.<n>.port_begin` | int         | 1 to 65535              |
 | `port_rules.<n>.port_end`   | int         | `port_begin` to 65535   |
 
