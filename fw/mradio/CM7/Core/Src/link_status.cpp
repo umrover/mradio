@@ -4,28 +4,19 @@
 #include <atomic>
 #include <cstddef>
 
-#include "FreeRTOS.h"
+#include "CriticalSection.hpp"
 #include "config.hpp"
 #include "lwip/def.h"
 #include "lwip/netif.h"
 #include "stm32h7xx_hal.h"
-#include "task.h"
 #include "tcpip_lock.hpp"
 
 namespace mrover::link_status {
 
 namespace {
 
-std::array<Snapshot, LINK_COUNT> links;
-
 // the monitor tasks, the drivers and the tcpip thread all touch these
-class CriticalSection {
-public:
-    CriticalSection() { taskENTER_CRITICAL(); }
-    ~CriticalSection() { taskEXIT_CRITICAL(); }
-    CriticalSection(const CriticalSection &) = delete;
-    CriticalSection &operator=(const CriticalSection &) = delete;
-};
+std::array<Snapshot, LINK_COUNT> links;
 
 Snapshot &entry(Link link) { return links[static_cast<std::size_t>(link)]; }
 

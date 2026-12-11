@@ -96,7 +96,6 @@ TunnelStats tunnel_stats;
 // only touched under the core lock
 std::array<RemoteMac, REMOTE_MAC_SLOTS> remote_macs;
 BufferSlot tunnel_rx_slot;
-PortRuleCache port_rules_cache;
 
 bool is_up(PortState state) { return state >= PortState::up_10_half; }
 
@@ -314,7 +313,7 @@ bool receive_frames() {
                             input_frame(frame, length);
                         }
                         if (!is_ours(frame)) {
-                            link = port_rules_cache.classify(frame, length).link;
+                            link = classify_frame(frame, length).link;
                         }
                         tunnel = tunnel || !is_ours(frame);
                     };
@@ -396,7 +395,7 @@ err_t on_tunnel_frame(pbuf *packet, netif *radio) {
         if (!is_ours(frame)) {
             to_port = true;
             if (!port_priority) {
-                port_priority = port_rules_cache.classify(frame, length).priority;
+                port_priority = classify_frame(frame, length).priority;
             }
         }
     };
@@ -504,7 +503,7 @@ err_t transmit(netif * /*interface*/, pbuf *packet) {
     const uint16_t header_len =
         static_cast<uint16_t>(std::min<std::size_t>(packet->tot_len, header.size()));
     pbuf_copy_partial(packet, header.data(), header_len, 0);
-    const PacketPriority priority = port_rules_cache.classify(header.data(), header_len).priority;
+    const PacketPriority priority = classify_frame(header.data(), header_len).priority;
     const bool pushed =
         rx_ring(priority).push(packet->tot_len, SlotType::SINGLE_FRAME, [packet](uint8_t *out) {
             pbuf_copy_partial(packet, out, packet->tot_len, 0);
