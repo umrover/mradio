@@ -4,6 +4,7 @@
 
 namespace mrover {
 
+// RAII wrapper for mutex
 class MutexLock {
 public:
     explicit MutexLock(osMutexId_t mutex) : m_mutex{mutex} {

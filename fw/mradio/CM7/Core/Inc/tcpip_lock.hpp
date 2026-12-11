@@ -4,6 +4,7 @@
 
 namespace mrover {
 
+// RAII wrapper for locking CM7 core
 class TcpipCoreLock {
 public:
     TcpipCoreLock() { LOCK_TCPIP_CORE(); }

@@ -13,6 +13,7 @@ using PatchDone = void (*)(std::uint32_t tag, std::optional<config::ApiError> er
 
 // call once the tcpip thread runs
 [[nodiscard]] bool init();
+
 // false when the queue is full
 [[nodiscard]] bool submit_patch(std::string body, std::uint32_t tag, PatchDone done);
 

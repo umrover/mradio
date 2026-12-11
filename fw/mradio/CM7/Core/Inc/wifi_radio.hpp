@@ -14,6 +14,7 @@
 
 namespace mrover {
 
+// Configurable wifi fields
 struct WifiTuning {
     WifiBand band = WifiBand::ghz5;
     uint8_t channel = 36;
@@ -30,28 +31,34 @@ public:
     WifiRadio &operator=(const WifiRadio &) = delete;
 
     bool init(const RadioConfig &config, const WifiTuning &tuning);
+
+    // Change wifi config
     bool retune(const WifiTuning &tuning);
     bool rejoin(); // for the station to explicitly drop and reconnect
-    WifiTuning tuning() const;
+    WifiTuning tuning() const; // Get current config
+
+    // Status and performance functions
     bool is_on() const { return m_on; }
     bool is_peer_up() const { return m_peer_up; }
     RadioSignal signal() const;
     link_status::TxStats sample_tx_stats();
-    // an AP rechecks its stations here, since a station leaving says nothing about the others
-    void poll_peer();
-    std::optional<uint32_t> ping(std::string_view peer_ip, uint32_t timeout_ms) const;
+
+    // Alive checks
+    void poll_peer(); // Only for AP, checks if each station is up
+    std::optional<uint32_t> ping(std::string_view peer_ip, uint32_t timeout_ms) const; // pings a peer
 
 private:
+    // Utilities
     bool is_ap() const { return m_role == RadioRole::ap; }
     cy_wcm_interface_t interface_type() const;
     bool restart_ap(const WifiTuning &tuning);
     bool start_ap(const WifiTuning &tuning);
-    void apply_tx_power(uint8_t dbm);
+    void apply_tx_power(uint8_t dbm); // Change tx power
     bool reconnect();
     bool start_join();
     static void join_task(void *argument);
-    bool on_own_band() const;
-    static void on_event(cy_wcm_event_t event, cy_wcm_event_data_t *event_data);
+    bool on_own_band() const; // Check if current channel is for the correct wifi band
+    static void on_event(cy_wcm_event_t event, cy_wcm_event_data_t *event_data); // Callback wifi events (ex. peer joins, leaves, etc.)
 
     osMutexId_t m_mutex = nullptr;
     osMutexId_t m_tuning_mutex = nullptr; // acquire AFTER m_mutex
