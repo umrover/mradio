@@ -12,6 +12,7 @@
 #include "link_status.hpp"
 #include "mutex_lock.hpp"
 #include "storage.hpp"
+#include "wifi_bands.hpp"
 
 namespace mrover::config {
 namespace {
@@ -24,34 +25,6 @@ using ApiResult = std::expected<T, ApiError>;
 // FCC limits
 constexpr std::int32_t TX_POWER_MIN_DBM = 0;
 constexpr std::int32_t TX_POWER_MAX_DBM = 30;
-
-struct ChannelLimits {
-    std::int32_t channel;
-    std::int32_t max_bw_mhz;
-    std::int32_t max_tx_power_dbm;
-};
-
-constexpr std::array<ChannelLimits, 11> WIFI_2_4_CHANNELS{{
-    {1, 40, 30},
-    {2, 40, 30},
-    {3, 40, 30},
-    {4, 40, 30},
-    {5, 40, 30},
-    {6, 40, 30},
-    {7, 40, 30},
-    {8, 40, 30},
-    {9, 40, 30},
-    {10, 40, 30},
-    {11, 40, 30},
-}};
-
-constexpr std::array<ChannelLimits, 25> WIFI_5_CHANNELS{{
-    {36, 80, 24},  {40, 80, 24},  {44, 80, 24},  {48, 80, 24},  {52, 80, 24},
-    {56, 80, 24},  {60, 80, 24},  {64, 80, 24},  {100, 80, 24}, {104, 80, 24},
-    {108, 80, 24}, {112, 80, 24}, {116, 80, 24}, {120, 80, 24}, {124, 80, 24},
-    {128, 80, 24}, {132, 80, 24}, {136, 80, 24}, {140, 80, 24}, {144, 80, 24},
-    {149, 80, 30}, {153, 80, 30}, {157, 80, 30}, {161, 80, 30}, {165, 20, 30},
-}};
 
 constexpr std::uint32_t ipv4(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t d) {
     return (a << 24) | (b << 16) | (c << 8) | d;
@@ -337,8 +310,8 @@ std::string retuned_field(std::string_view section, const Wifi &wifi, const Wifi
 }
 
 std::optional<ApiError> validate_wifi(std::string_view section, const Wifi &wifi,
-                                      std::span<const ChannelLimits> band) {
-    const auto limits = std::ranges::find(band, wifi.channel, &ChannelLimits::channel);
+                                      std::span<const wifi::ChannelLimits> band) {
+    const auto limits = std::ranges::find(band, wifi.channel, &wifi::ChannelLimits::channel);
     if (limits == band.end()) {
         return make_error(400, "out_of_range", field_path(section, "channel"),
                           "not a US channel for the band");
@@ -382,10 +355,10 @@ ApiResult<Config> read_valid_patch(std::string_view body) {
     if (auto error = validate_halow(candidate->halow)) {
         return std::unexpected(*error);
     }
-    if (auto error = validate_wifi("wifi_2_4", candidate->wifi_2_4, WIFI_2_4_CHANNELS)) {
+    if (auto error = validate_wifi("wifi_2_4", candidate->wifi_2_4, wifi::CHANNELS_2_4)) {
         return std::unexpected(*error);
     }
-    if (auto error = validate_wifi("wifi_5", candidate->wifi_5, WIFI_5_CHANNELS)) {
+    if (auto error = validate_wifi("wifi_5", candidate->wifi_5, wifi::CHANNELS_5)) {
         return std::unexpected(*error);
     }
     return candidate;
