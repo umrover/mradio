@@ -269,17 +269,7 @@ ApiResult<Config> read_patch(JsonVariantConst root, const Config &previous) {
         "role", "net", "halow", "wifi_2_4", "wifi_5", "wifi_band", "port_rules",
     };
     TRY_READ(object, read_object(root, "", fields));
-    TRY_READ(role_text, read_member(*object, "", "role", enum_to_name(previous.role), read_string));
-    Role role;
-    if (role_text == "base") {
-        role = Role::base;
-    }
-    else if (role_text == "rover") {
-        role = Role::rover;
-    }
-    else {
-        return make_error(400, "out_of_range", "role", "expected \"base\" or \"rover\"");
-    }
+    TRY_READ(role, read_member(*object, "", "role", previous.role, read_enum<Role>));
 
     TRY_READ(net, read_net((*object)["net"], "net", previous.net));
     TRY_READ(halow, read_halow((*object)["halow"], "halow", previous.halow));
@@ -290,7 +280,7 @@ ApiResult<Config> read_patch(JsonVariantConst root, const Config &previous) {
              read_member(*object, "", "port_rules", previous.port_rules, read_port_rules));
 
     return Config{
-        .role = role,
+        .role = *role,
         .net = *net,
         .halow = *halow,
         .wifi_2_4 = *wifi_2_4,
