@@ -369,7 +369,7 @@ err_t on_tunnel_frame(pbuf *packet, netif *radio) {
     const uint8_t slot_type = header[14];
     if (!from_peer(radio, header.data() + ETH_HWADDR_LEN) ||
         packet->tot_len < TUNNEL_HEADER_BYTES + ETH_HEADER_BYTES ||
-        packet->tot_len > TUNNEL_HEADER_BYTES + MTU ||
+        packet->tot_len > TUNNEL_HEADER_BYTES + MAX_FRAME_BYTES ||
         slot_type > static_cast<uint8_t>(SlotType::GROUPED_PACKET)) {
         tunnel_stats.failed.fetch_add(1, std::memory_order_relaxed);
         pbuf_free(packet);
@@ -479,7 +479,7 @@ void eth_task(void *) {
 
 // lwIP calls this only under the core lock
 err_t transmit(netif * /*interface*/, pbuf *packet) {
-    if (packet->tot_len < ETH_HEADER_BYTES || packet->tot_len > MTU) {
+    if (packet->tot_len < ETH_HEADER_BYTES || packet->tot_len > MAX_FRAME_BYTES) {
         count_drop(shared.rx_ring_dropped[static_cast<std::size_t>(PacketPriority::HIGH)]);
         return ERR_MEM;
     }

@@ -19,7 +19,7 @@ namespace mrover {
         // handles new ethernet frame
         void handleEthRx(const uint8_t* frame, uint16_t len) {
             // check for invalid frame
-            if (frame == nullptr || len < 14 || len > MTU) {
+            if (frame == nullptr || len < 14 || len > MAX_FRAME_BYTES) {
                 return;
             }
 
