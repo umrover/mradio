@@ -9,7 +9,7 @@
 namespace mrover {
 
 void set_port_rules(const PortRule *rules, std::size_t count) {
-    const std::uint32_t next = (shared.port_rules.active.load(std::memory_order_relaxed) & 1U) ^ 1U;
+    const std::uint32_t next = (shared.port_rules.active.load() & 1U) ^ 1U;
     PortRuleSet &set = shared.port_rules.sets[next];
     set.count = static_cast<std::uint32_t>(std::min(count, MAX_PORT_RULES));
     std::copy_n(rules, set.count, set.rules.begin());
