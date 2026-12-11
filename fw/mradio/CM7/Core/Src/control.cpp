@@ -144,13 +144,7 @@ std::uint32_t make_request(ArduinoJson::JsonDocument &request, std::string patch
 }
 
 std::optional<config::ApiError> sync_peer(const config::Change &change) {
-    std::string field = "tunnel_link";
-    if (change.retuned_link) {
-        field = change.retuned_field;
-    }
-    else if (change.wifi_band_changed) {
-        field = "wifi_band";
-    }
+    std::string field = change.retuned_link ? change.retuned_field : "wifi_band";
     ArduinoJson::JsonDocument request;
     const std::uint32_t id = make_request(request, config::peer_patch(change));
 

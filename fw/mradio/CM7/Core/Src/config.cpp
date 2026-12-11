@@ -284,8 +284,8 @@ ApiResult<Wifi> read_wifi(JsonVariantConst value, std::string_view path, const W
 }
 
 ApiResult<Config> read_patch(JsonVariantConst root, const Config &previous) {
-    constexpr std::array<std::string_view, 8> fields{
-        "role", "net", "halow", "wifi_2_4", "wifi_5", "wifi_band", "tunnel_link", "port_rules",
+    constexpr std::array<std::string_view, 7> fields{
+        "role", "net", "halow", "wifi_2_4", "wifi_5", "wifi_band", "port_rules",
     };
     TRY_READ(object, read_object(root, "", fields));
     TRY_READ(role_text, read_member(*object, "", "role", role_name(previous.role), read_string));
