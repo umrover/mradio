@@ -67,17 +67,13 @@ namespace mrover {
             }
 
             refresh(&shared.port_rules.count, sizeof(shared.port_rules.count) + sizeof(shared.port_rules.rules));
-            const std::uint32_t count = std::min<std::uint32_t>(shared.port_rules.count, MAX_PORT_RULES);
-            std::array<PortRule, MAX_PORT_RULES> next_rules{};
-            for (std::size_t i = 0; i < count; ++i) {
-                next_rules[i] = shared.port_rules.rules[i];
-            }
+            const std::uint32_t count = shared.port_rules.count;
+            std::vector<PortRule> new_rules(shared.port_rules.rules.begin(), shared.port_rules.rules.begin() + count);
             
             std::atomic_thread_fence(std::memory_order_acquire);
             const std::uint32_t seq2 = read_from_cm4(shared.port_rules.seq);
             if (seq1 == seq2) {
-                m_count = count;
-                m_rules = next_rules;
+                m_rules = std::move(new_rules);
                 m_seq = seq2;
                 return;
             }
@@ -111,8 +107,7 @@ namespace mrover {
         const std::uint16_t dst_port = static_cast<std::uint16_t>((static_cast<std::uint16_t>(frame[14U + ihl_bytes + 2U]) << 8) | frame[14U + ihl_bytes + 3U]);
         PacketPriority best = PacketPriority::LOW;
         TunnelLink link = TunnelLink::wifi;
-        for (std::size_t i = 0; i < m_count; ++i) {
-            const PortRule &rule = m_rules[i];
+        for (const auto& rule : m_rules) {
             if (dst_port >= rule.port_begin && dst_port <= rule.port_end) {
                 best = std::max(best, rule.priority);
                 // use min because halow < wifi

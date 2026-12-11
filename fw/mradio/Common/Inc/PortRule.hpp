@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <array>
+#include <vector>
 
 #include "TunnelLinks.hpp"
 #include "PacketInfo.hpp"
@@ -34,8 +35,7 @@ namespace mrover {
     class PortRuleCache {
     private:
         std::uint32_t m_seq{0};
-        std::uint32_t m_count{0};
-        std::array<PortRule, MAX_PORT_RULES> m_rules{};
+        std::vector<PortRule> m_rules{};
 
         void sync();
 
