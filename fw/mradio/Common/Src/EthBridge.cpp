@@ -1,6 +1,5 @@
 #include "EthBridge.hpp"
 
-#include <algorithm>
 #include <cstring>
 
 #include "FreeRTOS.h"
@@ -33,89 +32,13 @@ namespace mrover {
             counter.store(0);
         }
         shared.cm4_load_pct.store(0);
-        shared.port_rules.seq.store(0);
-        shared.port_rules.count = 0;
+        shared.port_rules.active.store(0);
+        shared.port_rules.sets = {};
         for (std::size_t i = 0; i < NUM_PACKET_PRIORITIES; ++i) {
             const auto priority = static_cast<PacketPriority>(i);
             tx_ring_bufs[i].init(HSEM_TX_RING, priority);
             rx_ring_bufs[i].init(HSEM_RX_RING, priority);
         }
-    }
-
-    // sets port priority rules, maximum of MAX_PORT_RULES allowed
-    void set_port_rules(const PortRule *rules, std::size_t count) {
-        const std::size_t clamped = std::min(count, MAX_PORT_RULES);
-        const std::uint32_t seq = shared.port_rules.seq.load(std::memory_order_relaxed);
-
-        shared.port_rules.seq.store(seq + 1, std::memory_order_release);
-        shared.port_rules.count = static_cast<std::uint32_t>(clamped);
-        for (std::size_t i = 0; i < clamped; ++i) {
-            shared.port_rules.rules[i] = rules[i];
-        }
-        shared.port_rules.seq.store(seq + 2, std::memory_order_release);
-    }
-
-    // copies shared port rules into local port rules cached copy
-    void PortRuleCache::sync() {
-        while (true) {
-            const std::uint32_t seq1 = read_from_cm4(shared.port_rules.seq);
-            if ((seq1 & 1U) != 0) {
-                continue;
-            }
-            if (seq1 == m_seq) {
-                return;
-            }
-
-            refresh(&shared.port_rules.count, sizeof(shared.port_rules.count) + sizeof(shared.port_rules.rules));
-            const std::uint32_t count = shared.port_rules.count;
-            std::vector<PortRule> new_rules(shared.port_rules.rules.begin(), shared.port_rules.rules.begin() + count);
-            
-            std::atomic_thread_fence(std::memory_order_acquire);
-            const std::uint32_t seq2 = read_from_cm4(shared.port_rules.seq);
-            if (seq1 == seq2) {
-                m_rules = std::move(new_rules);
-                m_seq = seq2;
-                return;
-            }
-        }
-    }
-
-    // classifies a packet's priority and if it is a udp packet
-    ClassifiedFrame PortRuleCache::classify(const std::uint8_t *frame, std::uint16_t len) {
-        if (frame == nullptr || len < 14) {
-            return {.priority = PacketPriority::HIGH, .link = TunnelLink::halow, .is_udp = false};
-        }
-
-        const std::uint16_t ether_type = static_cast<std::uint16_t>((static_cast<std::uint16_t>(frame[12]) << 8) | frame[13]);
-        if (ether_type != 0x0800 || len < 34) {
-            return {.priority = PacketPriority::HIGH, .link = TunnelLink::halow, .is_udp = false};
-        }
-
-        const std::uint8_t ver_ihl = frame[14];
-        const std::uint16_t ihl_bytes = static_cast<std::uint16_t>(ver_ihl & 0x0FU) * 4U;
-        const std::uint16_t frag_field = static_cast<std::uint16_t>((static_cast<std::uint16_t>(frame[20]) << 8) | frame[21]);
-        const std::uint8_t ip_proto = frame[23];
-
-        if ((ver_ihl >> 4) != 4 || ihl_bytes < 20 || ip_proto != 17 || (frag_field & 0x1FFFU) != 0 || len < 14U + ihl_bytes + 8U) {
-            return {.priority = PacketPriority::HIGH, .link = TunnelLink::halow, .is_udp = false};
-        }
-
-        if (read_from_cm4(shared.port_rules.seq) != m_seq) {
-            sync();
-        }
-
-        const std::uint16_t dst_port = static_cast<std::uint16_t>((static_cast<std::uint16_t>(frame[14U + ihl_bytes + 2U]) << 8) | frame[14U + ihl_bytes + 3U]);
-        PacketPriority best = PacketPriority::LOW;
-        TunnelLink link = TunnelLink::wifi;
-        for (const auto& rule : m_rules) {
-            if (dst_port >= rule.port_begin && dst_port <= rule.port_end) {
-                best = std::max(best, rule.priority);
-                // use min because halow < wifi
-                link = std::min(link, rule.link);
-            }
-        }
-
-        return {.priority = best, .link = link, .is_udp = true};
     }
 
     // copies a packet to ring buffer using dma

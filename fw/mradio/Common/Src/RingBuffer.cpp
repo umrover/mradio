@@ -90,7 +90,7 @@ namespace mrover {
 
     // pushes buffer into the ring buffer
     bool RingBufferBase::pushBytes(BufferSlot* buf, std::size_t capacity, const uint8_t* packet, uint16_t len, SlotType slot_type) {
-        if (packet == nullptr || len > MTU) {
+        if (packet == nullptr || len > MAX_FRAME_BYTES) {
             countDrop();
             return false;
         }

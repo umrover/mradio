@@ -84,7 +84,6 @@ void write_json(ArduinoJson::JsonVariant out, const Config &config);
 std::optional<std::uint32_t> parse_ipv4(std::string_view text);
 std::string format_ipv4(std::uint32_t address);
 std::string_view role_name(Role role);
-std::string_view sub_band_name(SubBand sub_band);
 std::string_view tunnel_link_name(TunnelLink link);
 std::string_view wifi_band_name(WifiBand band);
 

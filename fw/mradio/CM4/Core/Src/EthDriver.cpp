@@ -264,7 +264,7 @@ namespace mrover {
     // transmit an ethernet frame
     bool EthDriver::sendFrame(const uint8_t* frame, uint16_t len) {
         // check for invalid frame
-        if (frame == nullptr || len == 0 || len > MTU || !isLinkUp()) {
+        if (frame == nullptr || len == 0 || len > MAX_FRAME_BYTES || !isLinkUp()) {
             return false;
         }
 

@@ -9,7 +9,6 @@
 
 namespace mrover {
     PacketHandler packet_handler;
-    PortRuleCache port_rules_cache;
 
     extern "C" {
         // initialize ethernet driver
@@ -20,12 +19,12 @@ namespace mrover {
         // handles new ethernet frame
         void handleEthRx(const uint8_t* frame, uint16_t len) {
             // check for invalid frame
-            if (frame == nullptr || len < 14 || len > MTU) {
+            if (frame == nullptr || len < 14 || len > MAX_FRAME_BYTES) {
                 return;
             }
 
             // group udp packets by priority, non-udp packets are high by default
-            const ClassifiedFrame classified = port_rules_cache.classify(frame, len);
+            const ClassifiedFrame classified = classify_frame(frame, len);
             if (classified.is_udp && sizeof(uint16_t) + len <= GROUP_MAX_BYTES) {
                 packet_handler.groupPacket(frame, len, classified.priority);
                 return;

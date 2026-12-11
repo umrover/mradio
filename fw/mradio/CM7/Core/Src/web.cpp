@@ -199,7 +199,7 @@ void write_status(JsonDocument &json) {
 
     const JsonObject halow = json["links"]["halow"].to<JsonObject>();
     write_link_state(halow, halow_link, now_ms);
-    halow["sub_band"] = config::sub_band_name(running.halow.sub_band);
+    halow["sub_band"] = static_cast<int>(running.halow.sub_band);
     halow["bw_mhz"] = running.halow.bw_mhz;
     write_heartbeats(halow, halow_link);
 
