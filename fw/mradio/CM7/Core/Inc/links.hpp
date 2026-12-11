@@ -6,8 +6,10 @@
 
 namespace mrover {
 
+// Available links to send over
 enum class Link : std::uint8_t { halow, wifi_2_4, wifi_5 };
 
+// available wifi bands
 enum class WifiBand : std::uint8_t { ghz2_4, ghz5 };
 
 constexpr Link wifi_link(WifiBand band) {

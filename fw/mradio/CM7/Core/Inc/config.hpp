@@ -46,6 +46,7 @@ struct Config {
     std::vector<PortRule> port_rules;
 };
 
+// Error struct for web GUI
 struct ApiError {
     int status = 500;
     std::string code;
@@ -53,18 +54,21 @@ struct ApiError {
     std::string reason;
 };
 
+// Struct for changing a link via the GUI
 struct Change {
-    Config config;
-    std::optional<Link> retuned_link;
-    std::string retuned_field;
+    Config config; // Config for the new link
+    std::optional<Link> retuned_link; // The new link
+    std::string retuned_field; // What field changed, can only edit one at a time
     bool wifi_band_changed = false;
 
     bool shared() const { return retuned_link.has_value() || wifi_band_changed; }
 };
 
+// Construct error
 ApiError make_error(int status, std::string_view code, std::string_view field,
                     std::string_view reason);
 
+//  Return error as std::unexpected
 std::unexpected<ApiError> fail(int status, std::string_view code, std::string_view field,
                                std::string_view reason);
 
@@ -104,11 +108,14 @@ Config current();
 Role boot_role();
 
 [[nodiscard]] std::optional<ApiError> plan_patch(std::string_view body, Change &change);
+
 // skips the link rules, the sender already checked them
 [[nodiscard]] std::optional<ApiError> plan_peer_patch(std::string_view body, Change &change);
 std::string peer_patch(const Change &change);
+
 // the base resends this so a sync that lost its ack still converges
 std::string shared_patch();
+
 // only the control task commits
 [[nodiscard]] bool commit(Change change);
 
