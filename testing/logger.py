@@ -32,7 +32,7 @@ from multiprocessing.synchronize import Event as ProcessEvent
 from pathlib import Path
 from typing import TextIO, cast, override
 
-DEFAULT_RADIOS = {"rover": "10.1.0.7", "base": "10.1.0.6"}
+DEFAULT_RADIOS = {"rover": "10.1.0.6", "base": "10.1.0.7"}
 ROLES = ("rover", "base")
 LINKS = ("halow", "wifi_2_4", "wifi_5")
 SERIAL_DIR = Path("/dev/serial/by-id")
