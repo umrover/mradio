@@ -53,6 +53,8 @@ trimmed, uses lwIP and FreeRTOS from morselib
   - treats an AP-only interface as usable, since it is WHD's primary one
   - retries a lost join every second, where it backed off to 32 s
   - rejoins after a deauth, a disassoc or any other link loss, where only a beacon loss used to rejoin and the rest left the station down until the application reconnected
+  - runs timed rejoins on the WCM worker instead of the FreeRTOS timer task
+    - a rejoin blocks for seconds, and HaLow starts a timer per packet, so the timer queue filled and the next retry was lost for good
   - zeroes the AP it rejoins by BSSID, so the join scans every channel
     - only the security, SSID and BSSID were set, leaving channel, band and BSS type as stack garbage
     - mradio never sets a BSSID, so this branch never runs here

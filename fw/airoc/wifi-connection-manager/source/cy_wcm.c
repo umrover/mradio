@@ -3812,16 +3812,13 @@ static void sta_link_down_handler(void* arg)
 static void hanshake_retry_timer(cy_timer_callback_arg_t arg)
 {
     UNUSED_PARAMETER(arg);
-#ifdef COMPONENT_CAT5
+    /* mradio: on every platform, since a rejoin blocks for seconds and in the timer task that fills the timer queue and loses the next retry */
     cy_rslt_t result;
     result = cy_worker_thread_enqueue(&cy_wcm_worker_thread, handshake_error_callback, NULL);
     if (result != CY_RSLT_SUCCESS)
     {
         cy_wcm_log_msg(CYLF_MIDDLEWARE, CY_LOG_ERR, "L%d : %s() : Failed to send async event to n/w worker thread. Err = [%lu]\r\n", __LINE__, __FUNCTION__, result);
     }
-#else
-    handshake_error_callback(0);
-#endif
 }
 
 static void handshake_timeout_handler(cy_timer_callback_arg_t arg)

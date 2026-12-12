@@ -73,11 +73,11 @@ const char *wifi_local_ip() { return is_ap() ? WIFI_AP_IP : WIFI_STA_IP; }
 const char *wifi_peer_ip() { return is_ap() ? WIFI_STA_IP : WIFI_AP_IP; }
 
 template <typename LinkRadio>
-bool rejoin_if_quiet(LinkRadio &link_radio, const char *name,
+bool rejoin_if_quiet(LinkRadio &link_radio, const char *name, bool already_rejoining,
                      std::optional<uint32_t> &quiet_since_ms,
                      std::optional<uint32_t> last_reply_ms) {
     const uint32_t now_ms = HAL_GetTick();
-    if (!quiet_since_ms.has_value() || heard_recently(last_reply_ms) || !link_radio.is_peer_up()) {
+    if (!quiet_since_ms.has_value() || heard_recently(last_reply_ms) || already_rejoining) {
         quiet_since_ms = now_ms;
     }
     if (now_ms - *quiet_since_ms <= REJOIN_AFTER_MS) {
@@ -130,7 +130,8 @@ void halow_monitor_task(void *) {
     struct mmping_stats stats{};
     for (;;) {
         mmosal_task_sleep(PING_POLL_MS);
-        if (!is_ap() && rejoin_if_quiet(radio, "halow", quiet_since_ms, last_reply_ms)) {
+        if (!is_ap() &&
+            rejoin_if_quiet(radio, "halow", !radio.is_peer_up(), quiet_since_ms, last_reply_ms)) {
             continue;
         }
         const uint32_t now_ms = HAL_GetTick();
@@ -191,7 +192,7 @@ void wifi_monitor_task(void *) {
             quiet_since_ms.reset();
         }
         if (!is_ap()) {
-            static_cast<void>(rejoin_if_quiet(wifi, "wifi", quiet_since_ms, last_reply_ms));
+            rejoin_if_quiet(wifi, "wifi", wifi.is_joining(), quiet_since_ms, last_reply_ms);
         }
         wifi.poll_peer();
         link_status::tap_netif(link, wifi_local_ip());

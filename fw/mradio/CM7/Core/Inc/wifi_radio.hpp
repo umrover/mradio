@@ -40,6 +40,7 @@ public:
     // Status and performance functions
     bool is_on() const { return m_on; }
     bool is_peer_up() const { return m_peer_up; }
+    bool is_joining() const { return m_joining; }
     RadioSignal signal() const;
     link_status::TxStats sample_tx_stats();
 
