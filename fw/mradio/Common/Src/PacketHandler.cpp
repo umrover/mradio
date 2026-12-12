@@ -6,7 +6,7 @@
 
 namespace mrover {
     // groups ethernet frame into group_buf slot of its priority
-    void PacketHandler::groupPacket(const uint8_t* frame, uint16_t len, PacketPriority priority) {
+    void PacketHandler::groupPacket(const uint8_t* frame, uint16_t len, PacketPriority priority, TunnelLink link) {
         size_t slot = static_cast<size_t>(priority);
         uint16_t subframe_size = sizeof(len) + len;
 
@@ -16,13 +16,14 @@ namespace mrover {
         }
 
         // check if flush is needed
-        if (subframe_size + group_buf[slot].len > GROUP_MAX_BYTES) {
+        if (subframe_size + group_buf[slot].len > GROUP_MAX_BYTES || group_buf[slot].link != link) {
             flushGroup(priority);
         }
 
         // check for fresh group
         if (group_buf[slot].len == 0) {
             group_buf[slot].initial_time = HAL_GetTick();
+            group_buf[slot].link = link;
         }
 
         // write length header

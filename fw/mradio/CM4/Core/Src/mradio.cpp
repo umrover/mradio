@@ -26,7 +26,7 @@ namespace mrover {
             // group udp packets by priority, non-udp packets are high by default
             const ClassifiedFrame classified = classify_frame(frame, len);
             if (classified.is_udp && sizeof(uint16_t) + len <= GROUP_MAX_BYTES) {
-                packet_handler.groupPacket(frame, len, classified.priority);
+                packet_handler.groupPacket(frame, len, classified.priority, classified.link);
                 return;
             }
 

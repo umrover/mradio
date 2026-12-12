@@ -4,6 +4,7 @@
 #include <cstring>
 #include "PacketInfo.hpp"
 #include "RingBuffer.hpp"
+#include "TunnelLinks.hpp"
 
 #define GROUPING_DEADLINE 10 // deadline in ms before a group is flushed
 
@@ -13,6 +14,7 @@ namespace mrover {
         alignas(32) uint8_t payload[MAX_FRAME_BYTES] = {};
         uint32_t initial_time = 0;
         uint16_t len = 0;
+        TunnelLink link = TunnelLink::halow;
     };
 
     // class for handling grouping and degrouping packets
@@ -28,8 +30,8 @@ namespace mrover {
         // default packet handler constructor
         PacketHandler() = default;
 
-        // groups packet, flushes current group to its tx buffer if size will exceed GROUP_MAX_BYTES
-        void groupPacket(const uint8_t* frame, uint16_t len, PacketPriority priority);
+        // groups packet, flushes current group to its tx buffer if size will exceed GROUP_MAX_BYTES or the link differs
+        void groupPacket(const uint8_t* frame, uint16_t len, PacketPriority priority, TunnelLink link);
 
         // check if a group has reached its deadline, flush the group if so
         void checkDeadline(PacketPriority priority);
