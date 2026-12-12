@@ -3857,7 +3857,8 @@ static void handshake_error_callback(void *arg)
         cy_wcm_log_msg(CYLF_MIDDLEWARE, CY_LOG_ERR, "Unable to acquire WCM mutex \n");
         return;
     }
-    if (is_disconnect_triggered == true || is_connect_triggered == true || cy_wcm_is_connected_to_ap())
+    /* mradio: a disconnect clears the AP, so without one the application has taken over and this chain ends */
+    if (is_disconnect_triggered == true || is_connect_triggered == true || cy_wcm_is_connected_to_ap() || connected_ap_details.SSID.length == 0)
     {
         cy_wcm_log_msg(CYLF_MIDDLEWARE, CY_LOG_INFO,
         "is_disconnect_triggered(%d),cy_wcm_is_connected_to_ap()(%d) exit handshake_error_callback\n",
@@ -3903,7 +3904,7 @@ static void handshake_error_callback(void *arg)
              cy_wcm_log_msg(CYLF_MIDDLEWARE, CY_LOG_DEBUG, "wpa3_supplicant_sae_start returned res=%d\n", res);
         }
 
-        if (is_disconnect_triggered == true || is_connect_triggered == true || cy_wcm_is_connected_to_ap())
+        if (is_disconnect_triggered == true || is_connect_triggered == true || cy_wcm_is_connected_to_ap() || connected_ap_details.SSID.length == 0)
         {
             cy_wcm_log_msg(CYLF_MIDDLEWARE, CY_LOG_INFO,
             "is_disconnect_triggered(%d),cy_wcm_is_connected_to_ap()(%d) exit handshake_error_callback\n",

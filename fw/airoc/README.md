@@ -45,6 +45,8 @@ trimmed, uses lwIP and FreeRTOS from morselib
   - `whd_wifi_get_iovar_buffer` counts the iovar name inside the 1500-byte limit, where a 1536-byte request such as `counters` never sent and leaked 1548 bytes each try
   - `whd_wifi_get_iovar_buffer` copies no further than the reply reaches and zeroes the rest
   - `whd_wifi_switch_ap_chanspec` moves a running AP to a new chanspec, width included, after announcing it in beacons
+  - a join is accepted without a probe response event, which an AP found by its beacon never sends, where it tore the connection down after 3 s
+  - a join ends as soon as the chip reports it failed, where it waited out the full 13 s
 - `whd_ap.c` keeps a channel width the caller set instead of forcing 20 MHz
 - `whd_sdpcm.c`
   - `AC_QUEUE_SIZE` can be set from the build and is now the real limit, not one more
@@ -55,6 +57,7 @@ trimmed, uses lwIP and FreeRTOS from morselib
   - rejoins after a deauth, a disassoc or any other link loss, where only a beacon loss used to rejoin and the rest left the station down until the application reconnected
   - runs timed rejoins on the WCM worker instead of the FreeRTOS timer task
     - a rejoin blocks for seconds, and HaLow starts a timer per packet, so the timer queue filled and the next retry was lost for good
+  - ends its rejoin chain once the application disconnects, where it kept joining an empty SSID beside mradio's own join
   - zeroes the AP it rejoins by BSSID, so the join scans every channel
     - only the security, SSID and BSSID were set, leaving channel, band and BSS type as stack garbage
     - mradio never sets a BSSID, so this branch never runs here

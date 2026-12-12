@@ -35,6 +35,8 @@ namespace {
 SD_HandleTypeDef sdio_handle{};
 
 constexpr uint32_t JOIN_RETRY_MS = 1000;
+// longer than the 102.4 ms beacon interval, so a scan finds an AP that misses its probe
+constexpr uint32_t SCAN_DWELL_MS = 120;
 constexpr uint8_t MAX_AP_CLIENTS = 8;
 constexpr std::size_t STA_INFO_BUFFER_BYTES = 512;
 
@@ -205,6 +207,9 @@ bool WifiRadio::init(const RadioConfig &config, const WifiTuning &tuning) {
             !succeeded(whd_wifi_disable_powersave(interface), "disable powersave")) {
             return false;
         }
+        static_cast<void>(succeeded(
+            whd_wifi_set_ioctl_value(interface, WLC_SET_SCAN_UNASSOC_TIME, SCAN_DWELL_MS),
+            "scan dwell"));
     }
     instance = this;
     if (!succeeded(cy_wcm_register_event_callback(on_event), "event callback")) {
@@ -376,10 +381,10 @@ void WifiRadio::join_task(void *argument) {
             result = cy_wcm_connect_ap(&params, &address);
         }
         // the band can change while a connect runs, so it is checked against the current one
-        if (result == CY_RSLT_SUCCESS && radio->on_own_band()) {
-            break;
-        }
-        if (result == CY_RSLT_SUCCESS) {
+        if (succeeded(result, "join")) {
+            if (radio->on_own_band()) {
+                break;
+            }
             std::printf("wifi: joined on the old band, leaving\n");
             const DefaultNetifKeeper keep_halow_default;
             static_cast<void>(succeeded(cy_wcm_disconnect_ap(), "disconnect"));

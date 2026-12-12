@@ -1977,7 +1977,8 @@ static uint32_t whd_wifi_join_wait_for_complete(whd_interface_t ifp, cy_semaphor
     {
         result = cy_rtos_get_semaphore(semaphore, DEFAULT_JOIN_SEMAPHORE_TIMEOUT, WHD_FALSE);
         whd_assert("Get semaphore failed", (result == CY_RSLT_SUCCESS) || (result == CY_RTOS_TIMEOUT) );
-        REFERENCE_DEBUG_ONLY_VARIABLE(result);
+        /* mradio: the event handler only signals once the attempt is over, so a failed one is not waited out for 13 s */
+        const whd_bool_t attempt_over = (result == CY_RSLT_SUCCESS) ? WHD_TRUE : WHD_FALSE;
 
         result = whd_wifi_is_ready_to_transceive(ifp);
 
@@ -1996,7 +1997,7 @@ static uint32_t whd_wifi_join_wait_for_complete(whd_interface_t ifp, cy_semaphor
                 if (done) WPRINT_WHD_INFO( ("%s: JOIN_RESPONSE_TIMEOUT!\n", __func__) );
                 break;
             default:
-                done = (whd_bool_t)((current_time - start_time) >= DEFAULT_JOIN_ATTEMPT_TIMEOUT);
+                done = (whd_bool_t)(attempt_over || (current_time - start_time) >= DEFAULT_JOIN_ATTEMPT_TIMEOUT);
                 if (done) WPRINT_WHD_INFO( ("%s: JOIN_ATTEMPT_TIMEOUT!\n", __func__) );
                 break;
         }
@@ -2024,7 +2025,13 @@ static uint32_t whd_wifi_check_join_status(whd_interface_t ifp)
         WPRINT_WHD_ERROR( ("%s: Bad interface %d\n", __FUNCTION__, ifp->bsscfgidx) );
         return WHD_INVALID_JOIN_STATUS;
     }
-    switch (whd_driver->internal_info.whd_join_status[ifp->bsscfgidx])
+    uint32_t join_status = whd_driver->internal_info.whd_join_status[ifp->bsscfgidx];
+    /* mradio: an AP found by its beacon sends no probe response event, and without one a finished join was torn down */
+    if ( (join_status & JOIN_AUTHENTICATED) != 0 )
+    {
+        join_status |= JOIN_PROBE_RESPONSE;
+    }
+    switch (join_status)
     {
         case JOIN_NO_NETWORKS:
             return WHD_NETWORK_NOT_FOUND;
@@ -2061,7 +2068,7 @@ static uint32_t whd_wifi_check_join_status(whd_interface_t ifp)
             return WHD_NOT_KEYED;
 
         default:
-            if (whd_driver->internal_info.whd_join_status[ifp->bsscfgidx] & JOIN_PROBE_RESPONSE)
+            if (join_status & JOIN_PROBE_RESPONSE)
             {
                 return WHD_JOIN_IN_PROGRESS;
             }
