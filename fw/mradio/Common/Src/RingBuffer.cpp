@@ -61,21 +61,36 @@ namespace mrover {
         }
     }
 
+    // gets the slot at a ring index after dropping CM7's cached copy of it
+    const BufferSlot& RingBufferBase::slotAt(const BufferSlot* buf, std::size_t capacity, std::uint32_t index) {
+        const BufferSlot& slot = buf[index % capacity];
+        refresh(&slot, sizeof slot);
+        return slot;
+    }
+
     // gets the next available slot
     const BufferSlot* RingBufferBase::front(const BufferSlot* buf, std::size_t capacity) const {
         if (isEmpty()) {
             return nullptr;
         }
-        
-        const BufferSlot* const slot = &buf[m_tail.load(std::memory_order_relaxed) % capacity];
-        refresh(slot, sizeof *slot);
-
-        return slot;
+        return &slotAt(buf, capacity, m_tail.load(std::memory_order_relaxed));
     }
 
     // commits a pop to producer core
     void RingBufferBase::commitPop() {
         m_tail.store(m_tail.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+    }
+
+    // frees the leading slots marked in finished, which has one bit per slot
+    void RingBufferBase::releaseFinished(std::uint32_t& finished, std::size_t capacity) {
+        while (!isEmpty()) {
+            const std::uint32_t slot_bit = 1U << (m_tail.load(std::memory_order_relaxed) % capacity);
+            if ((finished & slot_bit) == 0) {
+                return;
+            }
+            finished &= ~slot_bit;
+            commitPop();
+        }
     }
 
     // counts a drop for the ring buffer
@@ -89,7 +104,7 @@ namespace mrover {
     }
 
     // pushes buffer into the ring buffer
-    bool RingBufferBase::pushBytes(BufferSlot* buf, std::size_t capacity, const uint8_t* packet, uint16_t len, SlotType slot_type) {
+    bool RingBufferBase::pushBytes(BufferSlot* buf, std::size_t capacity, const uint8_t* packet, uint16_t len, SlotType slot_type, TunnelLink link) {
         if (packet == nullptr || len > MAX_FRAME_BYTES) {
             countDrop();
             return false;
@@ -103,6 +118,7 @@ namespace mrover {
 
         slot->slot_type = slot_type;
         slot->len = len;
+        slot->link = link;
         copy_to_ring(slot->packet.data(), packet, len);
         commitPush();
         return true;

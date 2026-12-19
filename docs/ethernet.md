@@ -3,15 +3,18 @@
 ## Packet grouping
 
 - The grouping code is Nate's from `ethernet_dev`, in `Common/Inc/PacketHandler.hpp` and `Common/Inc/PacketInfo.hpp`.
-- CM4 runs the MAC in promiscuous mode and gives each received frame a priority from the port rules in config, see `PortRuleCache::classify` in `Common/Src/EthBridge.cpp`.
-  - Unfragmented UDP over IPv4 takes the highest priority among the rules matching its destination port, or low when none match, and is grouped by that priority.
-  - Everything else is high and crosses to CM7 alone.
+- CM4 runs the MAC in promiscuous mode and gives each received frame a priority and a link from the port rules in config, see `FrameClassifier` in `Common/Src/PortRule.cpp`.
+  - UDP over IPv4 takes the highest priority among the rules matching its destination port, and HaLow when any of them names it.
+  - UDP that matches no rule is low and goes over Wi-Fi.
+  - Later fragments of a UDP datagram follow its first fragment, the only one that carries the port.
+  - Everything else is high, goes over HaLow and crosses to CM7 alone.
+- UDP is grouped by priority and link, so every frame in a group is bound for the same radio.
 - A group is a run of frames, each behind a 2-byte little-endian length, up to 1529 bytes in all.
   - That keeps a group within HaLow's 1530 bytes once the tunnel adds its slot type byte.
   - It is sent when the next frame would not fit, or 10 ms after its first frame.
   - A frame too big to fit a group alone crosses as a single frame.
 - Frames cross the cores in one ring per priority each way, and each side drains the highest priority ring that holds a frame first.
-- Each `BufferSlot` in the rings says whether it holds one frame or a group.
+- Each `BufferSlot` in the rings says whether it holds one frame or a group, and toward the radios which link it goes over.
 - CM7 tunnels a group whole, and only ungroups it to find the frames for its own lwIP.
 - The peer's CM7 ungroups it the same way, then queues it whole toward its port at the priority its own rules give the first frame bound for the port.
   - lwIP's own frames toward the port are classified the same way.
@@ -35,7 +38,8 @@
   - The radio learns those MACs from the tunnel and forgets them after 5 minutes.
 - The bridge's netif counts as linked while the port or the tunnel is up, so a radio with no cable still answers through the tunnel.
 - `eth: tunnel` lines on the console count packets sent, received, dropped for no link and failed.
-- The tunnel sends over the link `tunnel_link` names in config, Wi-Fi by default, and never fails over to the other.
+- The tunnel sends each frame from the port over the link its port rule names, and never fails over to the other.
+  - lwIP's own frames are the exception. They go over Wi-Fi, or HaLow while Wi-Fi is down.
 
 ## Frame size
 
@@ -52,6 +56,7 @@
 
 - The tunnel uses at most 12 frames of WHD's 16-frame queue, and stops while HaLow's packet pool is paused.
   - The rest stays for heartbeats and ARP, so a saturated link is not marked down and failed over to HaLow.
-- A frame the radio cannot take stays at the head of the ring.
+- A frame the radio cannot take stays in its ring, and CM7 skips past it to frames for the other link.
+  - The two links share each priority's 16 slots, so a stall that fills a ring still blocks the other link at that priority.
   - WHD wakes the bridge each time it frees a frame, and HaLow is retried every 1 ms.
   - The ring then fills, and CM4 drops the excess at the port.

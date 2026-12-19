@@ -7,6 +7,7 @@
 #include <type_traits>
 
 #include "PacketInfo.hpp"
+#include "TunnelLinks.hpp"
 
 #define TX_RB_CAPACITY 16 // capacity of each tx ring buffer
 #define RX_RB_CAPACITY 16 // capacity of each rx ring buffer
@@ -17,6 +18,7 @@ namespace mrover {
         std::array<uint8_t, MAX_FRAME_BYTES> packet{}; // raw packet
         uint16_t len = 0; // length of the packet
         SlotType slot_type = SlotType::SINGLE_FRAME; // single frame or grouped frames
+        TunnelLink link = TunnelLink::halow; // link to send over, only set in tx rings
     };
 
     // shared memory ring buffer implementation
@@ -36,8 +38,14 @@ namespace mrover {
         // publishes a newly filled slot to consumer core
         void commitPush();
 
+        // gets the slot at a ring index after dropping CM7's cached copy of it
+        static const BufferSlot& slotAt(const BufferSlot* buf, std::size_t capacity, std::uint32_t index);
+
         // gets the next available slot
         const BufferSlot* front(const BufferSlot* buf, std::size_t capacity) const;
+
+        // frees the leading slots marked in finished, which has one bit per slot
+        void releaseFinished(std::uint32_t& finished, std::size_t capacity);
 
         // commits a pop to producer core
         void commitPop();
@@ -46,7 +54,7 @@ namespace mrover {
         void countDrop() const;
 
         // pushes buffer into the ring buffer
-        bool pushBytes(BufferSlot* buf, std::size_t capacity, const uint8_t* packet, uint16_t len, SlotType slot_type);
+        bool pushBytes(BufferSlot* buf, std::size_t capacity, const uint8_t* packet, uint16_t len, SlotType slot_type, TunnelLink link);
 
     public:
         // initialize ring buffer
@@ -70,8 +78,8 @@ namespace mrover {
         std::size_t size() const { return RingBufferBase::size(Capacity); }
 
         // pushes a contiguous packet into the end of the buffer, returns false on failure
-        bool push(const uint8_t* packet, uint16_t len, SlotType slot_type = SlotType::SINGLE_FRAME) {
-            return pushBytes(m_buf.data(), Capacity, packet, len, slot_type);
+        bool push(const uint8_t* packet, uint16_t len, SlotType slot_type, TunnelLink link = TunnelLink::halow) {
+            return pushBytes(m_buf.data(), Capacity, packet, len, slot_type, link);
         }
 
         // pushes a packet into the end of the buffer by writing directly into the slot, returns false on failure
@@ -115,6 +123,28 @@ namespace mrover {
 
             commitPop();
             return true;
+        }
+
+        // offers unfinished slots oldest first until fn accepts one, so a refused slot does not block later ones
+        template <typename Fn>
+        bool takeFirst(std::uint32_t& finished, Fn&& fn) {
+            static_assert(Capacity <= 32);
+            if (isEmpty()) {
+                return false;
+            }
+            const std::uint32_t head = m_head.load(std::memory_order_acquire);
+            for (std::uint32_t index = m_tail.load(std::memory_order_relaxed); index != head; ++index) {
+                const std::uint32_t slot_bit = 1U << (index % Capacity);
+                if ((finished & slot_bit) != 0) {
+                    continue;
+                }
+                if (fn(slotAt(m_buf.data(), Capacity, index), slot_bit)) {
+                    finished |= slot_bit;
+                    releaseFinished(finished, Capacity);
+                    return true;
+                }
+            }
+            return false;
         }
     };
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include "PacketInfo.hpp"
@@ -14,31 +15,34 @@ namespace mrover {
         alignas(32) uint8_t payload[MAX_FRAME_BYTES] = {};
         uint32_t initial_time = 0;
         uint16_t len = 0;
-        TunnelLink link = TunnelLink::halow;
     };
 
     // class for handling grouping and degrouping packets
     class PacketHandler {
     private:
-        // grouping buffer per packet priority
-        GroupSlot group_buf[NUM_PACKET_PRIORITIES];
+        // grouping buffer per packet priority and link
+        std::array<std::array<GroupSlot, NUM_TUNNEL_LINKS>, NUM_PACKET_PRIORITIES> group_buf{};
+
+        GroupSlot& groupFor(PacketPriority priority, TunnelLink link) {
+            return group_buf[static_cast<std::size_t>(priority)][static_cast<std::size_t>(link)];
+        }
 
         // flushes a packet group to its tx buffer
-        void flushGroup(PacketPriority priority);
+        void flushGroup(PacketPriority priority, TunnelLink link);
 
     public:
         // default packet handler constructor
         PacketHandler() = default;
 
-        // groups packet, flushes current group to its tx buffer if size will exceed GROUP_MAX_BYTES or the link differs
+        // groups packet, flushes current group to its tx buffer if size will exceed GROUP_MAX_BYTES
         void groupPacket(const uint8_t* frame, uint16_t len, PacketPriority priority, TunnelLink link);
 
         // check if a group has reached its deadline, flush the group if so
-        void checkDeadline(PacketPriority priority);
+        void checkDeadline(PacketPriority priority, TunnelLink link);
 
         // degroups container into individual ethernet frames
         template <typename Callback>
-        void degroupPackets(const uint8_t* grouped_packet, uint16_t total_len, Callback&& callback) {
+        static void degroupPackets(const uint8_t* grouped_packet, uint16_t total_len, Callback&& callback) {
             size_t offset = 0;
 
             while (offset + sizeof(uint16_t) <= total_len) {

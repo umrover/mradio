@@ -35,8 +35,30 @@ struct ClassifiedFrame {
     bool is_udp = false; // for CM4 to never group TCP traffic
 };
 
-// frame must hold a full Ethernet header, callers drop anything shorter
-ClassifiedFrame classify_frame(const std::uint8_t *frame, std::uint16_t len);
+// only a datagram's first fragment carries its port, so later ones reuse the first one's result
+class FrameClassifier {
+public:
+    // frame must hold a full Ethernet header, callers drop anything shorter
+    ClassifiedFrame classify(const std::uint8_t *frame, std::uint16_t len);
+
+private:
+    // IPv4 identification, source and destination
+    using DatagramKey = std::array<std::uint8_t, 10>;
+
+    struct FragmentedDatagram {
+        DatagramKey key{};
+        ClassifiedFrame classified{};
+        bool used = false;
+    };
+
+    static constexpr std::size_t MAX_FRAGMENTED_DATAGRAMS = 8;
+
+    FragmentedDatagram *find(const DatagramKey &key);
+    void remember(const DatagramKey &key, const ClassifiedFrame &classified);
+
+    std::array<FragmentedDatagram, MAX_FRAGMENTED_DATAGRAMS> m_datagrams{};
+    std::size_t m_next = 0;
+};
 
 // updates shared in memory struct as well as writes through to flash
 void set_port_rules(const PortRule *rules, std::size_t count);

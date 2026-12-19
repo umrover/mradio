@@ -96,6 +96,7 @@ std::optional<ip_addr_t> wifi_peer;
 TunnelStats tunnel_stats;
 // only touched under the core lock
 std::array<RemoteMac, REMOTE_MAC_SLOTS> remote_macs;
+FrameClassifier port_classifier;
 BufferSlot tunnel_rx_slot;
 
 bool is_up(PortState state) { return state >= PortState::up_10_half; }
@@ -291,71 +292,87 @@ void input_frame(const uint8_t *bytes, uint16_t length) {
     }
 }
 
-// set once the front slot reached lwIP, so a retry after backpressure only resends the tunnel copy
-std::array<bool, NUM_PACKET_PRIORITIES> front_delivered{};
+// one bit per slot of a TX ring
+struct RingProgress {
+    uint32_t finished = 0;
+    // reached lwIP, so a retry after backpressure only resends the tunnel copy
+    uint32_t delivered = 0;
+};
 
-// true when the radio pushed back, leaving the rest in the ring for CM4 to drop at the port
-bool receive_frames() {
-    PacketHandler packet_handler;
-    while (true) {
-        bool popped = false;
-        bool backlogged = false;
-        for (std::size_t i = NUM_PACKET_PRIORITIES; i-- > 0;) {
-            const auto priority = static_cast<PacketPriority>(i);
-            if (tx_ring(priority).pop([&](const BufferSlot &slot) {
-                    bool tunnel = false;
-                    TunnelLink link = TunnelLink::halow;
-                    const auto handle = [&tunnel, &link, i](const uint8_t *frame, uint16_t length) {
-                        if (length < ETH_HEADER_BYTES) {
-                            return;
-                        }
-                        if (!front_delivered[i] && for_lwip(frame)) {
-                            input_frame(frame, length);
-                        }
-                        if (!is_ours(frame)) {
-                            link = classify_frame(frame, length).link;
-                        }
-                        tunnel = tunnel || !is_ours(frame);
-                    };
-                    if (slot.slot_type == SlotType::GROUPED_PACKET) {
-                        packet_handler.degroupPackets(slot.packet.data(), slot.len, handle);
-                    }
-                    else {
-                        handle(slot.packet.data(), slot.len);
-                    }
-                    front_delivered[i] = true;
-                    if (tunnel) {
-                        const TcpipCoreLock lock;
-                        pbuf *const body = pbuf_alloc_reference(
-                            const_cast<uint8_t *>(slot.packet.data()), slot.len, PBUF_REF);
-                        SendResult result = SendResult::failed;
-                        if (body == nullptr) {
-                            tunnel_stats.failed.fetch_add(1, std::memory_order_relaxed);
-                        }
-                        else {
-                            result = send_to_peer(peer_on(link), slot.slot_type, body);
-                            pbuf_free(body);
-                        }
-                        if (result == SendResult::backlogged) {
-                            tunnel_stats.backlogged.fetch_add(1, std::memory_order_relaxed);
-                            backlogged = true;
-                            return false;
-                        }
-                    }
-                    front_delivered[i] = false;
-                    return true;
-                })) {
-                popped = true;
-                break;
-            }
-            if (backlogged) {
-                return true;
-            }
+using StalledLinks = std::array<bool, NUM_TUNNEL_LINKS>;
+
+std::array<RingProgress, NUM_PACKET_PRIORITIES> tx_progress{};
+
+SendResult tunnel_slot(const BufferSlot &slot) {
+    const TcpipCoreLock lock;
+    pbuf *const body =
+        pbuf_alloc_reference(const_cast<uint8_t *>(slot.packet.data()), slot.len, PBUF_REF);
+    if (body == nullptr) {
+        tunnel_stats.failed.fetch_add(1, std::memory_order_relaxed);
+        return SendResult::failed;
+    }
+    const SendResult result = send_to_peer(peer_on(slot.link), slot.slot_type, body);
+    pbuf_free(body);
+    if (result == SendResult::backlogged) {
+        tunnel_stats.backlogged.fetch_add(1, std::memory_order_relaxed);
+    }
+    return result;
+}
+
+// false when the slot has to wait for its radio
+bool forward_slot(const BufferSlot &slot, uint32_t slot_bit, uint32_t &delivered,
+                  StalledLinks &stalled) {
+    bool &link_stalled = stalled[static_cast<std::size_t>(slot.link)];
+    const bool already_delivered = (delivered & slot_bit) != 0;
+    if (already_delivered && link_stalled) {
+        return false;
+    }
+    bool tunnel = false;
+    const auto handle = [&tunnel, already_delivered](const uint8_t *frame, uint16_t length) {
+        if (length < ETH_HEADER_BYTES) {
+            return;
         }
-        if (!popped) {
-            return false;
+        if (!already_delivered && for_lwip(frame)) {
+            input_frame(frame, length);
+        }
+        tunnel = tunnel || !is_ours(frame);
+    };
+    if (slot.slot_type == SlotType::GROUPED_PACKET) {
+        PacketHandler::degroupPackets(slot.packet.data(), slot.len, handle);
+    }
+    else {
+        handle(slot.packet.data(), slot.len);
+    }
+    if (tunnel && !link_stalled) {
+        link_stalled = tunnel_slot(slot) == SendResult::backlogged;
+    }
+    if (tunnel && link_stalled) {
+        delivered |= slot_bit;
+        return false;
+    }
+    delivered &= ~slot_bit;
+    return true;
+}
+
+bool forward_next_slot(StalledLinks &stalled) {
+    for (std::size_t i = NUM_PACKET_PRIORITIES; i-- > 0;) {
+        RingProgress &progress = tx_progress[i];
+        if (tx_ring(static_cast<PacketPriority>(i))
+                .takeFirst(progress.finished, [&](const BufferSlot &slot, uint32_t slot_bit) {
+                    return forward_slot(slot, slot_bit, progress.delivered, stalled);
+                })) {
+            return true;
         }
     }
+    return false;
+}
+
+// true when a radio pushed back, leaving its slots in the rings while the other link keeps sending
+bool receive_frames() {
+    StalledLinks stalled{};
+    while (forward_next_slot(stalled)) {
+    }
+    return std::find(stalled.begin(), stalled.end(), true) != stalled.end();
 }
 
 // lwIP frees packet unless this returns ERR_OK
@@ -395,13 +412,12 @@ err_t on_tunnel_frame(pbuf *packet, netif *radio) {
         if (!is_ours(frame)) {
             to_port = true;
             if (!port_priority) {
-                port_priority = classify_frame(frame, length).priority;
+                port_priority = port_classifier.classify(frame, length).priority;
             }
         }
     };
     if (tunnel_rx_slot.slot_type == SlotType::GROUPED_PACKET) {
-        PacketHandler packet_handler;
-        packet_handler.degroupPackets(tunnel_rx_slot.packet.data(), tunnel_rx_slot.len, handle);
+        PacketHandler::degroupPackets(tunnel_rx_slot.packet.data(), tunnel_rx_slot.len, handle);
     }
     else {
         handle(tunnel_rx_slot.packet.data(), tunnel_rx_slot.len);
@@ -503,7 +519,7 @@ err_t transmit(netif * /*interface*/, pbuf *packet) {
     const uint16_t header_len =
         static_cast<uint16_t>(std::min<std::size_t>(packet->tot_len, header.size()));
     pbuf_copy_partial(packet, header.data(), header_len, 0);
-    const PacketPriority priority = classify_frame(header.data(), header_len).priority;
+    const PacketPriority priority = port_classifier.classify(header.data(), header_len).priority;
     const bool pushed =
         rx_ring(priority).push(packet->tot_len, SlotType::SINGLE_FRAME, [packet](uint8_t *out) {
             pbuf_copy_partial(packet, out, packet->tot_len, 0);

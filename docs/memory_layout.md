@@ -28,6 +28,7 @@ From `arm-none-eabi-size -A` built with Release
   - The names follow Nate's `ethernet_dev` code. `tx_ring_bufs` carries frames from Ethernet toward the radios in 16 slots per priority and `rx_ring_bufs` carries them back in 16, both in `Common/Inc/RingBuffer.hpp`.
   - CM4's side is `EthDriver` and `mradio.cpp`, where `handleEthRx` fills `tx_ring_bufs` and `checkRxBuf` empties `rx_ring_bufs`.
   - Each reader takes from the highest priority ring that holds a frame first.
+  - CM7 can finish slots out of order when one link stalls, and keeps its own bitmask of them until the ring's tail passes.
   - A writer fills a slot in place between `reserve` and `push`, and a reader uses it in place between `front` and `pop`.
   - Each ring has one producer core and one consumer core, so ordered loads and stores of the indices are enough.
   - The producer releases a hardware semaphore after a push, which interrupts the other core. HSEM 1 wakes CM7 and HSEM 2 wakes CM4, and HSEM 0 stays the boot handshake.

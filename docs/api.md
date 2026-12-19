@@ -72,21 +72,19 @@ Base URL `http://<radio-ip>/api`
 | `wifi_5.bw_mhz`             | int         | 20, 40, 80              |
 | `wifi_5.tx_power_dbm`       | int         | 0 to 24 or 0 to 30      |
 | `wifi_band`                 | string      | `5`, `2.4`              |
-| `tunnel_link`               | string      | `wifi`, `halow`         |
 | `port_rules`                | array       | up to 16 rules          |
-| `port_rules.<n>.priority`   | int         | `low`, `medium`, `high` |
+| `port_rules.<n>.priority`   | string      | `low`, `medium`, `high` |
+| `port_rules.<n>.link`       | string      | `halow`, `wifi`         |
 | `port_rules.<n>.port_begin` | int         | 1 to 65535              |
 | `port_rules.<n>.port_end`   | int         | `port_begin` to 65535   |
 
 - `wifi_band` picks the band Wi-Fi runs on, `5` by default, since the chip runs one band at a time
-- `tunnel_link` is the one link the Ethernet tunnel sends over, `wifi` by default
-  - it never fails over, so while that link is down the tunnel carries nothing
-  - forcing `halow` measures HaLow while Wi-Fi is also up
-- each port rule gives every port from `port_begin` to `port_end` its priority
-  - a port in several ranges takes the highest of their priorities
-  - the rules match the destination port of UDP over IPv4, and a datagram whose port is in no range is `low`
-  - all other traffic is `high`
-  - a patch with `port_rules` replaces the whole list, and every rule needs all three fields
+- each port rule gives every port from `port_begin` to `port_end` its priority and link
+  - a port in several ranges takes the highest of their priorities, and `halow` if any of them names it
+  - a link never fails over, so while it is down its traffic is dropped
+  - the rules match the destination port of UDP over IPv4, and a datagram whose port is in no range is `low` over `wifi`
+  - all other traffic is `high` over `halow`
+  - a patch with `port_rules` replaces the whole list, and every rule needs all four fields
   - each radio orders the traffic entering its port and the traffic leaving through it by its own rules
 
 ## ConfigPatch
@@ -100,13 +98,13 @@ Any subset* of config
 | `role`, `net`                               | this radio only | on next reboot |
 | `halow.sub_band`, `halow.bw_mhz`            | both radios     | immediately    |
 | `wifi_<band>.channel`, `wifi_<band>.bw_mhz` | both radios     | immediately    |
-| `wifi_band`, `tunnel_link`                  | both radios     | immediately    |
+| `wifi_band`                                 | both radios     | immediately    |
 | `halow.tx_power_dbm`                        | this radio only | immediately    |
 | `wifi_<band>.tx_power_dbm`                  | this radio only | immediately    |
 | `port_rules`                                | this radio only | immediately    |
 
 - both radios must share a frequency and width for a link to come up, so those fields are synced
-- `tunnel_link` is synced so both directions of the tunnel use the same link
+- `port_rules` are not synced, so set them on both radios for both directions to use the same link
 - the sync goes to the peer over UDP port 5002 on every link that is up, and only radio links accept it
 - `base` should run access points, `rover` the stations
 - both links use a passphrase built into the firmware, HaLow with SAE and Wi-Fi with WPA2

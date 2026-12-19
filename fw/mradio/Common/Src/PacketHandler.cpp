@@ -5,9 +5,9 @@
 #include <cstring>
 
 namespace mrover {
-    // groups ethernet frame into group_buf slot of its priority
+    // groups ethernet frame into group_buf slot of its priority and link
     void PacketHandler::groupPacket(const uint8_t* frame, uint16_t len, PacketPriority priority, TunnelLink link) {
-        size_t slot = static_cast<size_t>(priority);
+        GroupSlot& group = groupFor(priority, link);
         uint16_t subframe_size = sizeof(len) + len;
 
         // check if packet is valid
@@ -16,48 +16,47 @@ namespace mrover {
         }
 
         // check if flush is needed
-        if (subframe_size + group_buf[slot].len > GROUP_MAX_BYTES || group_buf[slot].link != link) {
-            flushGroup(priority);
+        if (subframe_size + group.len > GROUP_MAX_BYTES) {
+            flushGroup(priority, link);
         }
 
         // check for fresh group
-        if (group_buf[slot].len == 0) {
-            group_buf[slot].initial_time = HAL_GetTick();
-            group_buf[slot].link = link;
+        if (group.len == 0) {
+            group.initial_time = HAL_GetTick();
         }
 
         // write length header
-        std::memcpy(group_buf[slot].payload + group_buf[slot].len, &len, sizeof(len));
-        group_buf[slot].len += sizeof(len);
+        std::memcpy(group.payload + group.len, &len, sizeof(len));
+        group.len += sizeof(len);
 
         // write frame
-        std::memcpy(group_buf[slot].payload + group_buf[slot].len, frame, len);
-        group_buf[slot].len += len;
+        std::memcpy(group.payload + group.len, frame, len);
+        group.len += len;
     }
 
     // check if a group has reached its deadline, flush the group if so
-    void PacketHandler::checkDeadline(PacketPriority priority) {
-        size_t slot = static_cast<size_t>(priority);
+    void PacketHandler::checkDeadline(PacketPriority priority, TunnelLink link) {
+        GroupSlot& group = groupFor(priority, link);
         uint32_t current_time = HAL_GetTick();
 
-        if (group_buf[slot].len > 0 && (current_time - group_buf[slot].initial_time >= GROUPING_DEADLINE)) {
-            flushGroup(priority);
+        if (group.len > 0 && (current_time - group.initial_time >= GROUPING_DEADLINE)) {
+            flushGroup(priority, link);
         }
     }
 
     // flushes a packet group to its tx buffer
-    void PacketHandler::flushGroup(PacketPriority priority) {
-        size_t slot = static_cast<size_t>(priority);
+    void PacketHandler::flushGroup(PacketPriority priority, TunnelLink link) {
+        GroupSlot& group = groupFor(priority, link);
 
         // check slot has data
-        if (group_buf[slot].len == 0) {
+        if (group.len == 0) {
             return;
         }
 
-        tx_ring(priority).push(group_buf[slot].payload, group_buf[slot].len, SlotType::GROUPED_PACKET);
+        tx_ring(priority).push(group.payload, group.len, SlotType::GROUPED_PACKET, link);
 
         // reset group slot
-        group_buf[slot].len = 0;
-        group_buf[slot].initial_time = 0;
+        group.len = 0;
+        group.initial_time = 0;
     }
 }
