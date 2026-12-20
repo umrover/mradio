@@ -1,4 +1,5 @@
 set(MRADIO_WEB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../web)
+set(MRADIO_WEB_GZIP ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/gzip_web.py)
 
 execute_process(
     COMMAND git describe --always --dirty --tags
@@ -16,13 +17,21 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE MRADIO_FW_VERSION="${MR
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/index.html.o)
 
 add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/index.html
+    COMMAND ${CMAKE_COMMAND} -E env python3 ${MRADIO_WEB_GZIP}
+        ${MRADIO_WEB_DIR}/index.html ${CMAKE_CURRENT_BINARY_DIR}/index.html
+    DEPENDS ${MRADIO_WEB_DIR}/index.html ${MRADIO_WEB_GZIP}
+    VERBATIM
+)
+
+add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/index.html.o
     COMMAND ${CMAKE_OBJCOPY} -I binary -O elf32-littlearm -B arm
         index.html ${CMAKE_CURRENT_BINARY_DIR}/index.html.o
         # read only data to avoid using ram
         --rename-section .data=.rodata.index_html,contents,alloc,load,readonly,data
-    WORKING_DIRECTORY ${MRADIO_WEB_DIR}
-    DEPENDS ${MRADIO_WEB_DIR}/index.html
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/index.html
 )
 
 set(MMIOT_HTTPD_SRCS
@@ -46,7 +55,7 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     HTTPD_USE_CUSTOM_FSDATA=1
 )
 
-# -Os to save flash, bank 1 is nearly full
+# -Os to save flash
 set_source_files_properties(
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/web.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/config.cpp

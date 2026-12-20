@@ -382,7 +382,7 @@ int fs_open_custom(struct fs_file *file, const char *name) {
         file->data = page.data();
         file->len = static_cast<int>(page.size());
         file->index = file->len;
-        file->flags = 0;
+        file->flags = FS_FILE_FLAGS_HEADER_INCLUDED;
         return 1;
     }
     if (path == "/api/config") {

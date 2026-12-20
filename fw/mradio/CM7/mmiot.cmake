@@ -1,19 +1,17 @@
 set(MMIOT_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../mm-iot-sdk/framework)
 set(MMIOT_SHIMS ${MMIOT_ROOT}/src/platforms/mm-ekh08-h753/mm_shims)
-set(MMIOT_FW ${MMIOT_ROOT}/morsefirmware)
 set(MMIOT_FW_MBIN mm6108.mbin)
-# Quectel's calibration for the FGH100M-H on the board, converted from morse-firmware bcf/quectel with convert-bin-to-mbin.py
-# ask kevin on slack for access to the bcf repo
+# ask kevin on slack for access
 include(FetchContent)
-set(MMIOT_BCF_REPO "git@github.com:kevinjin0420/mradio-bcf.git" CACHE STRING "Private repo holding the board configuration")
-set(MMIOT_BCF_TAG "ac94a853a75b0d6823d259aef340258e0bed8a67" CACHE STRING "Commit of the board configuration repo")
-FetchContent_Declare(mradio_bcf
-    GIT_REPOSITORY ${MMIOT_BCF_REPO}
-    GIT_TAG ${MMIOT_BCF_TAG}
+set(MRADIO_FW_REPO "git@github.com:kevinjin0420/mradio-fw.git" CACHE STRING "Repo holding firmware binaries")
+set(MRADIO_FW_TAG "9e7fbcb4266dec2aa3b63cf33dab37ec2b8de0f9" CACHE STRING "Commit of the firmware repo")
+FetchContent_Declare(mradio_fw
+    GIT_REPOSITORY ${MRADIO_FW_REPO}
+    GIT_TAG ${MRADIO_FW_TAG}
     GIT_PROGRESS TRUE
 )
-FetchContent_MakeAvailable(mradio_bcf)
-set(MMIOT_BCF_DIR ${mradio_bcf_SOURCE_DIR}/dist)
+FetchContent_MakeAvailable(mradio_fw)
+set(MRADIO_FW_DIR ${mradio_fw_SOURCE_DIR}/dist)
 set(MMIOT_BCF_MBIN bcf_fgh100mhaamd.mbin)
 
 # morselib fixes, patched directly into the submodule
@@ -136,10 +134,9 @@ set(HOSTAP_SRCS
     src/common/ptksa_cache.c src/common/sae.c src/common/wpa_common.c
     src/crypto/aes-ctr.c src/crypto/aes-siv.c src/crypto/aes-unwrap.c src/crypto/dh_groups.c
     src/crypto/sha256-kdf.c src/crypto/sha384-kdf.c src/crypto/sha512-kdf.c src/crypto/tls_none.c
-    src/drivers/driver_common.c src/eap_common/eap_common.c src/eap_peer/eap.c src/eap_peer/eap_methods.c
-    src/eapol_supp/eapol_supp_sm.c src/rsn_supp/pmksa_cache.c src/rsn_supp/preauth.c src/rsn_supp/wpa.c
-    src/rsn_supp/wpa_ie.c src/utils/bitfield.c src/utils/common.c src/utils/crc32.c src/utils/wpa_debug.c
-    src/utils/wpabuf.c
+    src/drivers/driver_common.c src/eap_common/eap_common.c src/rsn_supp/pmksa_cache.c src/rsn_supp/preauth.c
+    src/rsn_supp/wpa.c src/rsn_supp/wpa_ie.c src/utils/bitfield.c src/utils/common.c src/utils/crc32.c
+    src/utils/wpa_debug.c src/utils/wpabuf.c
     wpa_supplicant/autoscan.c wpa_supplicant/autoscan_exponential.c wpa_supplicant/bgscan.c
     wpa_supplicant/bgscan_simple.c wpa_supplicant/bss.c wpa_supplicant/bssid_ignore.c wpa_supplicant/config.c
     wpa_supplicant/eap_register.c wpa_supplicant/events.c wpa_supplicant/notify.c wpa_supplicant/op_classes.c
@@ -188,14 +185,14 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     ${MMIOT_ROOT}/src
 )
 
-# Same supplicant configuration as the SDK's wpa_supplicant.mk, which warns it is the only tested one
+# HaLow only runs WPA3 SAE
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
-    IEEE8021X_EAPOL=1 CONFIG_SME=1 CONFIG_SAE=1 CONFIG_OWE=1 CONFIG_ECC=1
-    CONFIG_SHA256=1 CONFIG_SHA384=1 CONFIG_SHA512=1 CONFIG_FIPS=1
+    CONFIG_SME=1 CONFIG_SAE=1 CONFIG_ECC=1
+    CONFIG_SHA256=1
     CONFIG_NO_ACCOUNTING=1 CONFIG_NO_BSS_TRANS_MGMT=1 CONFIG_NO_CONFIG_BLOBS=1 CONFIG_NO_CONFIG_WRITE=1
     CONFIG_NO_RADIUS=1 CONFIG_NO_RANDOM_POOL=1 CONFIG_NO_RC4=1 CONFIG_NO_ROBUST_AV=1 CONFIG_NO_RRM=1
     CONFIG_NO_VLAN=1 CONFIG_NO_WPA_MSG=1 CONFIG_NO_STDOUT_DEBUG=1
-    CONFIG_WNM=1 CONFIG_IEEE80211AH=1 CONFIG_DRIVER_NL80211_MORSE=1 CONFIG_S1G_TWT=1
+    CONFIG_WNM=1 CONFIG_IEEE80211AH=1 CONFIG_DRIVER_NL80211_MORSE=1
     CONFIG_BGSCAN=1 CONFIG_BGSCAN_SIMPLE=1 CONFIG_AUTOSCAN=1 CONFIG_AUTOSCAN_EXPONENTIAL=1
     CONFIG_OPENSSL_INTERNAL_AES_WRAP=1 OS_NO_C_LIB_DEFINES=1 MM_IOT MM_IOT_DPP_HEADER=1
     MAX_NUM_MLD_LINKS=1 MAX_NUM_MLO_LINKS=1 WPA_SUPPLICANT_CLEANUP_INTERVAL=120
@@ -244,8 +241,8 @@ add_custom_command(
         --redefine-sym _binary_${MMIOT_FW_SYM}_end=firmware_binary_end
         --rename-section .data=.rodata._fw_mbin,contents,alloc,load,readonly,data
         --set-section-alignment .data=4
-    WORKING_DIRECTORY ${MMIOT_FW}
-    DEPENDS ${MMIOT_FW}/${MMIOT_FW_MBIN}
+    WORKING_DIRECTORY ${MRADIO_FW_DIR}
+    DEPENDS ${MRADIO_FW_DIR}/${MMIOT_FW_MBIN}
 )
 
 add_custom_command(
@@ -256,8 +253,8 @@ add_custom_command(
         --redefine-sym _binary_${MMIOT_BCF_SYM}_end=bcf_binary_end
         --rename-section .data=.rodata,contents,alloc,load,readonly,data
         --set-section-alignment .data=4
-    WORKING_DIRECTORY ${MMIOT_BCF_DIR}
-    DEPENDS ${MMIOT_BCF_DIR}/${MMIOT_BCF_MBIN}
+    WORKING_DIRECTORY ${MRADIO_FW_DIR}
+    DEPENDS ${MRADIO_FW_DIR}/${MMIOT_BCF_MBIN}
 )
 
 file(GLOB MMIOT_LWIP_SRCS
@@ -295,9 +292,10 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     LWIP_IPV4=1
     LWIP_IPV6=0
+    LWIP_IGMP=0
     # plain periodic timers cost nothing with power save off
     MORSE_LWIP_TIMERS_ON_DEMAND=0
 )
 
-# -Os to save flash, bank 1 is nearly full
+# -Os to save flash
 set_source_files_properties(${MMIOT_LWIP_SRCS} PROPERTIES COMPILE_OPTIONS "-Os;-Wno-unused-parameter")

@@ -65,6 +65,7 @@ target_include_directories(airoc PRIVATE
 )
 # the same symbols the CubeMX pack sets in wifi_demo, BLHS_SUPPORT for the CYW55572 bootloader handshake
 target_compile_definitions(airoc PUBLIC CY_USING_HAL CYBSP_WIFI_CAPABLE BLHS_SUPPORT)
+target_compile_definitions(airoc PRIVATE WHD_PRINT_DISABLE)
 # the STM32 SDIO HAL already bounces unaligned buffers, so WHD's own N6 copy is a malloc per CMD53 for nothing
 target_compile_definitions(airoc PRIVATE CY_DISABLE_XMC7000_DATA_CACHE)
 target_compile_definitions(airoc PRIVATE
@@ -77,6 +78,6 @@ target_compile_definitions(airoc PRIVATE CYHAL_SDIO_IRQ_PRIORITY=6U)
 # each queued frame is a heap pbuf, and the default 64 per AC starves morselib of heap once WHD falls behind
 target_compile_definitions(airoc PRIVATE AC_QUEUE_SIZE=16)
 # vendor code, kept small and quiet
-target_compile_options(airoc PRIVATE -Os -w -include cmsis_compiler.h)
+target_compile_options(airoc PRIVATE -Os -fno-lto -w -include cmsis_compiler.h)
 
 target_link_libraries(${CMAKE_PROJECT_NAME} airoc)
