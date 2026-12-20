@@ -19,13 +19,14 @@
 #include "lwip/ip4.h"
 #include "lwip/pbuf.h"
 #include "lwip_hooks.h"
+#include "mmipal.h"
 #include "mmwlan.h"
 #include "mradio.hpp"
 #include "tcpip_lock.hpp"
 #include "wifi_radio.hpp"
 
-// from mmhal_wlan.h
-extern "C" enum mmwlan_tx_flow_control_state mmhal_wlan_pktmem_tx_flow_control_state(void);
+// added to mmpktmem_heap.c by morselib-pktmem-held.patch
+extern "C" uint32_t mmhal_wlan_pktmem_tx_held(void);
 
 namespace mrover::eth {
 namespace {
@@ -46,8 +47,10 @@ constexpr uint16_t HALOW_TUNNEL_MAX = 1530;
 constexpr uint16_t WIFI_TUNNEL_MAX = 1565;
 constexpr std::size_t REMOTE_MAC_SLOTS = 32;
 constexpr uint32_t REMOTE_MAC_TTL_MS = 300000;
-// below WHD's 16-frame queue, so heartbeats and ARP still while the tunnel saturates Wi-Fi
+// below WHD's 16 frame queue to leave space for heartbeats and ARP
 constexpr uint32_t TUNNEL_WIFI_FRAMES_MAX = 12;
+// below morselib's TX pool, for heartbeats
+constexpr uint32_t TUNNEL_HALOW_FRAMES_MAX = MMPKTMEM_TX_POOL_N_BLOCKS - 4;
 
 // same priority as WHD
 constexpr osThreadAttr_t ETH_TASK_ATTRIBUTES = {
@@ -204,7 +207,7 @@ bool radio_backlogged(const Peer &peer) {
     if (peer.wifi) {
         return cy_wifi_tx_frames_held() >= TUNNEL_WIFI_FRAMES_MAX;
     }
-    return mmhal_wlan_pktmem_tx_flow_control_state() == MMWLAN_TX_PAUSED;
+    return mmhal_wlan_pktmem_tx_held() >= TUNNEL_HALOW_FRAMES_MAX;
 }
 
 struct Route {
@@ -255,7 +258,10 @@ SendResult send_via(const Hop &hop, pbuf *packet) {
         tunnel_stats.failed.fetch_add(1, std::memory_order_relaxed);
         return SendResult::failed;
     }
+    // bulk priority for tunnel frames alone, restored before the core lock is released
+    mmipal_set_tx_qos_tid(MMWLAN_TX_DEFAULT_QOS_TID);
     const err_t result = hop.radio->linkoutput(hop.radio, packet);
+    mmipal_set_tx_qos_tid(MMWLAN_MAX_QOS_TID);
     pbuf_free(packet);
     if (result == ERR_MEM) {
         return SendResult::backlogged;
@@ -370,8 +376,7 @@ bool forward_next_slot(StalledLinks &stalled) {
 // true when a radio pushed back, leaving its slots in the rings while the other link keeps sending
 bool receive_frames() {
     StalledLinks stalled{};
-    while (forward_next_slot(stalled)) {
-    }
+    while (forward_next_slot(stalled)) {}
     return std::find(stalled.begin(), stalled.end(), true) != stalled.end();
 }
 
@@ -557,6 +562,8 @@ void open_tunnel() {
             wifi_peer = peer;
         }
     }
+    // heartbeats pass the queued tunnel frames, which take seconds to drain at long range
+    mmipal_set_tx_qos_tid(MMWLAN_MAX_QOS_TID);
     tunnel_open = true;
 }
 

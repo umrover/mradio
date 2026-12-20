@@ -1,0 +1,43 @@
+What it does
+- Checks the CCMP packet number of unicast QoS data against a replay counter for its own TID.
+- Multicast and non-QoS data keep the default counter, which group keys start from the AP's value.
+
+Why
+- Upstream kept one counter for all data. A TID 7 frame skips the reorder list, so one arriving
+  while TID 0 frames waited there for a retry moved the counter past them, and all were dropped as
+  replays.
+- Heartbeats go out at TID 7 to pass queued tunnel frames. With one counter that cost 20 to 380
+  tunnel frames per 30 s of flood, counted in datapath_rx_ccmp_failures.
+- IEEE 802.11 asks for a replay counter per priority. The TID is authenticated by CCMP, so a frame
+  cannot be replayed under another one.
+
+--- a/framework/morselib/src/umac/datapath/umac_datapath.c
++++ b/framework/morselib/src/umac/datapath/umac_datapath.c
+@@ -432,9 +432,12 @@
+                       le16toh(header->sequence_control));
+             goto drop;
+         }
++        const enum umac_key_rx_counter_space counter_space =
++            tid_index <= MMWLAN_MAX_QOS_TID ?
++                (enum umac_key_rx_counter_space)(UMAC_KEY_RX_COUNTER_SPACE_TID0 + tid_index) :
++                UMAC_KEY_RX_COUNTER_SPACE_DEFAULT;
+         uint8_t *ccmp_header = mmpkt_remove_from_start(rxbufview, DOT11_CCMP_HEADER_LEN);
+-        if (ccmp_header == NULL ||
+-            !ccmp_is_valid(stad, ccmp_header, UMAC_KEY_RX_COUNTER_SPACE_DEFAULT))
++        if (ccmp_header == NULL || !ccmp_is_valid(stad, ccmp_header, counter_space))
+         {
+             umac_stats_increment_datapath_rx_ccmp_failures(umacd);
+             goto drop;
+--- a/framework/morselib/src/umac/keys/umac_keys.h
++++ b/framework/morselib/src/umac/keys/umac_keys.h
+@@ -28,7 +28,9 @@
+ {
+     UMAC_KEY_RX_COUNTER_SPACE_DEFAULT,
+     UMAC_KEY_RX_COUNTER_SPACE_IND_ROBUST_MGMT,
+-    UMAC_KEY_RX_COUNTER_NUM
++    /* mradio: one per TID, since a frame of one TID can overtake those of another */
++    UMAC_KEY_RX_COUNTER_SPACE_TID0,
++    UMAC_KEY_RX_COUNTER_NUM = UMAC_KEY_RX_COUNTER_SPACE_TID0 + MMWLAN_MAX_QOS_TID + 1
+ };
+ 
+ struct umac_key

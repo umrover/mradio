@@ -54,8 +54,10 @@
 
 ## Backpressure
 
-- The tunnel uses at most 12 frames of WHD's 16-frame queue, and stops while HaLow's packet pool is paused.
-  - The rest stays for heartbeats and ARP, so a saturated link is not marked down and failed over to HaLow.
+- The tunnel uses at most 12 frames of WHD's 16-frame queue, and at most 60 of the 64 blocks in HaLow's packet pool.
+  - The rest stays for heartbeats and ARP, so a saturated link is not marked down.
+- Over HaLow, tunnel frames go out at TID 0 and the radio's own frames at TID 7, which morselib sends first.
+  - At long range the queued tunnel frames take seconds to drain, longer than the 3 s a link may go without a reply.
 - A frame the radio cannot take stays in its ring, and CM7 skips past it to frames for the other link.
   - The two links share each priority's 16 slots, so a stall that fills a ring still blocks the other link at that priority.
   - WHD wakes the bridge each time it frees a frame, and HaLow is retried every 1 ms.

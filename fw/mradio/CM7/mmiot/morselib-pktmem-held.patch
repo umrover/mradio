@@ -1,0 +1,27 @@
+What it does
+- Adds mmhal_wlan_pktmem_tx_held(), the number of TX data pool blocks in use.
+
+Why
+- The pool reports a pause only once every block is taken, and mmnetif_tx() then refuses every
+  frame. The Ethernet tunnel refilled the pool as fast as it drained, so heartbeats were refused
+  under overload and the link was marked down.
+- eth.cpp stops the tunnel a few blocks short of the limit with this count, which leaves room for
+  heartbeats and ARP.
+
+diff --git a/framework/src/mmpktmem/mmpktmem_heap.c b/framework/src/mmpktmem/mmpktmem_heap.c
+index 94425f67..f858b0f2 100644
+--- a/framework/src/mmpktmem/mmpktmem_heap.c
++++ b/framework/src/mmpktmem/mmpktmem_heap.c
+@@ -351,6 +351,12 @@ struct mmpkt *mmhal_wlan_alloc_mmpkt_for_tx(uint8_t pkt_class,
+     return mmpkt;
+ }
+ 
++/* mradio: lets the tunnel stop short of the pool's limit, where every sender is refused */
++uint32_t mmhal_wlan_pktmem_tx_held(void)
++{
++    return (uint32_t)pktmem.tx_data_pool_allocated;
++}
++
+ enum mmwlan_tx_flow_control_state mmhal_wlan_pktmem_tx_flow_control_state(void)
+ {
+     return pktmem.tx_data_pool_tx_paused ? MMWLAN_TX_PAUSED : MMWLAN_TX_READY;
