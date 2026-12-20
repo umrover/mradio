@@ -34,6 +34,6 @@ licenses as stated in their files or upstream repositories:
 - the git submodules fw/mm-iot-sdk and fw/stm32h7/STM32CubeH7
 - fw/mradio/CM7/mmiot/morselib-*.patch, which modify morselib and are licensed
   GPL-3.0-or-later
-- fw/mradio/CM7/mmiot/bcf_fgh100mhaamd.mbin, a Quectel board configuration file
+- bcf_fgh100mhaamd.mbin, a Quectel board configuration file
 - the part symbols and footprints in pcb/mradio/mradio-library/, taken from
   manufacturer and vendor libraries; footprints/silkscreens.pretty/ is covered

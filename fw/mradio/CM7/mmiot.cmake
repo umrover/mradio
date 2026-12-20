@@ -3,7 +3,17 @@ set(MMIOT_SHIMS ${MMIOT_ROOT}/src/platforms/mm-ekh08-h753/mm_shims)
 set(MMIOT_FW ${MMIOT_ROOT}/morsefirmware)
 set(MMIOT_FW_MBIN mm6108.mbin)
 # Quectel's calibration for the FGH100M-H on the board, converted from morse-firmware bcf/quectel with convert-bin-to-mbin.py
-set(MMIOT_BCF_DIR ${CMAKE_CURRENT_SOURCE_DIR}/mmiot)
+# ask kevin on slack for access to the bcf repo
+include(FetchContent)
+set(MMIOT_BCF_REPO "git@github.com:kevinjin0420/mradio-bcf.git" CACHE STRING "Private repo holding the board configuration")
+set(MMIOT_BCF_TAG "ac94a853a75b0d6823d259aef340258e0bed8a67" CACHE STRING "Commit of the board configuration repo")
+FetchContent_Declare(mradio_bcf
+    GIT_REPOSITORY ${MMIOT_BCF_REPO}
+    GIT_TAG ${MMIOT_BCF_TAG}
+    GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(mradio_bcf)
+set(MMIOT_BCF_DIR ${mradio_bcf_SOURCE_DIR}/dist)
 set(MMIOT_BCF_MBIN bcf_fgh100mhaamd.mbin)
 
 # morselib fixes, patched directly into the submodule
