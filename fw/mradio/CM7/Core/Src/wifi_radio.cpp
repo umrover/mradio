@@ -413,7 +413,7 @@ cy_wcm_interface_t WifiRadio::interface_type() const {
 }
 
 link_status::TxStats WifiRadio::sample_tx_stats() {
-    link_status::TxStats tx{.mcs = std::nullopt, .packets = std::nullopt, .failed = std::nullopt};
+    link_status::TxStats tx{};
     const MutexLock lock{m_mutex};
     if (!is_on() || !is_peer_up()) {
         return tx;

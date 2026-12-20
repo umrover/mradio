@@ -1,0 +1,113 @@
+What it does
+- Counts frames written to the chip, commands excluded, since the last TX status page came back.
+- Once 10 are owed, which is the flush watermark umac_interface.c sets, times how long until the
+  next status page arrives.
+- Adds mmhal_wlan_tx_status_gaps(), the longest such gap since boot and how many reached 200 ms.
+- Clears the count when a queue is torn down, so a chip restart is not timed as a stall.
+
+Why
+- On 2026-12-03 the chip stopped returning TX status for 280 to 420 ms every few seconds. That
+  stall no longer shows on the bench, so these counters let range tests show whether it returns
+  at distance.
+- The chip holds statuses until 10 are buffered, so on a quiet link a lone frame's status waits
+  for later traffic, about 1 s at the heartbeat rate. Timing from the watermark keeps that out.
+
+Limits
+- Any status page resets the count, beacon statuses included, so a stall that stops only data
+  statuses is missed, and a partial flush undercounts.
+- At MCS0 on 1 MHz, 10 full frames with retries can take over 200 ms, so long gaps at the edge of
+  range are not all stalls.
+
+diff --git a/framework/morselib/src/driver/morse_driver/skbq.c b/framework/morselib/src/driver/morse_driver/skbq.c
+index 64dd9ac7..d5e3c6d1 100644
+--- a/framework/morselib/src/driver/morse_driver/skbq.c
++++ b/framework/morselib/src/driver/morse_driver/skbq.c
+@@ -179,6 +179,58 @@ static void morse_skb_remove_padding_after_sent_to_chip(struct mmpktview *view)
+     tx_metadata->tail_padding = 0;
+ }
+ 
++/* mradio: the chip flushes TX status once it holds this many, see umac_interface.c */
++#define TX_STATUS_FLUSH_WATERMARK (10)
++#define TX_STATUS_GAP_STALL_MS (200)
++
++static struct
++{
++    uint32_t written_since_status;
++    uint32_t owed_since_ms;
++    uint32_t gap_max_ms;
++    uint32_t stalls;
++} tx_status_gaps;
++
++static void note_frames_written(uint32_t count)
++{
++    const bool was_owed = tx_status_gaps.written_since_status >= TX_STATUS_FLUSH_WATERMARK;
++    tx_status_gaps.written_since_status += count;
++    if (!was_owed && tx_status_gaps.written_since_status >= TX_STATUS_FLUSH_WATERMARK)
++    {
++        tx_status_gaps.owed_since_ms = mmosal_get_time_ms();
++    }
++}
++
++/* mradio: below the watermark the chip may hold statuses indefinitely, so only time owed flushes */
++static void note_tx_status(void)
++{
++    if (tx_status_gaps.written_since_status >= TX_STATUS_FLUSH_WATERMARK)
++    {
++        const uint32_t gap_ms = mmosal_get_time_ms() - tx_status_gaps.owed_since_ms;
++        if (gap_ms > tx_status_gaps.gap_max_ms)
++        {
++            tx_status_gaps.gap_max_ms = gap_ms;
++        }
++        if (gap_ms >= TX_STATUS_GAP_STALL_MS)
++        {
++            tx_status_gaps.stalls++;
++        }
++    }
++    tx_status_gaps.written_since_status = 0;
++}
++
++void mmhal_wlan_tx_status_gaps(uint32_t *gap_max_ms, uint32_t *stalls)
++{
++    if ((gap_max_ms == NULL) || (stalls == NULL))
++    {
++        return;
++    }
++    mmosal_task_enter_critical();
++    *gap_max_ms = tx_status_gaps.gap_max_ms;
++    *stalls = tx_status_gaps.stalls;
++    mmosal_task_exit_critical();
++}
++
+ static void morse_skbq_tx_status_process(struct driver_data *driverd,
+                                          struct mmpktview *view,
+                                          uint8_t channel)
+@@ -189,6 +241,8 @@ static void morse_skbq_tx_status_process(struct driver_data *driverd,
+ 
+     MMOSAL_ASSERT(channel == 0xFF);
+ 
++    note_tx_status();
++
+     for (i = 0; i < count; tx_sts++, i++)
+     {
+         struct morse_skbq *mq = __morse_skbq_match_tx_status_to_skbq(driverd, tx_sts);
+@@ -388,6 +442,11 @@ int morse_skbq_tx_complete(struct morse_skbq *mq, struct mmpkt_list *skbq)
+         return 0;
+     }
+ 
++    if (!(mq->flags & MORSE_CHIP_IF_FLAGS_COMMAND))
++    {
++        note_frames_written(skbq->len);
++    }
++
+     spin_lock(&mq->lock);
+     mmpkt_list_append_list(&mq->pending, skbq);
+     spin_unlock(&mq->lock);
+@@ -632,6 +691,8 @@ void morse_skbq_finish(struct morse_skbq *mq)
+     }
+     morse_skbq_purge(mq, &mq->skbq);
+     morse_skbq_purge(mq, &mq->pending);
++    /* mradio: purged frames never get a status, so a chip restart is not timed as a stall */
++    tx_status_gaps.written_since_status = 0;
+ }
+ 
+ uint32_t morse_skbq_count(struct morse_skbq *mq)

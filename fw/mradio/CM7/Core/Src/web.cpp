@@ -189,6 +189,8 @@ void write_local_link(JsonObject link_json, const link_status::Status &link) {
         tx_pkt_loss_pct = static_cast<double>(hundredths) / 100.0;
     }
     write_optional(link_json, "tx_pkt_loss_pct", tx_pkt_loss_pct);
+    write_optional(link_json, "tx_status_gap_max_ms", link.tx.status_gap_max_ms);
+    write_optional(link_json, "tx_status_stalls", link.tx.status_stalls);
 }
 
 void write_status(JsonDocument &json) {

@@ -40,6 +40,8 @@ set(MORSELIB_PATCHES
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-pktmem-held.patch
     # one replay counter for all TIDs dropped reordered tunnel frames whenever a TID 7 heartbeat passed them
     ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-tid-replay.patch
+    # the 2026-12-03 TX status stalls no longer show on the bench, so these counters watch for them at range
+    ${CMAKE_CURRENT_SOURCE_DIR}/mmiot/morselib-tx-status-gaps.patch
 )
 foreach(MORSELIB_PATCH IN LISTS MORSELIB_PATCHES)
     execute_process(COMMAND git apply --reverse --check ${MORSELIB_PATCH}
@@ -66,6 +68,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MORSELIB_PATCHE
     ${MMIOT_ROOT}/morselib/src/umac/ba/umac_ba.h
     ${MMIOT_ROOT}/morselib/src/umac/connection/umac_connection.c
     ${MMIOT_ROOT}/morselib/src/umac/keys/umac_keys.h
+    ${MMIOT_ROOT}/morselib/src/driver/morse_driver/skbq.c
     ${MMIOT_ROOT}/src/mmpktmem/mmpktmem_heap.c)
 
 # Replaced by mmosal_shim_libc_stubs.c and the SDK heap, which adds the realloc mmosal needs

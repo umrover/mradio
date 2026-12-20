@@ -12,6 +12,9 @@ struct TxStats {
     std::optional<std::uint8_t> mcs;
     std::optional<std::uint64_t> packets;
     std::optional<std::uint64_t> failed;
+    // HaLow only, since boot
+    std::optional<std::uint32_t> status_gap_max_ms;
+    std::optional<std::uint32_t> status_stalls;
 };
 
 // total stats of a link since boot

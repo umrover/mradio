@@ -8,6 +8,9 @@
 #include "mmwlan_stats.h"
 #include "mutex_lock.hpp"
 
+// from morselib-tx-status-gaps.patch
+extern "C" void mmhal_wlan_tx_status_gaps(uint32_t *gap_max_ms, uint32_t *stalls);
+
 namespace mrover {
 
 namespace {
@@ -140,7 +143,12 @@ bool HalowRadio::write_tuning(const HalowTuning &tuning) {
 }
 
 link_status::TxStats HalowRadio::sample_tx_stats() {
-    link_status::TxStats tx{.mcs = std::nullopt, .packets = std::nullopt, .failed = std::nullopt};
+    link_status::TxStats tx{};
+    std::uint32_t status_gap_max_ms = 0;
+    std::uint32_t status_stalls = 0;
+    mmhal_wlan_tx_status_gaps(&status_gap_max_ms, &status_stalls);
+    tx.status_gap_max_ms = status_gap_max_ms;
+    tx.status_stalls = status_stalls;
     const MutexLock lock{m_mutex};
     mmwlan_rc_stats *const rc_stats = mmwlan_get_rc_stats();
     if (rc_stats == nullptr) {
