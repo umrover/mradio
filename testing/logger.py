@@ -66,6 +66,8 @@ PROBE_PACKETS = 40
 # paced well under HaLow's rate, so the burst neither overflows the cabled radio's ring nor queues long
 PROBE_RATE_MBPS = 2.0
 PROBE_SETTLE_S = 0.5
+# a status is written whole this often, so a log cut short or partly lost decodes again from there
+FULL_STATUS_S = 10.0
 
 
 def lookup(tree: object, *keys: str) -> object:
@@ -185,6 +187,53 @@ def counter_delta(oldest: object, newest: object, link: str, key: str) -> float 
     if before is None or after is None or after < before:
         return None
     return after - before
+
+
+# None when the two differ in shape, since then only the whole status describes the newer one
+def status_delta(older: object, newer: object) -> dict[str, object] | None:
+    if not isinstance(older, dict) or not isinstance(newer, dict):
+        return None
+    older_tree = cast(dict[str, object], older)
+    newer_tree = cast(dict[str, object], newer)
+    if older_tree.keys() != newer_tree.keys():
+        return None
+    delta: dict[str, object] = {}
+    for key, value in newer_tree.items():
+        before = older_tree[key]
+        if isinstance(value, dict) or isinstance(before, dict):
+            nested = status_delta(cast(object, before), cast(object, value))
+            if nested is None:
+                return None
+            if nested:
+                delta[key] = nested
+        # 1, 1.0 and True compare equal, but JSON writes them differently
+        elif value != before or value.__class__ is not before.__class__:
+            delta[key] = value
+    return delta
+
+
+def apply_status_delta(older: dict[str, object], delta: dict[str, object]) -> dict[str, object]:
+    newer = dict(older)
+    for key, value in delta.items():
+        before = older.get(key)
+        if isinstance(value, dict) and isinstance(before, dict):
+            newer[key] = apply_status_delta(cast(dict[str, object], before), cast(dict[str, object], value))
+        else:
+            newer[key] = value
+    return newer
+
+
+# written holds each radio's last decoded status, which the next record's delta builds on
+def record_status(record: dict[str, object], name: str, written: dict[str, dict[str, object]]) -> dict[str, object] | None:
+    status = record.get("status")
+    delta = record.get("delta")
+    if isinstance(delta, dict) and name in written:
+        status = apply_status_delta(written[name], cast(dict[str, object], delta))
+    if not isinstance(status, dict):
+        _ = written.pop(name, None)
+        return None
+    written[name] = cast(dict[str, object], status)
+    return written[name]
 
 
 def push_history(history: collections.deque[tuple[float, object]], t: float, status: object) -> None:
@@ -314,6 +363,8 @@ def poll_radio(name: str, state: State, run_log: RunLog, interval_s: float, stop
         radio = state.radios[name]
         radio.down_since = state.started
     url = f"http://{radio.address}/api/status"
+    written: object = None
+    written_whole_at = 0.0
     next_poll = time.monotonic()
     while not stop.is_set():
         requested = time.monotonic()
@@ -322,6 +373,7 @@ def poll_radio(name: str, state: State, run_log: RunLog, interval_s: float, stop
         except (OSError, ValueError) as error:
             elapsed_ms = round((time.monotonic() - requested) * 1000, 1)
             run_log.write(f"status:{name}", ms=elapsed_ms, error=str(error))
+            written = None
             with state.lock:
                 radio.poll_ms = None
                 radio.last_error = str(error)
@@ -331,7 +383,15 @@ def poll_radio(name: str, state: State, run_log: RunLog, interval_s: float, stop
         else:
             elapsed_ms = round((time.monotonic() - requested) * 1000, 1)
             now = time.time()
-            run_log.write(f"status:{name}", ms=elapsed_ms, status=status)
+            delta = None
+            if written is not None and now - written_whole_at < FULL_STATUS_S and not restarted(written, status):
+                delta = status_delta(written, status)
+            if delta is None:
+                run_log.write(f"status:{name}", ms=elapsed_ms, status=status)
+                written_whole_at = now
+            else:
+                run_log.write(f"status:{name}", ms=elapsed_ms, delta=delta)
+            written = status
             with state.lock:
                 if radio.down_since is not None and radio.last_ok is not None:
                     outage_s = now - radio.down_since
@@ -369,9 +429,10 @@ def open_port(path: str, writable: bool) -> int:
 
 def handle_line(port: Port, text: str, state: State, run_log: RunLog) -> None:
     if port.role == "gps":
-        run_log.write("gps", line=text)
         fix = parse_gga(time.time(), text)
+        # GGA is all the report reads, and the other sentences were most of the GPS log
         if fix is not None:
+            run_log.write("gps", line=text)
             with state.lock:
                 state.fixes.append(fix)
     else:

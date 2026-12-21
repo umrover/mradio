@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import collections
+from typing import cast
 
 import logger
 
@@ -64,6 +65,23 @@ def main() -> None:
     assert logger.near_from_probe({"rover": burst}) is None
     assert logger.total_rx_bytes({"local": {"links": {link: {"rx_bytes": 5} for link in logger.LINKS}}}) == 15
     assert logger.total_rx_bytes({"local": {"links": {"halow": {"rx_bytes": 5}}}}) is None
+
+    older = status(10_000, 125_000, 0, 100, 5)
+    newer = status(11_000, 250_000, 0, 100, 5)
+    delta = logger.status_delta(older, newer)
+    assert delta is not None and delta == {"local": {"uptime_ms": 11_000, "links": {"halow": {"tx_bytes": 250_000}}}}, delta
+    assert logger.apply_status_delta(cast(dict[str, object], older), delta) == newer
+    assert logger.status_delta(newer, newer) == {}
+    assert logger.status_delta({"a": 1}, {"a": 1.0}) == {"a": 1.0}
+    assert logger.status_delta({"a": None}, {"a": {"b": 1}}) is None
+    assert logger.status_delta({"a": 1}, {"a": 1, "b": 2}) is None
+
+    written: dict[str, dict[str, object]] = {}
+    assert logger.record_status({"delta": {}}, "rover", written) is None
+    assert logger.record_status({"status": older}, "rover", written) == older
+    assert logger.record_status({"delta": delta}, "rover", written) == newer
+    assert logger.record_status({"error": "timed out"}, "rover", written) is None
+    assert logger.record_status({"delta": delta}, "rover", written) is None
 
     assert logger.restarted(history[-1][1], rebooted[-1][1])
     assert not logger.restarted(history[0][1], history[1][1])

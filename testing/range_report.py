@@ -119,6 +119,7 @@ def load_run(path: Path) -> Run:
         lambda: collections.deque[tuple[float, object]]()
     )
     last_ok: dict[str, float] = {}
+    written: dict[str, dict[str, object]] = {}
     down_since: dict[str, float] = {}
     times = [t for record in records if (t := logger.number(record.get("t"))) is not None]
     near: str | None = None
@@ -143,19 +144,20 @@ def load_run(path: Path) -> Run:
         elif source.startswith("status:"):
             name = source.removeprefix("status:")
             radio = radios[name]
-            if "status" in record:
+            status = logger.record_status(record, name, written)
+            if status is not None:
                 if name in down_since and name in last_ok:
                     radio.outages.append((down_since.pop(name), t))
                 _ = down_since.pop(name, None)
                 last_ok[name] = t
-                if radio.samples and logger.restarted(radio.samples[-1].status, record["status"]):
-                    reason = logger.lookup(record["status"], "local", "system", "reset_reason")
+                if radio.samples and logger.restarted(radio.samples[-1].status, status):
+                    reason = logger.lookup(status, "local", "system", "reset_reason")
                     radio.restarts.append((t, reason if isinstance(reason, str) else "unknown"))
                 history = histories[name]
-                logger.push_history(history, t, record["status"])
+                logger.push_history(history, t, status)
                 rates = {link: logger.link_rates(history, link) for link in logger.LINKS}
-                radio.samples.append(Sample(t, record["status"], rates))
-            elif name not in down_since:
+                radio.samples.append(Sample(t, status, rates))
+            elif "error" in record and name not in down_since:
                 down_since[name] = last_ok.get(name, t)
     ended = max(times)
     for name, since in down_since.items():
