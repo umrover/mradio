@@ -519,10 +519,17 @@ def send_load(target: str, rate_mbps: Synchronized[float], sent: Synchronized[in
     sock.close()
 
 
+# macOS has no /dev/serial/by-id
+def serial_candidates() -> list[Path]:
+    if SERIAL_DIR.is_dir():
+        return sorted(SERIAL_DIR.iterdir())
+    return sorted(Path("/dev").glob("cu.usb*"))
+
+
 def choose_ports() -> list[Port]:
-    candidates = sorted(SERIAL_DIR.iterdir()) if SERIAL_DIR.is_dir() else []
+    candidates = serial_candidates()
     if not candidates:
-        print(f"no serial ports under {SERIAL_DIR}, logging the radios only")
+        print("no USB serial ports found, logging the radios only")
         return []
     print("serial ports:")
     for index, path in enumerate(candidates, 1):
@@ -569,7 +576,7 @@ def check_access(ports: list[Port]) -> None:
     if blocked:
         sys.exit(
             "no permission to read " + ", ".join(blocked) + "\n"
-            + "run: sudo usermod -aG dialout $USER, then log out and back in"
+            + "run ./setup.sh, which adds you to the serial group, then log out and back in"
         )
 
 

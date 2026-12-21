@@ -2025,6 +2025,15 @@ cy_rslt_t cy_network_ping(void *iface_context, cy_nw_ip_address_t *address, uint
         goto exit;
     }
 
+    /* send heartbeats ahead of tunnel traffic */
+    const int ping_tos = 0xC0;
+    if(lwip_setsockopt(socket_for_ping, IPPROTO_IP, IP_TOS, &ping_tos, sizeof(ping_tos)) != ERR_OK)
+    {
+        result = CY_RSLT_NETWORK_ERROR_PING;
+        cm_cy_log_msg( CYLF_MIDDLEWARE, CY_LOG_ERR, "lwip socket setting ping priority error \n");
+        goto exit;
+    }
+
     /* Send a ping request */
     err = ping_send(socket_for_ping, address, &ping_packet, &ping_seq_num);
     if (err != ERR_OK)

@@ -10,6 +10,9 @@ trimmed, uses lwIP and FreeRTOS from morselib
   - skips `tcpip_init`, since `mmipal_init` already started lwIP under the HaLow netif
   - takes `LOCK_TCPIP_CORE` around raw lwIP calls
   - `wifioutput` copies each frame through `cy_wifi_tx_frame_copy` and returns `ERR_MEM` when the copy is refused or WHD's queue is full, so senders back off instead of spinning
+  - `cy_network_ping` sends at IP TOS 0xC0, DSCP 48, which WHD queues and sends at WMM priority 7
+    - lwIP's echo reply keeps the request's IP header, so the peer's reply goes at priority 7 as well
+    - the tunnel's frames carry no IP header, so they stay best effort and queue behind the heartbeats
 - `cy_nw_helper.c` and `cy_lwip_dhcp_server.c` take `LOCK_TCPIP_CORE` around raw lwIP calls
 - `cy_network_buffer_lwip.c`
   - TX buffers come from the heap rather than lwIP's pool, since an ioctl waits forever for a buffer and Wi-Fi must not drain the pool HaLow uses

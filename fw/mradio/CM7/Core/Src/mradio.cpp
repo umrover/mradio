@@ -119,6 +119,18 @@ void sync_port_rules(const std::vector<PortRule> &rules) {
     set_port_rules(shared_rules.data(), count);
 }
 
+bool start_halow_ping() {
+    mmping_args args = MMPING_ARGS_DEFAULT;
+    std::strncpy(args.ping_src, halow_local_ip(), sizeof args.ping_src - 1);
+    std::strncpy(args.ping_target, halow_peer_ip(), sizeof args.ping_target - 1);
+    args.ping_interval_ms = PING_INTERVAL_MS;
+    if (mmping_start(&args) == 0) {
+        std::printf("halow: ping start failed\n");
+        return false;
+    }
+    return true;
+}
+
 void halow_monitor_task(void *) {
     uint32_t replies_seen = 0;
     uint32_t pings_seen = 0;
@@ -141,6 +153,10 @@ void halow_monitor_task(void *) {
             link_status::set_tx_stats(Link::halow, radio.sample_tx_stats());
         }
         mmping_stats(&stats);
+        // mmping stops after 65535 pings, about 18 h
+        if (!stats.ping_is_running) {
+            static_cast<void>(start_halow_ping());
+        }
         const bool new_session =
             stats.ping_total_count < pings_seen || stats.ping_recv_count < replies_seen;
         const uint32_t new_pings =
@@ -225,18 +241,6 @@ void wifi_monitor_task(void *) {
     }
 }
 
-bool start_halow_ping() {
-    mmping_args args = MMPING_ARGS_DEFAULT;
-    std::strncpy(args.ping_src, halow_local_ip(), sizeof args.ping_src - 1);
-    std::strncpy(args.ping_target, halow_peer_ip(), sizeof args.ping_target - 1);
-    args.ping_interval_ms = PING_INTERVAL_MS;
-    if (mmping_start(&args) == 0) {
-        std::printf("halow: ping start failed\n");
-        return false;
-    }
-    return true;
-}
-
 bool init_halow() {
     const config::Halow settings = config::current().halow;
     const RadioConfig halow_config = {
@@ -254,9 +258,6 @@ bool init_halow() {
         return false;
     }
     link_status::set_active(Link::halow, true);
-    if (!start_halow_ping()) {
-        return false;
-    }
     return true;
 }
 
