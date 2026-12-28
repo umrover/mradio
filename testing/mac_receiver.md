@@ -1,44 +1,40 @@
-# Mac as the far-end receiver
+# Two-laptop range test
 
-The Mac only runs an iperf3 server. It does not need this repo.
+## Setup, with internet
 
-## Before the trip, with internet
+Clone the repo on the Mac, then run `./setup.sh` in `testing/` on both laptops.
 
-Install [Homebrew](https://brew.sh), then:
+## Mac, at the base radio
 
-```sh
-brew install iperf3
-```
-
-## At the site, on the Mac
-
-1. Cable the Mac to the far radio.
-2. Find the Ethernet adapter's device name, such as `en5`:
-
-   ```sh
-   networksetup -listallhardwareports
-   ```
-
-3. Set the address, with your device name in place of `en5`. Repeat this after a replug or reboot.
-
-   ```sh
-   sudo ifconfig en5 inet 10.1.0.21 netmask 255.255.255.0
-   ```
-
-4. Start the receiver and leave it running. Allow incoming connections if macOS asks, and keep the lid open.
-
-   ```sh
-   caffeinate -i iperf3 -s
-   ```
-
-## On the Linux laptop
-
-Cable it to the near radio, with an address on `10.1.0.0/24` other than `.6`, `.7` or `.21`. Then, from `testing/`:
+Find the Ethernet adapter with `networksetup -listallhardwareports` and use its name in place of `en5`.
 
 ```sh
-ping 10.1.0.21
-./iperf3_send.sh --udp 5
-./iperf3_send.sh --tcp
+sudo ifconfig en5 inet 10.1.0.21 netmask 255.255.255.0
+caffeinate -i iperf3 -s
 ```
 
-Add `10 -R` to the end of a send command to test from the Mac to the laptop.
+In a second terminal:
+
+```sh
+caffeinate -i python3 logger.py --name mac --near base --far-poll-hz 0.1
+```
+
+## Linux laptop, at the rover radio
+
+```sh
+python3 logger.py --name linux --near rover --web
+```
+
+Open `http://localhost:8080` and set the base position while parked at the base. At each stop, in a second terminal:
+
+```sh
+./iperf3_send.sh --udp 5 60
+```
+
+## Afterwards
+
+Copy the Mac's `runs/` log to the Linux laptop, then:
+
+```sh
+python3 range_report.py runs/<file>-linux.jsonl
+```

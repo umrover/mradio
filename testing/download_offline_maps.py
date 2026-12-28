@@ -26,6 +26,7 @@ OUTPUT = Path(__file__).resolve().parent / "tiles"
 LOCATIONS = {
     "lohr": (42.212960017433886, -83.75832819000921),
     "hubbard": (42.29544413112243, -83.70506814179026),
+    "death_valley": (36.585, -116.542889),
 }
 
 Outcome = Literal["downloaded", "cached", "failed"]
