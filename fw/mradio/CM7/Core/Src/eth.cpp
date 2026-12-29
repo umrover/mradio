@@ -498,6 +498,7 @@ void eth_task(void *) {
     }
 }
 
+// called for packets originating from the radio itself
 // lwIP calls this only under the core lock
 err_t transmit(netif * /*interface*/, pbuf *packet) {
     if (packet->tot_len < ETH_HEADER_BYTES || packet->tot_len > MAX_FRAME_BYTES) {
@@ -510,9 +511,10 @@ err_t transmit(netif * /*interface*/, pbuf *packet) {
     const bool remote = !multicast && is_remote(destination.data());
 
     if (multicast || remote) {
-        std::optional<Peer> peer = peer_on(TunnelLink::wifi);
+        // these are mostly status api requests and what not, needs reliability so halow
+        std::optional<Peer> peer = peer_on(TunnelLink::halow);
         if (!peer) {
-            peer = peer_on(TunnelLink::halow);
+            peer = peer_on(TunnelLink::wifi);
         }
         static_cast<void>(send_to_peer(peer, SlotType::SINGLE_FRAME, packet));
     }
