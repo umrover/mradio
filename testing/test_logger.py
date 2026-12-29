@@ -99,7 +99,7 @@ def main() -> None:
     logger.update_base(state, run_log, (42.001, -83.0))
     assert state.base == (42.001, -83.0), state.base
 
-    base = logger.State(started=0.0, radios={}, near="base", shares_gps=True)
+    base = logger.State(started=0.0, radios={}, near="base")
     port = logger.Port("gps", "")
     logger.handle_line(port, nmea("GPGGA,120000.00,4217.0000,N,08342.0000,W,1,08,0.9,250.0,M,-34.0,M,,"), base, run_log)
     assert base.base is not None and not base.fixes

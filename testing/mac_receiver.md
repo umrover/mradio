@@ -16,7 +16,7 @@ caffeinate -i iperf3 -s
 In a second terminal:
 
 ```sh
-caffeinate -i python3 logger.py --name mac --share-gps --far-poll-hz 0.1 --web
+caffeinate -i python3 logger.py --name mac --near base --far-poll-hz 0.1 --web
 ```
 
 Answer `g` for the GPS port, then open `http://localhost:8080`. Marks saved on either laptop show up on both.
@@ -24,7 +24,7 @@ Answer `g` for the GPS port, then open `http://localhost:8080`. Marks saved on e
 ## Linux laptop, at the rover radio
 
 ```sh
-python3 logger.py --name linux --near rover --base-gps 10.1.0.21 --web
+python3 logger.py --name linux --near rover --web
 ```
 
 Open `http://localhost:8080`. The base position comes from the Mac's GPS. At each stop, in a second terminal:

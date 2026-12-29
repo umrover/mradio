@@ -86,7 +86,6 @@
   <span class="mono muted truncate" id="file" title="">&nbsp;</span>
   <span class="mono" id="elapsed">0:00</span>
   <span class="truncate" id="message" title="">&nbsp;</span>
-  <button id="base-button" title="b">Set base here</button>
   <input id="note" placeholder="mark note, m to focus, enter saves" maxlength="200">
   <button id="mark-button">Mark</button>
   <button id="load-button" title="l" disabled>No load</button>
@@ -189,7 +188,6 @@ let currentFile = null;
 let pollInFlight = false;
 let chartsDirty = true;
 let mapDirty = true;
-let baseArmedUntil = 0;
 const map = { zoom: 16, center: null, follow: true, drag: null };
 const tileCache = new Map();
 
@@ -240,17 +238,6 @@ async function act(body) {
     showMessage(`not sent: ${error instanceof Error ? error.message : String(error)}`, false);
   }
   await poll();
-}
-
-function setBase() {
-  if (latest !== null && latest.base_followed) return;
-  if (latest !== null && latest.base !== null && performance.now() > baseArmedUntil) {
-    baseArmedUntil = performance.now() + 3000;
-    showMessage("the base is already set, press again within 3 s to move it here", null);
-    return;
-  }
-  baseArmedUntil = 0;
-  void act({ action: "base" });
 }
 
 function saveMark() {
@@ -369,7 +356,7 @@ function render() {
     setText("big-distance-sub", located ? `fix ${gps.age_s.toFixed(1)} s old` : "no GPS fix, last known", located && gps.age_s < 2 ? "muted" : "warn");
   } else {
     setText("big-distance", "-");
-    setText("big-distance-sub", data.base !== null ? "no GPS fix" : data.base_followed ? "waiting for the base GPS" : "base not set, press Set base here at the base", "warn");
+    setText("big-distance-sub", data.base !== null ? "no GPS fix" : "waiting for the base GPS", "warn");
   }
 
   const near = data.radios[data.near];
@@ -439,7 +426,6 @@ function render() {
     setText(`radio-${radio}`, text, className);
   }
 
-  byId("base-button").style.display = data.base_followed ? "none" : "";
   if (gps.error && !data.shares_gps) {
     setText("gps", gps.error, "down");
   } else if (!gps.has_data) {
@@ -450,7 +436,7 @@ function render() {
     setText("gps", `${gps.lat.toFixed(6)} ${gps.lon.toFixed(6)}  ${gps.satellites} sats  hdop ${fmt(gps.hdop, 1)}  ${gps.hz.toFixed(1)} Hz  age ${gps.age_s.toFixed(1)} s`, gps.age_s > 2 ? "warn" : "");
   }
   if (data.shares_gps && gps.error) setText("base-point", gps.error, "down");
-  else setText("base-point", data.base === null ? (data.base_followed ? "waiting for the base GPS" : "not set") : `${data.base[0].toFixed(6)} ${data.base[1].toFixed(6)}`, data.base === null ? "warn" : "");
+  else setText("base-point", data.base === null ? `waiting for the base GPS  ${data.peer_error}` : `${data.base[0].toFixed(6)} ${data.base[1].toFixed(6)}`, data.base === null ? "warn" : "");
   if (data.load === null) {
     setText("load", "none, start with --load MBPS");
   } else {
@@ -736,7 +722,7 @@ function drawMap() {
   if (map.center === null) {
     context.fillStyle = "#737373";
     context.font = "14px system-ui, sans-serif";
-    context.fillText("waiting for a GPS fix or a base point", 12, 24);
+    context.fillText("waiting for a GPS fix", 12, 24);
     return;
   }
   const zoom = map.zoom;
@@ -878,7 +864,6 @@ function setupMapInput() {
 }
 
 function setupControls() {
-  byId("base-button").addEventListener("click", setBase);
   byId("mark-button").addEventListener("click", saveMark);
   byId("load-button").addEventListener("click", toggleLoad);
   byId("window").addEventListener("change", () => { chartsDirty = true; });
@@ -891,8 +876,7 @@ function setupControls() {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target;
     if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) return;
-    if (event.key === "b") setBase();
-    else if (event.key === "m") {
+    if (event.key === "m") {
       event.preventDefault();
       note.focus();
     } else if (event.key === "l") toggleLoad();
