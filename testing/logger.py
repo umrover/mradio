@@ -16,6 +16,7 @@ import re
 import select
 import signal
 import socket
+import socketserver
 import struct
 import sys
 import termios
@@ -30,7 +31,7 @@ from datetime import datetime
 from multiprocessing.sharedctypes import Synchronized
 from multiprocessing.synchronize import Event as ProcessEvent
 from pathlib import Path
-from typing import TextIO, cast, override
+from typing import ClassVar, TextIO, cast, override
 
 DEFAULT_RADIOS = {"rover": "10.1.0.6", "base": "10.1.0.7"}
 ROLES = ("rover", "base")
@@ -54,9 +55,11 @@ LINE_LIMIT_BYTES = 4096
 NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 ROLE_KEYS = {"g": "gps", "r": "rover", "b": "base"}
 BASE_FIX_MAX_AGE_S = 3.0
-BASE_GPS_PORT = 8090
-BASE_GPS_POLL_S = 5.0
-BASE_GPS_TIMEOUT_S = 2.0
+PEER_PORT = 8090
+PEER_INTERVAL_S = 1.0
+PEER_TIMEOUT_S = 2.0
+PEER_MAX_BYTES = 65536
+PEER_MARKS = 10
 # a parked GPS wanders by a few metres, which should not count as the base moving
 BASE_MOVE_M = 10.0
 WEB_PAGE = Path(__file__).resolve().parent / "logger_web.html"
@@ -331,6 +334,12 @@ class State:
     console_lines: dict[str, str] = field(default_factory=lambda: dict[str, str]())
     port_errors: dict[str, str] = field(default_factory=lambda: dict[str, str]())
     marks: list[Mark] = field(default_factory=lambda: list[Mark]())
+    # with --share-gps this PC's GPS is the base's position, and fixes holds what the rover's logger sends
+    shares_gps: bool = False
+    base_followed: bool = False
+    own_gga: tuple[float, str] | None = None
+    own_marks: list[dict[str, object]] = field(default_factory=lambda: list[dict[str, object]]())
+    peer_mark_t: float = 0.0
 
     def located_fix(self) -> Fix | None:
         for fix in reversed(self.fixes):
@@ -436,7 +445,14 @@ def handle_line(port: Port, text: str, state: State, run_log: RunLog) -> None:
     if port.role == "gps":
         fix = parse_gga(time.time(), text)
         # GGA is all the report reads, and the other sentences were most of the GPS log
-        if fix is not None:
+        if fix is None:
+            return
+        if fix.lat is not None and fix.lon is not None:
+            with state.lock:
+                state.own_gga = (fix.t, text)
+            if state.shares_gps:
+                update_base(state, run_log, (fix.lat, fix.lon))
+        if not state.shares_gps:
             run_log.write("gps", line=text)
             with state.lock:
                 state.fixes.append(fix)
@@ -662,6 +678,8 @@ def toggle_load(load: Load, run_log: RunLog) -> bool:
 
 
 def set_base_here(state: State, run_log: RunLog) -> bool:
+    if state.base_followed:
+        return False
     with state.lock:
         fix = state.located_fix()
         if fix is None or fix.lat is None or fix.lon is None or time.time() - fix.t >= BASE_FIX_MAX_AGE_S:
@@ -669,16 +687,6 @@ def set_base_here(state: State, run_log: RunLog) -> bool:
         state.base = (fix.lat, fix.lon)
     run_log.write("base", lat=fix.lat, lon=fix.lon, origin="gps")
     return True
-
-
-def fetch_position(host: str, port: int) -> tuple[float, float] | None:
-    with socket.create_connection((host, port), timeout=BASE_GPS_TIMEOUT_S) as connection:
-        with connection.makefile("rb") as stream:
-            position = cast(object, json.loads(stream.read(MAX_POST_BYTES)))
-    lat, lon = number(lookup(position, "lat")), number(lookup(position, "lon"))
-    if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
-        return None
-    return lat, lon
 
 
 def update_base(state: State, run_log: RunLog, position: tuple[float, float]) -> None:
@@ -689,23 +697,97 @@ def update_base(state: State, run_log: RunLog, position: tuple[float, float]) ->
     run_log.write("base", lat=position[0], lon=position[1], origin="base gps")
 
 
-def follow_base_gps(host: str, state: State, run_log: RunLog, stop: threading.Event) -> None:
+def peer_message(state: State) -> bytes:
+    with state.lock:
+        own_gga = state.own_gga
+        marks = state.own_marks[-PEER_MARKS:]
+    fresh = own_gga is not None and time.time() - own_gga[0] < BASE_FIX_MAX_AGE_S
+    message = {"gga": own_gga[1] if own_gga is not None and fresh else None, "marks": marks}
+    return json.dumps(message).encode() + b"\n"
+
+
+def apply_peer_message(state: State, run_log: RunLog, raw: bytes) -> bool:
+    message = cast(object, json.loads(raw))
+    gga = lookup(message, "gga")
+    fix = parse_gga(time.time(), gga) if isinstance(gga, str) else None
+    located = fix is not None and fix.lat is not None and fix.lon is not None
+    if fix is not None and fix.lat is not None and fix.lon is not None:
+        if state.shares_gps:
+            run_log.write("gps", line=gga)
+            with state.lock:
+                state.fixes.append(fix)
+        else:
+            update_base(state, run_log, (fix.lat, fix.lon))
+    marks = lookup(message, "marks")
+    for entry in cast(list[object], marks) if isinstance(marks, list) else []:
+        sent_at, note = number(lookup(entry, "t")), lookup(entry, "note")
+        if sent_at is None or not isinstance(note, str):
+            continue
+        with state.lock:
+            # the last few marks come with every message, so ones made during an outage still arrive
+            is_new = sent_at > state.peer_mark_t
+            state.peer_mark_t = max(state.peer_mark_t, sent_at)
+        if is_new:
+            add_mark(state, run_log, f"{far_radio(state.near)}: {note[:MAX_NOTE_CHARS]}")
+    return located
+
+
+def follow_peer(host: str, state: State, run_log: RunLog, stop: threading.Event) -> None:
     last_problem: str | None = None
     while not stop.is_set():
         try:
-            position = fetch_position(host, BASE_GPS_PORT)
-            problem = "no fix" if position is None else ""
+            with socket.create_connection((host, PEER_PORT), timeout=PEER_TIMEOUT_S) as connection:
+                connection.sendall(peer_message(state))
+                with connection.makefile("rb") as stream:
+                    raw = stream.readline(PEER_MAX_BYTES)
+            problem = "" if apply_peer_message(state, run_log, raw) else "no fix"
         except (OSError, ValueError) as error:
-            position, problem = None, str(error)
-        if position is not None:
-            update_base(state, run_log, position)
+            problem = str(error)
         if problem != last_problem:
             run_log.write("event", text=f"base gps {problem or 'ok'}")
             last_problem = problem
-        _ = stop.wait(BASE_GPS_POLL_S)
+        _ = stop.wait(PEER_INTERVAL_S)
+
+
+class PeerServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address: bool = True
+    daemon_threads: bool = True
+
+    def __init__(self, address: str, state: State, run_log: RunLog) -> None:
+        self.state: State = state
+        self.run_log: RunLog = run_log
+        super().__init__((address, PEER_PORT), PeerHandler)
+
+
+class PeerHandler(socketserver.StreamRequestHandler):
+    timeout: ClassVar[float | None] = PEER_TIMEOUT_S
+
+    @override
+    def handle(self) -> None:
+        if not isinstance(self.server, PeerServer):
+            return
+        try:
+            raw = self.rfile.readline(PEER_MAX_BYTES)
+            _ = self.wfile.write(peer_message(self.server.state))
+            _ = apply_peer_message(self.server.state, self.server.run_log, raw)
+        except (OSError, ValueError):
+            pass
+
+
+# binding to this address alone keeps the position off any other network this PC is on
+def address_towards(host: str) -> str:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.connect((host, CONTROL_PORT))
+        return cast(tuple[str, int], sock.getsockname())[0]
 
 
 def save_mark(state: State, run_log: RunLog, note: str) -> None:
+    with state.lock:
+        state.own_marks.append({"t": time.time(), "note": note[:MAX_NOTE_CHARS]})
+    add_mark(state, run_log, note)
+
+
+def add_mark(state: State, run_log: RunLog, note: str) -> None:
     with state.lock:
         fix = state.located_fix()
         distance = state.distance_m()
@@ -730,7 +812,7 @@ def draw(screen: curses.window, state: State, load: Load | None, run_log: RunLog
         if "gps" in state.port_errors:
             put(screen, 2, f"GPS       {state.port_errors['gps']}", warn)
         elif fix is None:
-            put(screen, 2, "GPS       no data", warn)
+            put(screen, 2, "GPS       nothing from the rover yet" if state.shares_gps else "GPS       no data", warn)
         elif fix.lat is None or fix.lon is None:
             put(screen, 2, f"GPS       no fix, {fix.satellites} sats, age {now - fix.t:.1f} s", warn)
         else:
@@ -742,7 +824,8 @@ def draw(screen: curses.window, state: State, load: Load | None, run_log: RunLog
                 warn if stale else 0,
             )
         if state.base is None:
-            put(screen, 3, "BASE      not set, press b at the base or pass --base", warn)
+            hint = "waiting for the base GPS" if state.base_followed else "not set, press b at the base or pass --base-point"
+            put(screen, 3, f"BASE      {hint}", warn)
         else:
             distance = state.distance_m()
             put(screen, 3, f"BASE      {state.base[0]:.6f} {state.base[1]:.6f}   distance {text_or_dash(distance, '.0f', ' m')}", bold)
@@ -948,6 +1031,8 @@ def snapshot(context: WebContext) -> dict[str, object]:
             "online_tiles": context.online_tiles,
             "gps": gps,
             "base": None if state.base is None else list(state.base),
+            "base_followed": state.base_followed,
+            "shares_gps": state.shares_gps,
             "distance_m": state.distance_m(),
             "load": load_view,
             "radios": radios,
@@ -1159,7 +1244,8 @@ def main() -> None:
     _ = parser.add_argument("--rover", default=DEFAULT_RADIOS["rover"], help="the rover radio's address")
     _ = parser.add_argument("--base", default=DEFAULT_RADIOS["base"], help="the base radio's address")
     base_position = parser.add_mutually_exclusive_group()
-    _ = base_position.add_argument("--base-gps", metavar="HOST", help="follow the base's position from gps_share.py on this address")
+    _ = base_position.add_argument("--base-gps", metavar="HOST", help="take the base's position from the --share-gps logger at this address")
+    _ = base_position.add_argument("--share-gps", action="store_true", help="on the PC parked at the base, swap positions and marks with the rover's --base-gps logger")
     _ = base_position.add_argument("--base-point", type=parse_base, help="the base's position as LAT,LON, instead of pressing b there")
     _ = parser.add_argument("--near", choices=ROLES, help="the radio cabled to this PC, probed for when not given")
     _ = parser.add_argument("--poll-hz", type=positive, default=20.0, help="status polls per second of the cabled radio")
@@ -1219,6 +1305,14 @@ def main() -> None:
             sys.exit("pass --gps and --console, or --no-ports, when not run from a terminal")
         ports = choose_ports()
     check_access(ports)
+    base_gps = cast(str | None, args.base_gps)
+    shares_gps = cast(bool, args.share_gps)
+    if shares_gps and near_argument == "rover":
+        sys.exit("--share-gps runs at the base, so it cannot go with --near rover")
+    if shares_gps and not any(port.role == "gps" for port in ports):
+        sys.exit("--share-gps needs a GPS port")
+    if shares_gps:
+        near_argument = "base"
 
     radios = {"rover": cast(str, args.rover), "base": cast(str, args.base)}
     RUNS_DIR.mkdir(exist_ok=True)
@@ -1247,6 +1341,16 @@ def main() -> None:
     )
 
     state = State(started=time.time(), radios={key: RadioState(address) for key, address in radios.items()}, near=near)
+    state.shares_gps = shares_gps
+    state.base_followed = shares_gps or base_gps is not None
+    if shares_gps:
+        try:
+            share_address = address_towards(host_of(radios["base"]))
+            peer_server = PeerServer(share_address, state, run_log)
+        except OSError as error:
+            sys.exit(f"cannot share the GPS, is the Ethernet address set? {error}")
+        threading.Thread(target=peer_server.serve_forever, daemon=True).start()
+        print(f"sharing the GPS, start the rover's logger with --base-gps {share_address}")
     base_point = cast(tuple[float, float] | None, args.base_point)
     if base_point is not None:
         state.base = base_point
@@ -1264,9 +1368,8 @@ def main() -> None:
     threads += [
         threading.Thread(target=read_port, args=(port, gps_hz, state, run_log, stop), daemon=True) for port in ports
     ]
-    base_gps = cast(str | None, args.base_gps)
     if base_gps is not None:
-        threads.append(threading.Thread(target=follow_base_gps, args=(base_gps, state, run_log, stop), daemon=True))
+        threads.append(threading.Thread(target=follow_peer, args=(base_gps, state, run_log, stop), daemon=True))
     for thread in threads:
         thread.start()
 

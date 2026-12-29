@@ -243,6 +243,7 @@ async function act(body) {
 }
 
 function setBase() {
+  if (latest !== null && latest.base_followed) return;
   if (latest !== null && latest.base !== null && performance.now() > baseArmedUntil) {
     baseArmedUntil = performance.now() + 3000;
     showMessage("the base is already set, press again within 3 s to move it here", null);
@@ -368,7 +369,7 @@ function render() {
     setText("big-distance-sub", located ? `fix ${gps.age_s.toFixed(1)} s old` : "no GPS fix, last known", located && gps.age_s < 2 ? "muted" : "warn");
   } else {
     setText("big-distance", "-");
-    setText("big-distance-sub", data.base === null ? "base not set, press Set base here at the base" : "no GPS fix", "warn");
+    setText("big-distance-sub", data.base !== null ? "no GPS fix" : data.base_followed ? "waiting for the base GPS" : "base not set, press Set base here at the base", "warn");
   }
 
   const near = data.radios[data.near];
@@ -438,16 +439,18 @@ function render() {
     setText(`radio-${radio}`, text, className);
   }
 
-  if (gps.error) {
+  byId("base-button").style.display = data.base_followed ? "none" : "";
+  if (gps.error && !data.shares_gps) {
     setText("gps", gps.error, "down");
   } else if (!gps.has_data) {
-    setText("gps", "no data, started without a GPS or it sends nothing", "warn");
+    setText("gps", data.shares_gps ? "nothing from the rover yet" : "no data, started without a GPS or it sends nothing", "warn");
   } else if (!located) {
     setText("gps", `no fix, ${gps.satellites} sats, age ${fmt(gps.age_s, 1, " s")}`, "warn");
   } else {
     setText("gps", `${gps.lat.toFixed(6)} ${gps.lon.toFixed(6)}  ${gps.satellites} sats  hdop ${fmt(gps.hdop, 1)}  ${gps.hz.toFixed(1)} Hz  age ${gps.age_s.toFixed(1)} s`, gps.age_s > 2 ? "warn" : "");
   }
-  setText("base-point", data.base === null ? "not set" : `${data.base[0].toFixed(6)} ${data.base[1].toFixed(6)}`, data.base === null ? "warn" : "");
+  if (data.shares_gps && gps.error) setText("base-point", gps.error, "down");
+  else setText("base-point", data.base === null ? (data.base_followed ? "waiting for the base GPS" : "not set") : `${data.base[0].toFixed(6)} ${data.base[1].toFixed(6)}`, data.base === null ? "warn" : "");
   if (data.load === null) {
     setText("load", "none, start with --load MBPS");
   } else {

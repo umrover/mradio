@@ -16,8 +16,10 @@ caffeinate -i iperf3 -s
 In a second terminal:
 
 ```sh
-caffeinate -i python3 gps_share.py
+caffeinate -i python3 logger.py --name mac --share-gps --far-poll-hz 0.1 --web
 ```
+
+Answer `g` for the GPS port, then open `http://localhost:8080`. Marks saved on either laptop show up on both.
 
 ## Linux laptop, at the rover radio
 

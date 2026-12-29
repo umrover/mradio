@@ -98,6 +98,20 @@ def main() -> None:
     assert state.base == (42.0, -83.0), state.base
     logger.update_base(state, run_log, (42.001, -83.0))
     assert state.base == (42.001, -83.0), state.base
+
+    base = logger.State(started=0.0, radios={}, near="base", shares_gps=True)
+    port = logger.Port("gps", "")
+    logger.handle_line(port, nmea("GPGGA,120000.00,4217.0000,N,08342.0000,W,1,08,0.9,250.0,M,-34.0,M,,"), base, run_log)
+    assert base.base is not None and not base.fixes
+    rover = logger.State(started=0.0, radios={}, near="rover")
+    logger.handle_line(port, nmea("GPGGA,120000.00,4218.0000,N,08342.0000,W,1,08,0.9,250.0,M,-34.0,M,,"), rover, run_log)
+    logger.save_mark(rover, run_log, "stopped")
+    for _ in range(2):
+        assert logger.apply_peer_message(base, run_log, logger.peer_message(rover))
+        assert logger.apply_peer_message(rover, run_log, logger.peer_message(base))
+    assert rover.base == base.base and base.distance_m() == rover.distance_m()
+    assert [mark.note for mark in base.marks] == ["rover: stopped"], base.marks
+    assert [mark.note for mark in rover.marks] == ["stopped"], rover.marks
     run_log.close()
     print("ok")
 
