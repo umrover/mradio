@@ -54,6 +54,11 @@ LINE_LIMIT_BYTES = 4096
 NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 ROLE_KEYS = {"g": "gps", "r": "rover", "b": "base"}
 BASE_FIX_MAX_AGE_S = 3.0
+BASE_GPS_PORT = 8090
+BASE_GPS_POLL_S = 5.0
+BASE_GPS_TIMEOUT_S = 2.0
+# a parked GPS wanders by a few metres, which should not count as the base moving
+BASE_MOVE_M = 10.0
 WEB_PAGE = Path(__file__).resolve().parent / "logger_web.html"
 DEFAULT_TILES = Path(__file__).resolve().parent / "tiles"
 TILE_PATH = re.compile(r"/tiles/(\d{1,2})/(\d{1,8})/(\d{1,8})\.png")
@@ -666,6 +671,40 @@ def set_base_here(state: State, run_log: RunLog) -> bool:
     return True
 
 
+def fetch_position(host: str, port: int) -> tuple[float, float] | None:
+    with socket.create_connection((host, port), timeout=BASE_GPS_TIMEOUT_S) as connection:
+        with connection.makefile("rb") as stream:
+            position = cast(object, json.loads(stream.read(MAX_POST_BYTES)))
+    lat, lon = number(lookup(position, "lat")), number(lookup(position, "lon"))
+    if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return lat, lon
+
+
+def update_base(state: State, run_log: RunLog, position: tuple[float, float]) -> None:
+    with state.lock:
+        if state.base is not None and haversine_m(*state.base, *position) < BASE_MOVE_M:
+            return
+        state.base = position
+    run_log.write("base", lat=position[0], lon=position[1], origin="base gps")
+
+
+def follow_base_gps(host: str, state: State, run_log: RunLog, stop: threading.Event) -> None:
+    last_problem: str | None = None
+    while not stop.is_set():
+        try:
+            position = fetch_position(host, BASE_GPS_PORT)
+            problem = "no fix" if position is None else ""
+        except (OSError, ValueError) as error:
+            position, problem = None, str(error)
+        if position is not None:
+            update_base(state, run_log, position)
+        if problem != last_problem:
+            run_log.write("event", text=f"base gps {problem or 'ok'}")
+            last_problem = problem
+        _ = stop.wait(BASE_GPS_POLL_S)
+
+
 def save_mark(state: State, run_log: RunLog, note: str) -> None:
     with state.lock:
         fix = state.located_fix()
@@ -810,6 +849,7 @@ class WebContext:
     run_log: RunLog
     page: bytes
     tiles: Path | None
+    online_tiles: bool
     # one point a second for the page's charts and track, kept whole so a reloaded page gets the run back
     series: list[dict[str, object]] = field(default_factory=lambda: list[dict[str, object]]())
 
@@ -904,7 +944,8 @@ def snapshot(context: WebContext) -> dict[str, object]:
             "links": list(LINKS),
             "near": state.near,
             "far": far_radio(state.near),
-            "tiles": context.tiles is not None,
+            "tiles": context.tiles is not None or context.online_tiles,
+            "online_tiles": context.online_tiles,
             "gps": gps,
             "base": None if state.base is None else list(state.base),
             "distance_m": state.distance_m(),
@@ -1117,7 +1158,9 @@ def main() -> None:
     _ = parser.add_argument("--no-ports", action="store_true", help="log the radios only, without asking about ports")
     _ = parser.add_argument("--rover", default=DEFAULT_RADIOS["rover"], help="the rover radio's address")
     _ = parser.add_argument("--base", default=DEFAULT_RADIOS["base"], help="the base radio's address")
-    _ = parser.add_argument("--base-point", type=parse_base, help="the base's position as LAT,LON, instead of pressing b there")
+    base_position = parser.add_mutually_exclusive_group()
+    _ = base_position.add_argument("--base-gps", metavar="HOST", help="follow the base's position from gps_share.py on this address")
+    _ = base_position.add_argument("--base-point", type=parse_base, help="the base's position as LAT,LON, instead of pressing b there")
     _ = parser.add_argument("--near", choices=ROLES, help="the radio cabled to this PC, probed for when not given")
     _ = parser.add_argument("--poll-hz", type=positive, default=20.0, help="status polls per second of the cabled radio")
     # each poll of the far radio is a TCP exchange over the radio link, so it takes airtime from the link under test
@@ -1129,6 +1172,7 @@ def main() -> None:
         help="show the live view in a browser instead of the terminal, on port 8080 unless given",
     )
     _ = parser.add_argument("--tiles", type=Path, help=f"map tiles as z/x/y.png for --web, {DEFAULT_TILES} when it exists")
+    _ = parser.add_argument("--online-tiles", action="store_true", help="with --web, fetch map tiles missing from the folder from Google")
     args = parser.parse_args()
     name = cast(str | None, args.name)
     gps_hz = cast(float, args.gps_hz)
@@ -1143,8 +1187,9 @@ def main() -> None:
 
     web_port = cast(int | None, args.web)
     tiles = cast(Path | None, args.tiles)
-    if tiles is not None and web_port is None:
-        sys.exit("--tiles only applies with --web")
+    online_tiles = cast(bool, args.online_tiles)
+    if (tiles is not None or online_tiles) and web_port is None:
+        sys.exit("--tiles and --online-tiles only apply with --web")
     if tiles is not None and not tiles.is_dir():
         sys.exit(f"--tiles {tiles} is not a folder")
     if tiles is None and DEFAULT_TILES.is_dir():
@@ -1219,6 +1264,9 @@ def main() -> None:
     threads += [
         threading.Thread(target=read_port, args=(port, gps_hz, state, run_log, stop), daemon=True) for port in ports
     ]
+    base_gps = cast(str | None, args.base_gps)
+    if base_gps is not None:
+        threads.append(threading.Thread(target=follow_base_gps, args=(base_gps, state, run_log, stop), daemon=True))
     for thread in threads:
         thread.start()
 
@@ -1240,7 +1288,7 @@ def main() -> None:
         if server is None:
             curses.wrapper(run_ui, state, load, run_log)
         else:
-            run_web(server, WebContext(state, load, run_log, page, tiles))
+            run_web(server, WebContext(state, load, run_log, page, tiles, online_tiles))
     except KeyboardInterrupt:
         pass
     finally:

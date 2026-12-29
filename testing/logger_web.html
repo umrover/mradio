@@ -168,6 +168,7 @@ const GAP_S = 2.5;
 const TILE = 256;
 const MIN_ZOOM = 3;
 const MAX_ZOOM = 22;
+const ONLINE_RETRY_MS = 10000;
 const EARTH_CIRCUMFERENCE_M = 40075016.686;
 const RADIOS = ["rover", "base"];
 const LINK_COLORS = { halow: "#fbbf24", wifi_2_4: "#60a5fa", wifi_5: "#4ade80" };
@@ -670,7 +671,19 @@ function tileEntry(zoom, tileX, tileY) {
     entry = { image, state: "loading" };
     const created = entry;
     image.onload = () => { created.state = "ok"; mapDirty = true; };
-    image.onerror = () => { created.state = "missing"; mapDirty = true; };
+    let triedOnline = false;
+    image.onerror = () => {
+      created.state = "missing";
+      mapDirty = true;
+      if (!latest.online_tiles) return;
+      if (triedOnline) {
+        setTimeout(() => { if (tileCache.get(key) === created) tileCache.delete(key); mapDirty = true; }, ONLINE_RETRY_MS);
+        return;
+      }
+      triedOnline = true;
+      image.referrerPolicy = "no-referrer";
+      image.src = `https://mt${(tileX + tileY) % 4}.google.com/vt/lyrs=s&x=${tileX}&y=${tileY}&z=${zoom}`;
+    };
     image.src = `/tiles/${key}.png`;
     tileCache.set(key, entry);
   }

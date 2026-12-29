@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import collections
+import os
+from pathlib import Path
 from typing import cast
 
 import logger
@@ -88,6 +90,15 @@ def main() -> None:
     assert logger.any_link_up({"links": {"halow": {"state": "down"}, "wifi_5": {"state": "up"}}})
     assert not logger.any_link_up({"links": {"halow": {"state": "associating"}, "wifi_5": {"state": "down"}}})
     assert not logger.any_link_up({"error": "timed out"})
+
+    state = logger.State(started=0.0, radios={}, near="rover")
+    run_log = logger.RunLog(Path(os.devnull))
+    logger.update_base(state, run_log, (42.0, -83.0))
+    logger.update_base(state, run_log, (42.00005, -83.0))
+    assert state.base == (42.0, -83.0), state.base
+    logger.update_base(state, run_log, (42.001, -83.0))
+    assert state.base == (42.001, -83.0), state.base
+    run_log.close()
     print("ok")
 
 

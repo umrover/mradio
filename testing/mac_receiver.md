@@ -16,24 +16,22 @@ caffeinate -i iperf3 -s
 In a second terminal:
 
 ```sh
-caffeinate -i python3 logger.py --name mac --near base --far-poll-hz 0.1
+caffeinate -i python3 gps_share.py
 ```
 
 ## Linux laptop, at the rover radio
 
 ```sh
-python3 logger.py --name linux --near rover --web
+python3 logger.py --name linux --near rover --base-gps 10.1.0.21 --web
 ```
 
-Open `http://localhost:8080` and set the base position while parked at the base. At each stop, in a second terminal:
+Open `http://localhost:8080`. The base position comes from the Mac's GPS. At each stop, in a second terminal:
 
 ```sh
-./iperf3_send.sh --udp 5 60
+./iperf3_send.sh --udp 5 60 --get-server-output | tee -a runs/iperf.log
 ```
 
 ## Afterwards
-
-Copy the Mac's `runs/` log to the Linux laptop, then:
 
 ```sh
 python3 range_report.py runs/<file>-linux.jsonl
