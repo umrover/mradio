@@ -213,12 +213,12 @@ def fit(stops: list[Stop], driving: list[Bin], driving_weight: float = DRIVING_W
     return min(candidates, key=lambda candidate: sum(weight * (candidate.at(x) - mbps) ** 2 for x, mbps, weight in targets))
 
 
-def draw(axis: Axes, by_link: dict[str, list[Bin]]) -> None:
+def draw(axis: Axes, by_link: dict[str, list[Bin]], configs: dict[str, str] = CONFIGS) -> None:
     for link, (band, color) in pl.BANDS.items():
         bins = by_link[link]
         xs = [each.distance for each in bins]
         medians = [each.median for each in bins]
-        _ = axis.plot([], [], color=color, linewidth=2, marker="o", markersize=4, label=f"{band}, {CONFIGS[link]}")
+        _ = axis.plot([], [], color=color, linewidth=2, marker="o", markersize=4, label=f"{band}, {configs[link]}")
         _ = axis.plot(xs, medians, color=color, linewidth=0, marker="o", markersize=4)
         for left, right in itertools.pairwise(bins):
             gap = right.distance - left.distance > MAX_JOIN_M
